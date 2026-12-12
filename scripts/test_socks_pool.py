@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Teste les proxies SOCKS5 dédiés NordVPN avec la capture free 2.2.5.
+"""Teste les proxies SOCKS5 dédiés NordVPN avec la capture free 2.4.1.
 
 Les serveurs `socks-*` du catalogue exposent un SOCKS5 sur le port 1080 avec
 les credentials de service (`OPENVPN_USER` / `OPENVPN_PASSWORD`). Chaque
@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("aucun serveur SOCKS5 online")
     user, password = load_credentials()
     try:
-        impersonate, fp = oc._get_free_fp_kwargs("1.19.5")
+        impersonate, fp = oc._get_free_fp_kwargs("2.4.1")
     except Exception:
         impersonate, fp = "chrome131", None
 

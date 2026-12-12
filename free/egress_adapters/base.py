@@ -23,6 +23,11 @@ class RefreshResult:
     skipped: int = 0
     errors: list[str] = field(default_factory=list)
     observe_only: bool = False
+    #: [P0 2026-11-20] Candidats **jamais sondés** dans ce cycle (budget
+    #: épuisé, cycle partiel). Distincts de `dead` : sans sonde aboutie, il
+    #: n'existe AUCUNE preuve d'échec, donc le candidat ne doit pas être
+    #: marqué mort pour 7 jours (principe I : l'indisponibilité se mesure).
+    unprobed: int = 0
 
 
 class EgressAdapter(Protocol):

@@ -43,8 +43,19 @@ def test_public_candidate_is_normalized():
         "scheme": "http",
         "host": "1.2.3.4",
         "port": 8443,
+        "username": "",
+        "password": "",
         "ipv6": False,
     }
+
+
+def test_authenticated_candidate_exposes_credentials_separately():
+    """[T021] Les identifiants doivent survivre hors de l'URL (adapter/store)."""
+    row = normalize_proxy("http://user:pa55@1.2.3.4:8443")
+    assert row is not None
+    assert row["username"] == "user"
+    assert row["password"] == "pa55"
+    assert "user:pa55@" in row["url"]
 
 
 def test_public_text_parser_handles_schemes_comments_and_blanks():

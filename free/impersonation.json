@@ -1,43 +1,43 @@
 {
-  "version": "2.2.5",
-  "captured_at": "2026-11-04T11:04:54Z",
+  "version": "2.4.1",
+  "captured_at": "2026-11-28T21:27:57Z",
   "endpoint": "/v1/chat/completions",
   "authorization_scheme": "Bearer",
   "authorization_value": "public",
+  "user_agent": "opencode/latest/2.4.1/cli",
   "client": "cli",
-  "project": "a24ad984335289d5bb037e290b55f7fb5e04ce6b",
-  "user_agent": "opencode/latest/2.2.5/cli",
   "headers": [
-    "accept",
-    "accept-encoding",
     "authorization",
-    "b3",
-    "connection",
-    "content-length",
     "content-type",
-    "host",
-    "traceparent",
     "user-agent",
+    "b3",
+    "traceparent",
     "x-opencode-client",
     "x-opencode-project",
     "x-opencode-session",
     "x-opencode-session-id",
     "x-session-affinity",
-    "x-session-id"
+    "x-session-id",
+    "connection",
+    "accept",
+    "host",
+    "accept-encoding",
+    "content-length"
   ],
   "header_count": 16,
   "body_keys": [
-    "max_completion_tokens",
-    "messages",
     "model",
+    "messages",
+    "tools",
     "stream",
     "stream_options",
-    "tools"
+    "max_completion_tokens"
   ],
-  "tools_count": 13,
+  "tools_count": 14,
   "tool_names": [
     "edit",
-    "experimental_image_generate",
+    "generate_image",
+    "generate_video",
     "glob",
     "grep",
     "question",
@@ -55,6 +55,6 @@
   "stream_options": {
     "include_usage": true
   },
-  "body_bytes": 43285,
-  "body_sha256": "520d7090892cf65078d24f353b3b94674a7d1497b5ff29ba7e32ee37149c0f0f"
+  "body_bytes": 49692,
+  "body_sha256": "58a773c1975e9c5f6bbcd54573f203af6543bff57de265a8ce0517d4a6af6bb9"
 }

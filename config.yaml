@@ -30,13 +30,14 @@ routing:
   aliases:
     nimo: mimo
 free_model_map:
-  mimo-v2.5: mimo-v2.6-flash-free
+  mimo-v2.5: deepseek-v4-flash-free
   glm-5.3-flash: mimo-v2.6-flash-free
   deepseek-v4.1-flash: deepseek-v4.1-flash-free
   mimo-v2.6-flash: mimo-v2.6-flash-free
   minimax-m3.1-flash: mimo-v2.6-flash-free
   jev-1.13: jev-1.13-free
   qwen4-max: mimo-v2.6-flash-free
+  hy4-flash: hy4-flash-free
 dashboard_trust:
   mode: lan
   lan_cidrs:
@@ -44,9 +45,9 @@ dashboard_trust:
   - 10.0.0.0/8
   - 172.16.0.0/12
   - 100.64.0.0/10
-  require_token: false
+  require_token: true
 client_auth:
-  mode: none
+  mode: key
   key: ''
 supervisor:
   enabled: true
@@ -140,13 +141,11 @@ ip_rotation:
   egress_failure_tick_interval: 15.0
   egress_providers:
   - nordvpn
-  - warp
-  - proxies
-  egress_strategy: balance
+  egress_strategy: fallback
   egress_weights:
-    nordvpn: 52
-    warp: 24
-    proxies: 24
+    nordvpn: 33
+    proxies: 33
+    warp: 34
   enabled: true
   enforce_vpn_only: true
   fallback:
@@ -166,6 +165,7 @@ ip_rotation:
     park_window_s: 1800
     probe_interval_s: 300
     recovery_successes: 2
+  free_exception_fallback: station-first
   free_model_spread: false
   free_parallel:
     enabled: true
@@ -191,6 +191,9 @@ ip_rotation:
   ip_probe_budget: 20.0
   ip_quota:
     enabled: true
+    idle_probe_enabled: true
+    idle_probe_interval_s: 900
+    idle_probe_max_per_cycle: 2
     ledger_bucket_mode: default
     ledger_daily_limit: 0
     ledger_enabled: true
@@ -220,6 +223,7 @@ ip_rotation:
     soft_cooldown_sec: 600
     stream_metric: ttfb
     window: 20
+  max_free_attempts: 2
   max_inflight_per_model_ip: 4
   model_global_429_min_ips: 3
   model_global_429_window_s: 60
@@ -245,7 +249,7 @@ ip_rotation:
   pin_widen_resets: 6
   pin_widen_stagger_s: 60
   post_rotation_probe:
-    enabled: true
+    enabled: false
     max_attempts: 1
     max_tokens: 8
   proactive_tick_s: 60
@@ -254,6 +258,7 @@ ip_rotation:
     enabled: true
     isolation: container
     max_active: 3
+  qualification_probe: false
   quality_preselection:
     enabled: false
     fast_tps: 55.0
@@ -299,356 +304,356 @@ ip_rotation:
   socks5_auto_rotate: true
   socks5_fallback_enabled: true
   socks5_proxies:
-  - host: 127.0.0.1
-    port: 11080
-    username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-1
+    egress_ip: 104.28.230.202
     enabled: true
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 1
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-1
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11080
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 1 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d3:28aa::40d:31
-    managed: true
+  - block: 2a09:bac5:32d1:28aa::/64
     container: warp-1
+    egress_ip: 2a09:bac5:32d1:28aa::40d:60
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d3:28aa::/64
+    ipv6: true
+    label: WARP 1 IPv6
+    managed: true
+    password: null
+    port: 11080
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11085
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-2
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 2
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-2
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11085
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 2 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d3:14dc::214:c4
-    managed: true
+  - block: 2a09:bac5:32d1:26b4::/64
     container: warp-2
+    egress_ip: 2a09:bac5:32d1:26b4::3db:34
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d3:14dc::/64
+    ipv6: true
+    label: WARP 2 IPv6
+    managed: true
+    password: null
+    port: 11085
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11086
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-3
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 3
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-3
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11086
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 3 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d6:26aa::3da:3c
-    managed: true
+  - block: 2a09:bac1:27a0:2060::/64
     container: warp-3
+    egress_ip: 2a09:bac1:27a0:2060::215:10e
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d6:26aa::/64
+    ipv6: true
+    label: WARP 3 IPv6
+    managed: true
+    password: null
+    port: 11086
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11087
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-4
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 4
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-4
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11087
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 4 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d4:28aa::40d:34
-    managed: true
+  - block: 2a09:bac5:32d4:28a0::/64
     container: warp-4
+    egress_ip: 2a09:bac5:32d4:28a0::40c:1e
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d4:28aa::/64
+    ipv6: true
+    label: WARP 4 IPv6
+    managed: true
+    password: null
+    port: 11087
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11103
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-5
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 5
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-5
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11103
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 5 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac1:27c0:2060::216:6c
-    managed: true
+  - block: 2a09:bac5:32d4:28aa::/64
     container: warp-5
-    image: caomingjun/warp:latest
-    block: 2a09:bac1:27c0:2060::/64
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
-    port: 11105
-    username: null
-    password: null
+    egress_ip: 2a09:bac5:32d4:28aa::40d:22
     enabled: true
-    label: WARP 6
-    ipv6: false
-    egress_ip: 104.28.230.202
-    managed: true
-    container: warp-6
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
-    port: 11105
-    username: null
-    password: null
-    enabled: true
-    label: WARP 6 IPv6
     ipv6: true
-    egress_ip: 2a09:bac5:32d5:14f0::216:d9
+    label: WARP 5 IPv6
     managed: true
-    container: warp-6
-    image: caomingjun/warp:latest
-    block: 2a09:bac5:32d5:14f0::/64
+    password: null
+    port: 11103
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11084
     username: null
-    password: null
-    enabled: false
-    label: direct
+  - block: 104.28.230.202/32
+    container: warp-6
+    egress_ip: 104.28.230.202
+    enabled: true
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
     ipv6: false
-    egress_ip: ''
-    managed: false
+    label: WARP 6
+    managed: true
+    password: null
+    port: 11105
+    provider: warp
+    transport_url: ''
+    username: null
+  - block: 2a09:bac5:32d7:1c82::/64
+    container: warp-6
+    egress_ip: 2a09:bac5:32d7:1c82::2d7:7b
+    enabled: true
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: true
+    label: WARP 6 IPv6
+    managed: true
+    password: null
+    port: 11105
+    provider: warp
+    transport_url: ''
+    username: null
+  - block: ''
     container: ''
+    egress_ip: ''
+    enabled: false
+    host: 127.0.0.1
     image: ''
-    block: ''
+    ipv6: false
+    label: direct
+    managed: false
+    password: null
+    port: 11084
     provider: static
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11106
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-7
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 7
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-7
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11106
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 7 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d5:14e6::215:7
-    managed: true
+  - block: 2a09:bac5:32d2:1c82::/64
     container: warp-7
+    egress_ip: 2a09:bac5:32d2:1c82::2d7:36
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d5:14e6::/64
+    ipv6: true
+    label: WARP 7 IPv6
+    managed: true
+    password: null
+    port: 11106
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11107
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-8
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 8
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-8
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11107
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 8 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d7:14e6::215:b4
-    managed: true
+  - block: 2a09:bac5:32d3:150f::/64
     container: warp-8
+    egress_ip: 2a09:bac5:32d3:150f::219:a
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d7:14e6::/64
+    ipv6: true
+    label: WARP 8 IPv6
+    managed: true
+    password: null
+    port: 11107
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11108
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-9
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 9
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-9
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11108
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 9 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d7:28aa::40d:52
-    managed: true
+  - block: 2a09:bac5:32d0:1c82::/64
     container: warp-9
+    egress_ip: 2a09:bac5:32d0:1c82::2d7:74
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d7:28aa::/64
+    ipv6: true
+    label: WARP 9 IPv6
+    managed: true
+    password: null
+    port: 11108
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11109
     username: null
-    password: null
+  - block: 104.28.198.200/32
+    container: warp-10
+    egress_ip: 104.28.198.200
     enabled: true
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 10
-    ipv6: false
-    egress_ip: 104.28.230.203
     managed: true
-    container: warp-10
-    image: caomingjun/warp:latest
-    block: 104.28.230.203/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11109
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 10 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d1:14dc::214:70
-    managed: true
+  - block: 2a09:bac5:32d1:14dc::/64
     container: warp-10
+    egress_ip: 2a09:bac5:32d1:14dc::214:b5
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d1:14dc::/64
+    ipv6: true
+    label: WARP 10 IPv6
+    managed: true
+    password: null
+    port: 11109
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11110
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-11
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 11
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-11
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11110
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 11 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d3:14e6::215:6b
-    managed: true
+  - block: 2a09:bac5:32d6:150f::/64
     container: warp-11
-    image: caomingjun/warp:latest
-    block: 2a09:bac5:32d3:14e6::/64
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
-    port: 11111
-    username: null
-    password: null
+    egress_ip: 2a09:bac5:32d6:150f::219:8e
     enabled: true
-    label: WARP 12
-    ipv6: false
-    egress_ip: 104.28.230.202
-    managed: true
-    container: warp-12
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
-    port: 11111
-    username: null
-    password: null
-    enabled: true
-    label: WARP 12 IPv6
     ipv6: true
-    egress_ip: 2a09:bac5:32d1:1c82::2d7:6c
+    label: WARP 11 IPv6
     managed: true
-    container: warp-12
-    image: caomingjun/warp:latest
-    block: 2a09:bac5:32d1:1c82::/64
+    password: null
+    port: 11110
     provider: warp
     transport_url: ''
+    username: null
+  - block: 104.28.230.202/32
+    container: warp-12
+    egress_ip: 104.28.230.202
+    enabled: true
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
+    label: WARP 12
+    managed: true
+    password: null
+    port: 11111
+    provider: warp
+    transport_url: ''
+    username: null
+  - block: 2a09:bac5:32d0:26aa::/64
+    container: warp-12
+    egress_ip: 2a09:bac5:32d0:26aa::3da:30
+    enabled: true
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: true
+    label: WARP 12 IPv6
+    managed: true
+    password: null
+    port: 11111
+    provider: warp
+    transport_url: ''
+    username: null
   socks5_proxy_port: 1080
   socks_catchup_s: 90
   socks_down_routable: true
@@ -712,6 +717,7 @@ ip_rotation:
   wait_healthy_late_retry_s: 30
   wait_healthy_poll: 0.5
   wait_healthy_require_socks: false
+  warm_pool_min: 6
   watchdog_auth_grace_s: 240
   watchdog_backoff_base: 5
   watchdog_backoff_max: 20
@@ -725,9 +731,6 @@ ip_rotation:
   wg_canary_poll_interval_s: 4
   wg_churn_fallback: true
   wg_return_enabled: true
-  max_free_attempts: 2
-  free_exception_fallback: station-first
-  qualification_probe: true
 geo:
   enabled: true
   version: 1
@@ -775,7 +778,7 @@ custom_routes:
   deepseekv4flash:
     match:
     - deepseek-v4-flash
-    model: deepseek-v4.1-flash
+    model: deepseek-v4.1-flash-free
   qwen37max:
     match:
     - qwen3.7-max
@@ -787,11 +790,11 @@ custom_routes:
   musespark12contributor:
     match:
     - muse-spark-1.2-contributor
-    model: deepseek-v4.1-flash
+    model: deepseek-v4.1-flash-free
   musespark13contributor:
     match:
     - muse-spark-1.3-contributor
-    model: deepseek-v4.1-flash
+    model: deepseek-v4.1-flash-free
 api_keys: []
 pricing:
   currency: USD
@@ -915,14 +918,15 @@ thinking:
     deepseek-v4-flash-free: high
     mimo-v2.5: max
     mimo-v2.6: max
-    muse-spark: max
-    muse_spark: max
-    spark: max
+    muse-spark: xhigh
+    muse_spark: xhigh
+    muse-ember: max
+    spark: xhigh
     ling-3.0-flash-fin: max
     nemotron-3-ultra: high
     nemotron-3.5-lightning: max
     jev: low
-  allow_list_enabled: false
+  allow_list_enabled: true
   reasoning_options:
     deepseek-v4-pro:
       variants:
@@ -945,6 +949,14 @@ thinking:
       - medium
       - high
       - xhigh
+    muse-ember:
+      variants:
+      - minimal
+      - low
+      - medium
+      - high
+      - xhigh
+      - max
     space-bunny:
       variants:
       - low
@@ -1041,6 +1053,7 @@ retry_until_success:
   keepalive_interval_s: 10.0
   buffer_max_bytes: 10485760
 free:
+  official_cli: true
   station_identity: true
   workspace_path_masking: false
   cooldown_cap_s: 1200
@@ -1137,7 +1150,7 @@ egress_catalog:
       sources_file: config/egress_sources.yaml
     warp:
       enabled: true
-      discovery_interval_s: 1800
+      discovery_interval_s: 10800
       max_active: 24
       max_options: 24
       concurrency: 6
@@ -1146,7 +1159,7 @@ egress_catalog:
       ttl_dead_s: 604800
     nordvpn:
       enabled: true
-      discovery_interval_s: 1800
+      discovery_interval_s: 10800
       max_active: 6
       max_options: 10
       max_active_stations: 6
@@ -1219,9 +1232,9 @@ egress_catalog:
     parallel_rotations: true
     global_pause_on_429: false
 control_plane:
-  mode: legacy
-  base_url: http://vpn-gluetun-{station}:8000
-  api_key_env: GLUETUN_CONTROL_API_KEY
+  mode: active
+  base_url: http://127.0.0.1:800{station}
+  api_key_env: VPN_CONTROL_API_KEY
   timeout_s: 10
   switch_timeout_s: 60
   rotate_timeout_s: 180
@@ -1284,7 +1297,7 @@ ip_registry:
   allocator:
     mode: enforce
     max_attempts_per_need: 20
-    max_parallel_repairs: 3
+    max_parallel_repairs: 6
     rebind_limit_per_min: 8
     rotate_batch_attempts: 5
     rotate_batch_candidates: 10
@@ -1301,6 +1314,8 @@ ip_registry:
     egress_poll_s: 2
     auth_fallback_transport: wireguard
     probe_validate_sse: true
+    probe_engine: cli
+    cli_probe_timeout_s: 150
     stop_after_429: true
     fast_discovery: true
     fast_discovery_transport: wireguard
@@ -1314,26 +1329,26 @@ ip_registry:
     max_fallback_models: 2
     transports:
     - station: 1
-      transport: wireguard
+      transport: auto
     - station: 2
-      transport: wireguard
+      transport: auto
     - station: 3
-      transport: wireguard
+      transport: auto
     - station: 4
-      transport: wireguard
+      transport: auto
     - station: 5
-      transport: wireguard
+      transport: auto
     - station: 6
-      transport: wireguard
-    refresh_when_exhausted: true
+      transport: auto
+    refresh_when_exhausted: false
     refresh_cooldown_s: 30
     refresh_min_available: 3
-    global_pause_enabled: false
+    global_pause_enabled: true
     global_429_window_s: 600
     global_429_threshold: 100000
     global_429_pause_s: 900
     exhausted_threshold: 5000
-    exhausted_pause_s: 1800
+    exhausted_pause_s: 14400
     poll_interval_s: 5
   binder:
     mode: compose_hostname
@@ -1342,6 +1357,42 @@ ip_registry:
     embedded_path: logs/gluetun_nordvpn_embedded.json
     cache_path: logs/nordvpn_api.json
     gluetun_manifest_path: logs/gluetun_manifest.json
+egress:
+  strategy: balance
+  providers:
+    nordvpn:
+      enabled: true
+      weight: 52
+    warp:
+      enabled: true
+      weight: 24
+    proxies:
+      enabled: true
+      weight: 24
+    direct:
+      enabled: false
+      weight: 0
+  wire:
+    client_mode: observe
+    burn_guard: true
+  rotation:
+    min_interval_s: 180
+    max_per_hour: 12
+    probe_budget_per_ip: 3
+    probe_cooldown_s: 300
+    release_on_single_429: false
+    require_ip_agreement: true
+clients:
+  enabled: true
+  default_family: anthropic_messages
+  registry: free/clients/registry.json
+  tool_policy: free/clients/tool_policy.json
+  unknown_client: passthrough
+  families:
+    anthropic_messages: {}
+    openai_chat: {}
+    openai_responses: {}
+    passthrough: {}
 models:
   deepseek-v4-pro:
     protocol: openai
@@ -1366,18 +1417,12 @@ models:
   kimi-k3:
     protocol: openai
     output_limit: 131072
-  kimi-k2.7-code:
-    protocol: openai
-    output_limit: 262144
   glm-5.3:
     protocol: openai
     output_limit: 131072
   qwen3.8-max:
     protocol: anthropic
     output_limit: 131072
-  hy3:
-    protocol: openai
-    output_limit: 128000
   gpt-5.6-luna:
     protocol: openai
     api: responses
@@ -1405,9 +1450,6 @@ models:
   qwen3.8-flash:
     protocol: anthropic
     output_limit: 131072
-  hy4-preview:
-    protocol: openai
-    output_limit: 64000
   muse-spark-1.3-contributor:
     protocol: openai
     api: responses
@@ -1447,10 +1489,6 @@ models:
     protocol: openai
   nemotron-3.5-super-vl-free:
     protocol: openai
-  step-5-preview:
-    protocol: openai
-  beam-free:
-    protocol: openai
   big-pickle:
     protocol: openai
   minimax-m3.1-flash:
@@ -1460,8 +1498,6 @@ models:
   iceman-contributor-free:
     protocol: openai
   gemini-4-argon:
-    protocol: openai
-  flint-40b-free:
     protocol: openai
   claude-fable-5:
     protocol: anthropic
@@ -1481,8 +1517,6 @@ models:
     protocol: anthropic
   claude-opus-5-5:
     protocol: anthropic
-  claude-sonnet-4-5:
-    protocol: anthropic
   claude-sonnet-4-6:
     protocol: anthropic
   claude-sonnet-5:
@@ -1492,8 +1526,6 @@ models:
   gpt-5:
     protocol: openai
   gpt-5-codex:
-    protocol: openai
-  gpt-5-nano:
     protocol: openai
   gpt-5.1:
     protocol: openai
@@ -1575,8 +1607,6 @@ models:
     protocol: openai
   gemini-4-neon:
     protocol: gemini
-  tidepool-alpha-free:
-    protocol: openai
   gemini-decision-1:
     protocol: openai
   gemini-nano-banana-2.1:
@@ -1621,45 +1651,86 @@ models:
     protocol: openai
   jev-1.14:
     protocol: openai
-  hungerg-free:
-    protocol: openai
   grok-imagine-video-1.5:
     protocol: openai
   grok-imagine-video-1.5-lite:
     protocol: openai
-egress:
-  strategy: balance
-  providers:
-    nordvpn:
-      enabled: true
-      weight: 52
-    warp:
-      enabled: true
-      weight: 24
-    proxies:
-      enabled: true
-      weight: 24
-    direct:
-      enabled: false
-      weight: 0
-  wire:
-    client_mode: observe
-    burn_guard: true
-  rotation:
-    min_interval_s: 180
-    max_per_hour: 12
-    probe_budget_per_ip: 3
-    probe_cooldown_s: 300
-    release_on_single_429: false
-    require_ip_agreement: true
-clients:
-  enabled: true
-  default_family: anthropic_messages
-  registry: free/clients/registry.json
-  tool_policy: free/clients/tool_policy.json
-  unknown_client: passthrough
-  families:
-    anthropic_messages: {}
-    openai_chat: {}
-    openai_responses: {}
-    passthrough: {}
+  gpt-transcribe:
+    protocol: openai
+  grok-voice-transcribe-2.0:
+    protocol: openai
+  hy4-flash:
+    protocol: openai
+  step-5:
+    protocol: openai
+  beam-contributor:
+    protocol: openai
+  glm-5.4:
+    protocol: openai
+  minimax-m4:
+    protocol: openai
+  subq-savant-1.4-free:
+    protocol: openai
+  deepseek-v4.1-flash-ultra-fast:
+    protocol: openai
+  amazon-ergo-1.0:
+    protocol: openai
+  muse-ember-1.1-free:
+    protocol: openai
+  seedance-2.5:
+    protocol: openai
+  seedance-2.5-flash:
+    protocol: openai
+  veo-3.1:
+    protocol: openai
+  veo-3.1-fast:
+    protocol: openai
+  qwen3.8-omni-flash:
+    protocol: openai
+  flint-v1.1-free:
+    protocol: openai
+  gemini-nano-banana-3:
+    protocol: openai
+  seedream-5.5:
+    protocol: openai
+  grok-voice-tts-1.0:
+    protocol: openai
+  gpt-6.3-astra:
+    protocol: openai
+  seaglass-alpha-free:
+    protocol: openai
+  deepseek-v4.1-flash-fast:
+    protocol: openai
+  gpt-5-nano:
+    protocol: openai
+  flint-40b-free:
+    protocol: openai
+  tinsel-alpha-free:
+    protocol: openai
+  claude-sonnet-4-5:
+    protocol: anthropic
+  hy3:
+    protocol: openai
+    output_limit: 128000
+  hy4-preview:
+    protocol: openai
+    output_limit: 64000
+  beam-free:
+    protocol: openai
+  kimi-k2.7-code:
+    protocol: openai
+    output_limit: 262144
+  step-5-preview:
+    protocol: openai
+  hungerg-free:
+    protocol: openai
+  tidepool-alpha-free:
+    protocol: openai
+  gemini-3-flash:
+    protocol: gemini
+  gemini-3-pro:
+    protocol: gemini
+  gemini-3.1-pro:
+    protocol: gemini
+  gemini-4-argon-contributor:
+    protocol: gemini

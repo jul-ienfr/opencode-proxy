@@ -35,7 +35,10 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from vpn.compose_layout import control_plane_overlay
 
 import shared_state
 
@@ -71,6 +74,7 @@ from vpn.auth import (
     _auth_cooldown_remaining,
     _auth_gate,
     _auth_record_failure,
+    _auth_session_closed,
 )
 
 # [P0.5] Blacklist de hosts partagée par TOUTES les stations du process.
@@ -1569,6 +1573,7 @@ class VPNManager:
         # [extern-detect — audit 2026-09-08] traçabilité des recreates :
         # StartedAt observé + horodatage de nos propres ops docker mutantes.
         self._last_seen_started_at: str | None = None
+        self._container_transport: str | None = None
         self._last_own_docker_op_at: float = 0.0
         self._auth_failed_window: list[float] = []  # monotonic ts, 30-min sliding
         # [P0.5] Dédup du re-scan de la MÊME ligne AUTH_FAILED sur un tunnel sain.
@@ -2252,6 +2257,10 @@ class VPNManager:
             if rm.returncode != 0 and "No such container" not in (rm.stderr or ""):
                 raise RuntimeError(f"\u00e9chec suppression docker : {rm.stderr.strip() or rm.stdout.strip()}")
         finally:
+            # [T108] Le conteneur est supprimé : la session NordVPN est fermée.
+            # Sans cela, le compteur resterait haut et bloquerait les ouvertures
+            # suivantes (plafond 7).
+            _auth_session_closed(self._docker_container)
             self._docker_op_end()
 
     async def connect(self) -> None:
@@ -2792,6 +2801,8 @@ class VPNManager:
                 _hold = 0.0
             self._degraded_hold_until = time.monotonic() + _hold if _hold > 0 else 0.0
         self._status = status
+        if not VPNState.is_up(str(status)):
+            self._evidence_epoch = getattr(self, "_evidence_epoch", 0) + 1
         if str(status) == VPNState.CONNECTING:
             if getattr(self, "_connect_started_at", None) is None:
                 self._connect_started_at = time.monotonic()
@@ -3073,7 +3084,7 @@ class VPNManager:
                 # s'applique qu'au non-auth).
                 if not auth_failed:
                     try:
-                        _egress_ok = await self._socks_egress_ok()
+                        _egress_ok = await self._egress_route_ok()
                     except Exception:
                         _egress_ok = False
                     try:
@@ -3280,7 +3291,7 @@ class VPNManager:
                     _routable_socks_down = bool(getattr(self, "_socks_down_routable", True))
                     if _routable_socks_down and self._needs_egress_check():
                         try:
-                            _socks_ok = await self._socks_egress_ok()
+                            _socks_ok = await self._egress_route_ok()
                         except Exception:
                             _socks_ok = True  # doute → pas de dégradation
                         if _socks_ok:
@@ -3739,6 +3750,29 @@ class VPNManager:
                 continue
         logger.error("[vpn] public IP probe failed on all sources (control/socks/http)")
         return None
+
+    async def _egress_route_ok(self) -> bool:
+        """True when this station can actually route egress traffic.
+
+        Prefer the SOCKS5 path (``_socks_egress_ok``). On Docker Desktop
+        Windows the loopback SOCKS5 listener can refuse or stall while the
+        sibling HTTP proxy on the same tunnel works (live-proven 2026-12-09:
+        HTTP ``:8889`` answers while SOCKS5 ``:1081`` times out, and the
+        reverse intermittent on ``:1085``). A station whose tunnel carries
+        traffic through either gluetun proxy is alive; declaring it dead
+        from the SOCKS5 name-resolution failure alone churns healthy
+        tunnels and blocks the manager's egress proof.
+        """
+
+        try:
+            if await self._socks_egress_ok():
+                return True
+        except Exception:
+            pass
+        try:
+            return bool(await self._http_proxy_egress_ok())
+        except Exception:
+            return False
 
     async def _socks_egress_ok(self) -> bool:
         """[graceful-aurora LOT F] Egress SOCKS5 seul (sans fallback).
@@ -5421,6 +5455,11 @@ class VPNManager:
         still carries the previous one.
         """
         env = dict(os.environ)
+        # [2026-11-30] Docker Desktop ne crée pas tun0 en kernelspace ; sans
+        # cette force, WireGuard "monte" sans interface et tout bind sort
+        # en control-no-egress. Les overlays la posent aussi, mais un compose
+        # up direct (apply_update, canary) doit la conserver.
+        env.setdefault("WIREGUARD_IMPLEMENTATION", "userspace")
         # [2026-11-03 any-country] The parent os.environ carries the
         # BOOT-TIME SERVER_COUNTRIES (e.g. Albania) and docker compose gives
         # the parent env precedence over .env. A hot-reloaded perimeter was
@@ -5551,6 +5590,7 @@ class VPNManager:
             "healthy": state.get("Health", {}).get("Status") == "healthy",
             "restarting": state.get("Restarting", False),
             "started_at": state.get("StartedAt", ""),
+            "container_transport": _container_transport_from_inspect(info),
             "mounts": info.get("Mounts", []),
         }
 
@@ -6532,15 +6572,21 @@ class VPNManager:
         finally:
             self._docker_op_end()
 
+    def _station_compose_command(self, compose_file: str, stations: list[int]) -> list[str]:
+        command = ["compose", "-f", compose_file]
+        for station in sorted(set(stations)):
+            overlay = control_plane_overlay(Path(compose_file).parent, station)
+            if overlay is not None:
+                command += ["-f", str(overlay)]
+        return command
+
     async def _compose_up_impl(self, force_recreate: bool = False) -> None:
-        compose_file = self._compose_file_path()
-        cmd = ["compose", "-f", compose_file, "up", "-d", self._compose_service]
+        cmd = self._station_compose_command(self._compose_file_path(), [self._station])
+        cmd += ["up", "-d", "--no-deps"]
         if force_recreate:
-            # A plain `docker restart` does NOT apply a changed env — only
-            # recreation re-reads the compose definition. AUTH_FAILED
-            # recovery must go through `compose up --force-recreate` so the
-            # wider pool (SERVER_COUNTRIES) is actually in effect.
-            cmd.insert(4, "--force-recreate")
+            # A plain `docker restart` does not apply changed environment.
+            cmd.append("--force-recreate")
+        cmd.append(self._compose_service)
         result = await asyncio.to_thread(self._docker_run, cmd, 120, env=self._compose_env())
         if result.returncode != 0:
             # [plan 05/09 §1.4] conflit de nom (« already in use » / Conflict) :
@@ -7602,7 +7648,8 @@ class VPNManager:
             )
         try:
             await _auth_gate(self._docker_container)
-            cmd = ["compose", "-f", compose_path, "up", "-d", "--force-recreate"] + sorted(services)
+            cmd = self._station_compose_command(compose_path, stations)
+            cmd += ["up", "-d", "--force-recreate", *sorted(services)]
             # Explicit env: the TARGET stack reaches the compose child even
             # when the parent env is stale (19/08 root cause — §2.1).
             try:
@@ -7865,7 +7912,8 @@ class VPNManager:
             # gate avant le compose, slot libéré dès le compose lancé (le
             # wait_healthy qui suit ne fait que poller).
             await _auth_gate()
-            cmd = ["compose", "-f", compose_path, "up", "-d", "--force-recreate"] + sorted(services)
+            cmd = self._station_compose_command(compose_path, stations)
+            cmd += ["up", "-d", "--force-recreate", *sorted(services)]
             env = self._compose_env(stations=stations, stack="openvpn")
             try:
                 result = await asyncio.to_thread(self._docker_run, cmd, 300, env=env)
@@ -9196,11 +9244,15 @@ class VPNManager:
             return False
 
     def _launch_socks_catchup(self) -> None:
-        """[graceful-aurora LOT B] Vérification SOCKS5 différée, sans bloquer.
+        """[graceful-aurora LOT B] Vérification egress différée, sans bloquer.
 
-        Single-flight, budget ``socks_catchup_s`` : sonde ``get_public_ip``
-        toutes les 5 s ; au premier succès efface ``egress_socks_pending``,
-        sinon log d'avertissement à l'expiration (LOT F prend le relais)."""
+        Single-flight, budget ``socks_catchup_s`` : sonde le chemin egress
+        réel (SOCKS5 d'abord, proxy HTTP du même tunnel en repli via
+        ``_egress_route_ok``) toutes les 5 s ; au premier succès efface
+        ``egress_socks_pending``, sinon log d'avertissement à l'expiration
+        (LOT F prend le relais). Sur Docker Desktop Windows le listener
+        SOCKS5 loopback peut refuser alors que le proxy HTTP du même tunnel
+        route : les deux chemins comptent comme egress vivant."""
         try:
             prev = getattr(self, "_socks_catchup_task", None)
             if prev is not None and not prev.done():
@@ -9215,18 +9267,17 @@ class VPNManager:
                 deadline = time.monotonic() + max(10.0, budget)
                 while time.monotonic() < deadline:
                     try:
-                        ip = await self.get_public_ip()
+                        socks_ok = await asyncio.wait_for(
+                            self._egress_route_ok(), timeout=max(0.01, deadline - time.monotonic())
+                        )
                     except Exception:
-                        ip = None
-                    if ip:
-                        try:
-                            self._egress_socks_pending = False
-                        except Exception:
-                            pass
-                        logger.info("[vpn] socks catch-up OK — egress SOCKS5 revenu")
+                        socks_ok = False
+                    if socks_ok:
+                        self._egress_socks_pending = False
+                        logger.info("[vpn] socks catch-up OK — egress revenu (SOCKS5 ou proxy HTTP)")
                         return
-                    await asyncio.sleep(5.0)
-                logger.warning("[vpn] socks catch-up expiré — egress SOCKS5 toujours KO (tunnel UP, voir egress_state)")
+                    await asyncio.sleep(max(0.0, min(5.0, deadline - time.monotonic())))
+                logger.warning("[vpn] socks catch-up expiré — egress toujours KO sur SOCKS5 et HTTP (tunnel UP, voir egress_state)")
 
             self._socks_catchup_task = loop.create_task(_catch())
         except Exception:
@@ -9238,9 +9289,8 @@ class VPNManager:
         [graceful-aurora LOT B] tolérant : le signal primaire est le TUNNEL
         (running + control-server running + publicip control) — le SOCKS5
         n'est plus bloquant (flag ``egress_socks_pending`` + catch-up de
-        fond). Rollback : ``wait_healthy_require_socks: true`` + late retry
-        0 = comportement historique exact (running + get_public_ip sous
-        120 s, sinon None).
+        fond). ``wait_healthy_require_socks: true`` exige un succès
+        sur SOCKS5, sans repli vers le plan de contrôle.
 
         Returns the container's StartedAt on success — callers bind their
         AUTH_FAILED scan to it, so a pre-restart AUTH_FAILED still in the
@@ -9260,7 +9310,7 @@ class VPNManager:
             info = await self._docker_inspect()
             if info.get("running"):
                 if require_socks:
-                    if await self.get_public_ip():
+                    if await self._egress_route_ok():
                         try:
                             self._egress_socks_pending = False
                         except Exception:
@@ -9268,7 +9318,7 @@ class VPNManager:
                         return info.get("started_at", "")
                 elif await self._tunnel_up_via_control():
                     try:
-                        socks_ok = await self.get_public_ip()
+                        socks_ok = await self._egress_route_ok()
                     except Exception:
                         socks_ok = None
                     if socks_ok:
@@ -9285,10 +9335,9 @@ class VPNManager:
                             pass
                         self._launch_socks_catchup()
                     return info.get("started_at", "")
-                elif await self.get_public_ip():
-                    # Repli historique (control désactivé/indisponible) :
-                    # le SOCKS (avec son propre fallback control interne)
-                    # reste la preuve — comportement inchangé.
+                elif await self._egress_route_ok():
+                    # Sans plan de contrôle utilisable, exiger un chemin egress
+                    # réel (SOCKS5 d'abord, proxy HTTP du même tunnel en repli).
                     try:
                         self._egress_socks_pending = False
                     except Exception:
@@ -9338,7 +9387,7 @@ class VPNManager:
                         except Exception:
                             pass
                         try:
-                            socks_ok = await self.get_public_ip()
+                            socks_ok = await self._egress_route_ok()
                         except Exception:
                             socks_ok = None
                         try:
@@ -9785,6 +9834,7 @@ class VPNManager:
         propres ops docker (120 s). Lecture seule, jamais bloquant."""
         try:
             cur = str((info or {}).get("started_at") or "")
+            self._container_transport = (info or {}).get("container_transport") if cur else None
             prev = getattr(self, "_last_seen_started_at", None)
             if prev is None:
                 self._last_seen_started_at = cur
@@ -11241,6 +11291,17 @@ def _env_value_from_inspect(info: dict, key: str) -> str | None:
         k, _, v = entry.partition("=")
         if k == key:
             return v or None
+    return None
+
+
+def _container_transport_from_inspect(info: dict) -> str | None:
+    """Read an explicit container transport, not the runtime ladder's choice."""
+    kind = _env_value_from_inspect(info, "VPN_TYPE")
+    if kind == "wireguard":
+        return kind
+    if kind == "openvpn":
+        protocol = _env_value_from_inspect(info, "OPENVPN_PROTOCOL")
+        return f"openvpn-{protocol}" if protocol in ("udp", "tcp") else kind
     return None
 
 

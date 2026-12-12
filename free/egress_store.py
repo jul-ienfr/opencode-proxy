@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS egress_options (
     last_status     INTEGER NOT NULL DEFAULT 0,
     last_latency_ms REAL NOT NULL DEFAULT 0,
     score           REAL NOT NULL DEFAULT 0,
+    username        TEXT NOT NULL DEFAULT '',
+    password        TEXT NOT NULL DEFAULT '',
     source_ids      TEXT NOT NULL DEFAULT '[]',
     meta_json       TEXT NOT NULL DEFAULT '{}'
 );
@@ -191,6 +193,14 @@ class EgressStore:
                 self._conn.execute(
                     "ALTER TABLE egress_options ADD COLUMN score REAL NOT NULL DEFAULT 0"
                 )
+            # [P0 2026-11-20] T021 — credentials des proxys authentifiés.
+            # Migration additive : sans elles, le store détruisait les
+            # identifiants au premier round-trip (407 à l'usage).
+            for _name in ("username", "password"):
+                if _name not in columns:
+                    self._conn.execute(
+                        f"ALTER TABLE egress_options ADD COLUMN {_name} TEXT NOT NULL DEFAULT ''"
+                    )
             source_columns = {
                 str(row["name"])
                 for row in self._conn.execute("PRAGMA table_info(egress_sources)")
@@ -447,9 +457,9 @@ class EgressStore:
                     key, provider, kind, host, port, station, egress_ip,
                     block, status, first_seen_at, last_seen_at,
                     last_checked_at, expires_at, reset_at, success_count,
-                    fail_count, last_status, last_latency_ms, score, source_ids,
-                    meta_json
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    fail_count, last_status, last_latency_ms, score,
+                    username, password, source_ids, meta_json
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     key,
@@ -471,6 +481,8 @@ class EgressStore:
                     int(option.last_status or 0),
                     float(option.last_latency_ms or 0.0),
                     float(option.score or 0.0),
+                    str(option.username or ""),
+                    str(option.password or ""),
                     _json(list(option.source_ids)),
                     _json(option.meta),
                 ),
@@ -499,7 +511,10 @@ class EgressStore:
                 host=?, port=?, station=?, egress_ip=?, block=?,
                 status=?, last_seen_at=?, last_checked_at=?,
                 expires_at=?, reset_at=?, success_count=?, fail_count=?,
-                last_status=?, last_latency_ms=?, score=?, source_ids=?, meta_json=?
+                last_status=?, last_latency_ms=?, score=?,
+                username=COALESCE(NULLIF(?,''), username),
+                password=COALESCE(NULLIF(?,''), password),
+                source_ids=?, meta_json=?
             WHERE id=?
             """,
             (
@@ -522,6 +537,8 @@ class EgressStore:
                 int(option.last_status or existing["last_status"] or 0),
                 float(option.last_latency_ms or existing["last_latency_ms"] or 0.0),
                 float(option.score or existing["score"] or 0.0),
+                str(option.username or ""),
+                str(option.password or ""),
                 _json(merged_sources),
                 _json(merged_meta),
                 int(existing["id"]),
@@ -1008,6 +1025,8 @@ def _option_row(row: sqlite3.Row) -> EgressOption:
         last_status=int(row["last_status"]),
         last_latency_ms=float(row["last_latency_ms"]),
         score=float(row["score"] or 0.0),
+        username=str(row["username"] or "") if "username" in row.keys() else "",
+        password=str(row["password"] or "") if "password" in row.keys() else "",
         source_ids=tuple(_json_list(row["source_ids"])),
         meta=_json_dict(row["meta_json"]),
     )

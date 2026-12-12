@@ -46,6 +46,24 @@ class EgressRuntime:
     qualification_scheduler: Any = None
     _threat_task: Any = None
     _maintenance_task: Any = None
+    #: [P1 2026-11-20] T136 — index précalculé de la denylist. `_is_denied`
+    #: reparsait 6 369 réseaux à chaque appel (1,399 ms mesuré, ×5 000 dans
+    #: `block_indicator`). La longueur détecte un append externe.
+    _denylist_networks: tuple[Any, ...] = field(default=(), init=False, repr=False)
+    _denylist_len: int = field(default=-1, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._refresh_denylist()
+
+    def _refresh_denylist(self) -> None:
+        networks: list[Any] = []
+        for raw in self.denylist:
+            try:
+                networks.append(ipaddress.ip_network(str(raw).strip(), strict=False))
+            except ValueError:
+                continue
+        self._denylist_networks = tuple(networks)
+        self._denylist_len = len(self.denylist)
 
     async def start(self) -> None:
         self.scheduler.start()
@@ -105,12 +123,11 @@ class EgressRuntime:
         return rotation_plan(self.store, self.policies.values())
 
     def _is_denied(self, option) -> bool:
-        networks = []
-        for raw in self.denylist:
-            try:
-                networks.append(ipaddress.ip_network(str(raw).strip(), strict=False))
-            except ValueError:
-                continue
+        # [T136] Index précalculé ; un `append` externe à `denylist` est
+        # détecté par la longueur et reconstruit l'index une fois.
+        if self._denylist_len != len(self.denylist):
+            self._refresh_denylist()
+        networks = self._denylist_networks
         for value in (option.host, option.egress_ip):
             try:
                 address = ipaddress.ip_address(str(value or "").strip())

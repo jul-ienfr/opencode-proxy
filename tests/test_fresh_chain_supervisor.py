@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 
+import pytest
+
 from scripts import fresh_chain_supervisor as supervisor
 
 
@@ -17,6 +19,126 @@ def _station(**overrides):
     }
     value.update(overrides)
     return value
+
+
+@pytest.mark.parametrize("health", ["starting", "healthy"])
+def test_settling_uses_container_age_not_time_first_seen(monkeypatch, health):
+    monkeypatch.setattr(supervisor, "_docker_health", lambda _: (health, 1000.0))
+    monkeypatch.setattr(supervisor, "_socks_port_open", lambda _: False)
+    station = _station(station=2, current_ip="", station_usable=False)
+    expiry = 1000.0 + supervisor.SOCKS_STARTUP_GRACE_S
+    # A first poll after the deadline does not give the same container a new grace period.
+    assert supervisor._station_settling(station, now=expiry) is False
+    assert supervisor._needs_chain(station) is True
+    assert supervisor._station_settling(station, now=expiry - 1) is True
+    assert supervisor._station_settling(station, now=expiry) is False
+
+
+def test_docker_health_reads_health_and_container_start(monkeypatch):
+    result = subprocess.CompletedProcess([], 0, stdout="healthy 2026-11-28T15:34:20.237407144Z\n")
+    monkeypatch.setattr(supervisor.subprocess, "run", lambda *a, **k: result)
+    health, started = supervisor._docker_health("test-vpn")
+    assert health == "healthy"
+    assert started == pytest.approx(1795880060.237407)
+    result.stdout = "healthy unavailable\n"
+    assert supervisor._docker_health("test-vpn") == ("healthy", None)
+
+
+def test_network_repair_treats_quota_and_connectivity_independently():
+    def row(sid, egress, **vpn):
+        return _station(
+            station=sid, station_usable=False, model_usable=False,
+            vpn_status="error", egress_state=egress,
+            current_ip="203.0.113.7", client_usable_reason="quota=daily-bucket-exhausted",
+            vpn=vpn,
+        )
+
+    stations = {
+        1: row(1, "tunnel_up_full"),
+        2: row(2, "tunnel_down"),
+        3: row(3, "tunnel_down", desired_connected=False),
+        4: row(4, "tunnel_down", auth_cool_remaining_s=30),
+        5: row(5, "tunnel_down"),
+        6: row(6, "tunnel_down"),
+    }
+    scope = list(stations)
+    attempts = {}
+    assert all(supervisor._quota_wait_for_model(st, {}) for st in stations.values())
+    assert supervisor._network_repair_candidate(stations, scope, {2}, {5: True}, attempts, now=100) == 6
+    attempts[6] = 100
+    assert supervisor._network_repair_candidate(stations, scope, set(), {5: True}, attempts, now=110) == 2
+    attempts[2] = 110
+    assert supervisor._network_repair_candidate(stations, scope, set(), {5: True}, attempts, now=120) is None
+    retry_at = 100 + supervisor.NETWORK_REPAIR_COOLDOWN_S
+    assert supervisor._network_repair_candidate(stations, scope, set(), {5: True}, attempts, now=retry_at) == 6
+
+
+def test_network_repair_restarts_only_the_failed_station(monkeypatch):
+    calls = []
+    monkeypatch.setattr(supervisor, "_docker_action", lambda *args: calls.append(args) or True)
+    monkeypatch.setattr(supervisor, "log", lambda *args: None)
+    monkeypatch.setattr(supervisor, "event", lambda *args, **kwargs: None)
+    monkeypatch.setattr(supervisor.time, "time", lambda: 100.0)
+    stations = {
+        1: _station(station=1, egress_state="tunnel_up_full"),
+        2: _station(station=2, egress_state="tunnel_down", client_usable_reason="quota=daily-bucket-exhausted"),
+    }
+    attempts = {}
+    for _ in range(2):
+        supervisor._repair_in_place(stations, [1, 2], set(), {}, attempts, now=100.0)
+    assert calls == [("restart", "opencode-vpn-2")]
+    assert attempts == {2: 100.0}
+
+
+def test_quota_wait_is_scoped_to_the_reported_model():
+    station = _station(current_ip="203.0.113.7", model="m1", egress_state="tunnel_up_full")
+    health = {"quota_ledger": {"buckets": [{"ip": station["current_ip"], "bucket": "m1", "exhausted": True}]}}
+    assert supervisor._quota_wait_for_model(station, health)
+    assert not supervisor._quota_wait_for_model(station, health, "m2")
+    assert not supervisor._network_repair_needed(station)
+
+
+def test_quota_scan_stays_eligible_on_exhausted_bucket_and_fresh_429():
+    """A burned egress or a fresh-IP 429 refusal must not park the station.
+
+    The quota is per egress IP: another NordVPN host is a fresh bucket, so
+    the in-place scan lane stays open (testable catalog) under quota_wait.
+    Only a live chain, a settling tunnel, an AUTH stop, an in-flight
+    refresh, the cadence, or not being in quota_wait close it.
+    """
+
+    base = {
+        "quota_wait": {2},
+        "scanning": set(),
+        "settling": set(),
+        "auth_stopped": set(),
+        "running": {},
+        "quota_scan_at": {},
+        "now": 1_000.0,
+    }
+    assert supervisor._quota_scan_eligible(2, **base) is True
+    assert supervisor._quota_scan_eligible(2, **{**base, "quota_wait": set()}) is False
+    assert supervisor._quota_scan_eligible(2, **{**base, "quota_wait": None}) is False
+    assert supervisor._quota_scan_eligible(3, **base) is False
+    assert supervisor._quota_scan_eligible(2, **{**base, "scanning": {2}}) is False
+    assert supervisor._quota_scan_eligible(2, **{**base, "settling": {2}}) is False
+    assert supervisor._quota_scan_eligible(2, **{**base, "auth_stopped": {2}}) is False
+    assert supervisor._quota_scan_eligible(2, **{**base, "running": {2: True}}) is False
+    recent = {**base, "quota_scan_at": {2: 1_000.0 - supervisor.QUOTA_SCAN_INTERVAL_S + 1.0}}
+    assert supervisor._quota_scan_eligible(2, **recent) is False
+    due = {**base, "quota_scan_at": {2: 1_000.0 - supervisor.QUOTA_SCAN_INTERVAL_S}}
+    assert supervisor._quota_scan_eligible(2, **due) is True
+
+
+def test_stop_chain_keeps_lock_while_process_is_alive(tmp_path, monkeypatch):
+    lock = tmp_path / "station.lock"
+    lock.write_text("owned", encoding="utf-8")
+    monkeypatch.setattr(supervisor, "_lock_state", lambda *args: (lock, 42))
+    monkeypatch.setattr(supervisor, "_pid_alive", lambda *args: True)
+    monkeypatch.setattr(supervisor.subprocess, "run", lambda *a, **kw: None)
+    monkeypatch.setattr(supervisor.os, "kill", lambda *a: None)
+    assert not supervisor._stop_chain(2)
+    assert lock.exists()
 
 
 def test_recovered_requires_a_fresh_model_proof():

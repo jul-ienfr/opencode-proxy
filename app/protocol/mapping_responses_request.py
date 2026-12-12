@@ -4,13 +4,9 @@ Protocol mapping — construction des requêtes et réponses Responses ↔ Chat/
 Découpe de app.protocol.mapping (T213).
 """
 
-import copy
-import hashlib
 import json
-import re
 import time
 import uuid
-from collections import OrderedDict
 from typing import Any
 
 # [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est
@@ -19,18 +15,41 @@ from typing import Any
 # proxy 5-10x plus lent sans aucun signal.
 import orjson as _orjson  # type: ignore
 
-from config import CACHE_MIN_PROMPT_SIZE, yaml_get
+from .mapping_anthropic import _local_signature
+from .mapping_io import (
+    _clamp_max_output_tokens,
+    _drop_orphan_responses_input,
+    _effort_to_reasoning,
+    _normalize_tool_schema,
+    _resolve_schema_profile,
+    _set_output_token_limit,
+    _tool_id_or_stable,
+    anthropic_usage_from_openai,
+)
+from .mapping_relay import (
+    _ensure_encrypted_content_include,
+    _is_responses_reasoning_model,
+    _normalize_responses_tool_choice,
+    _relay_response_format,
+    _relay_responses_optional_fields,
+    _relay_responses_storage_fields,
+    _remap_responses_history_names,
+    _remap_responses_tool_choice,
+    _relay_anthropic_optional_fields,
+    _sanitize_native_responses_request,
+    _strip_responses_item_ids,
+)
+from .mapping_tools import _HAS_SYNTHETIC_REASONING_KEY, _TOOL_NAME_MAP_KEY, restore_tool_name, sanitize_tool_names
 
-# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).
-# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même
-# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),
-# aucun risque de cycle ``config/*``.
-from config.effort_policy import resolve_effort as _resolve_effort
-from config.limits import clamp_output_token_limit as _clamp_output_token_limit
+
+def _anthropic_to_openai(body: dict, model: str):
+    from .mapping_convert import anthropic_to_openai
+
+    return anthropic_to_openai(body, model)
+
+
 from dashboard.display import debug as _debug
-from dashboard.display import log as _log
 
-from .tool_aliases import adapt_tool_call, dropped_tool_call_text, tool_call_supported
 
 _cfg_settings: Any
 try:
@@ -489,7 +508,7 @@ def _anthropic_to_responses_request(anthro: dict) -> dict:
     if "input" in anthro and "messages" not in anthro:
         # Verbatim natif Responses : même sanitize que le chemin chat (P0-1/P0-2).
         return _sanitize_native_responses_request(dict(anthro))
-    chat = anthropic_to_openai(anthro, anthro.get("model", ""))
+    chat = _anthropic_to_openai(anthro, anthro.get("model", ""))
     req = _chat_to_responses_request(chat)
     # [Lot L15 — B5] `anthropic_to_openai` ne transporte pas `store`/`truncation` :
     # on les relaie depuis le corps d'origine, sinon un client Anthropic ne peut

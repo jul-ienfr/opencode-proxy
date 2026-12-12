@@ -87,3 +87,39 @@ def test_rotation_plan_reports_empty_provider(tmp_path):
         assert plan[Provider.NORDVPN]["status"] == "empty"
     finally:
         store.close()
+
+
+def test_rows_from_options_never_invents_a_200():
+    """[T138] Une option sans `last_status` reste inconnue (0), pas 200."""
+    from free.egress_catalog import EgressOption
+
+    option = EgressOption(
+        key="public|https|1.2.3.4:443|",
+        provider="public",
+        kind="https",
+        host="1.2.3.4",
+        port=443,
+        egress_ip="1.2.3.4",
+        last_status=None,
+    )
+    rows = rows_from_options([option])
+    assert rows and rows[0]["last_status"] == 0
+
+
+def test_rows_from_options_carry_credentials_in_the_url():
+    """[T021] Le worker parse user:pass depuis l'URL ; elle doit les porter."""
+    from free.egress_catalog import EgressOption
+
+    option = EgressOption(
+        key="public|https|1.2.3.4:443|",
+        provider="public",
+        kind="https",
+        host="1.2.3.4",
+        port=443,
+        egress_ip="1.2.3.4",
+        username="user",
+        password="pa55",
+    )
+    rows = rows_from_options([option])
+    assert rows
+    assert rows[0]["url"] == "https://user:pa55@1.2.3.4:443"

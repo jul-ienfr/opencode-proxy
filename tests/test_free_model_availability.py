@@ -155,11 +155,12 @@ def test_client_usable_requires_a_200_proof():
     assert obs.client_usable is False
 
 
-def test_client_usable_true_with_a_proof():
+def test_model_eligibility_alone_is_not_client_proof():
     obs = HttpStationProbe()._observe(
-        1, {"status": "connected", "ip": "1.2.3.4", "model_usable": True}
+        1, {"status": "connected", "ip": "1.2.3.4", "model_usable": True, "client_usable": True}
     )
-    assert obs.client_usable is True
+    assert obs.client_usable is False
+    assert obs.reason == "awaiting-client-proof"
 
 
 # -- T320 : observabilité par egress ----------------------------------------

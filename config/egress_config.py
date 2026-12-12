@@ -17,7 +17,8 @@ avec la même signature et le même comportement qu'avant l'extraction.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 #: ``enabled`` / ``weight`` de repli par provider d'egress. La ventilation
 #: historique 52/24/24/0 représente ~89 % du poids total.
@@ -81,9 +82,9 @@ def get_egress_config(yaml_data: dict, yaml_get: Callable[..., Any]) -> dict[str
     rotation = raw.get("rotation")
     rotation = rotation if isinstance(rotation, dict) else {}
 
-    def _int(key: str, default: int) -> int:
+    def _i(value, default: int) -> int:
         try:
-            return max(0, int(rotation.get(key, default)))
+            return max(0, int(value))
         except (TypeError, ValueError):
             return default
 
@@ -95,10 +96,10 @@ def get_egress_config(yaml_data: dict, yaml_get: Callable[..., Any]) -> dict[str
             "burn_guard": bool(wire.get("burn_guard", True)),
         },
         "rotation": {
-            "min_interval_s": _int("min_interval_s", 180),
-            "max_per_hour": _int("max_per_hour", 12),
-            "probe_budget_per_ip": _int("probe_budget_per_ip", 3),
-            "probe_cooldown_s": _int("probe_cooldown_s", 300),
+            "min_interval_s": _i(rotation.get("min_interval_s"), 180),
+            "max_per_hour": _i(rotation.get("max_per_hour"), 12),
+            "probe_budget_per_ip": _i(rotation.get("probe_budget_per_ip"), 3),
+            "probe_cooldown_s": _i(rotation.get("probe_cooldown_s"), 300),
             "release_on_single_429": bool(rotation.get("release_on_single_429", False)),
             "require_ip_agreement": bool(rotation.get("require_ip_agreement", True)),
         },

@@ -1,0 +1,110 @@
+"""Option « requêtes via le client officiel » (opt-in).
+
+Quand `free.official_cli` (config.yaml) ou FREE_OFFICIAL_CLI=on est actif,
+les requêtes de la jambe free peuvent être émises par le binaire officiel
+OpenCode (celui du dépôt, _research/oc-*/bin/opencode.exe) au lieu de notre
+reconstruction HTTP. C'est le seul moyen d'avoir un format *réellement*
+client, TLS et en-têtes compris — et de trancher la question du 429.
+
+Aucune requête n'est envoyée si l'option est inactive (défaut).
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CLI_CANDIDATES = (
+    ROOT / "_research" / "oc-1.19.3" / "bin" / "opencode.exe",
+)
+
+
+def cli_path() -> Path | None:
+    override = os.getenv("OFFICIAL_CLI_PATH", "").strip()
+    if override and Path(override).is_file():
+        return Path(override)
+    for candidate in CLI_CANDIDATES:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def enabled() -> bool:
+    raw = os.getenv("FREE_OFFICIAL_CLI", "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    try:
+        import yaml
+
+        cfg = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8")) or {}
+        return bool((cfg.get("free") or {}).get("official_cli", False))
+    except Exception:
+        return False
+
+
+def run(prompt: str, model: str, proxy_port: int, *, timeout_s: float = 120.0,
+        station: int | None = None,
+        home: str | Path | None = None) -> tuple[int, str]:
+    """Émet UNE requête via le client officiel à travers la station donnée.
+
+    Retourne (code, sortie). 0 = le client a répondu sans erreur.
+    ``proxy_port`` est le proxy **HTTP** de la station (8887+n), celui qui a
+    prouvé le 200 ; le client officiel ne gère pas le SOCKS ``socks5h``.
+    Le HOME isolé ``logs/oc-cli-s<station>`` est celui préparé (auth copiée).
+    """
+
+    binary = cli_path()
+    if binary is None:
+        return 127, "official-cli: binaire introuvable"
+    if home is None:
+        if station is not None:
+            candidate = ROOT / "logs" / f"oc-cli-s{int(station)}"
+        else:
+            candidate = ROOT / "logs" / "oc-cli-home"
+        home = candidate if candidate.is_dir() else ROOT / "logs" / "oc-cli-home"
+    home = Path(home)
+    home.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    # Match the probe that proved the 200: no ALL_PROXY and no NO_PROXY that
+    # an empty value could turn into "bypass everything" in the CLI runtime.
+    for key in ("ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"):
+        env.pop(key, None)
+    # The proxy process carries its own OPENCODE_* secrets (workspace key,
+    # paid/free routing). The isolated CLI HOME owns its auth; inheriting the
+    # proxy key makes the official client authenticate as the proxy account,
+    # which is exactly the identity the upstream refuses.
+    for key in list(env):
+        if key.startswith("OPENCODE_") or key in ("PROXY", "proxychains4"):
+            env.pop(key, None)
+    proxy = f"http://127.0.0.1:{int(proxy_port)}"
+    env.update(
+        {
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            "HTTPS_PROXY": proxy,
+            "HTTP_PROXY": proxy,
+            "https_proxy": proxy,
+            "http_proxy": proxy,
+        }
+    )
+    model_arg = str(model or "").strip()
+    if model_arg and "/" not in model_arg:
+        model_arg = f"opencode/{model_arg}"
+    try:
+        proc = subprocess.run(
+            [str(binary), "run", prompt, "--model", model_arg],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            env=env,
+            cwd=str(ROOT),
+        )
+        return int(proc.returncode), (proc.stdout or "") + (proc.stderr or "")
+    except subprocess.TimeoutExpired:
+        return 124, "official-cli: timeout"
+    except Exception as exc:  # pragma: no cover - opérationnel
+        return 1, f"official-cli: {type(exc).__name__}: {exc}"

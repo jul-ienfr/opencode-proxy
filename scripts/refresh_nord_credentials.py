@@ -72,7 +72,10 @@ def report(data: dict, status: int) -> dict:
 def _atomic_write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
+    # [2026-11-30] CRLF interdit : OpenVPN lit le mot de passe avec un `\r`
+    # final (25 octets au lieu de 24) et répond AUTH_FAILED sur TOUS les
+    # serveurs. `newline="\n"` désactive la traduction Windows.
+    tmp.write_text(text, encoding="utf-8", newline="\n")
     os.replace(tmp, path)
 
 

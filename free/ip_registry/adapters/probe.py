@@ -22,7 +22,7 @@ PAYLOAD_PATH = Path(__file__).resolve().parent.parent.parent / "official_payload
 # Official client versions with their measured TLS/Bun profiles. The probe
 # picks one deterministically per egress IP so it does not look like a single
 # frozen installation, while staying a profile a real client can emit.
-PROBE_VERSIONS = ("1.19.5", "1.19.3", "1.18.31", "1.19.0")
+PROBE_VERSIONS = ("2.4.1", "2.3.0")
 
 
 def classify_429_scope(body: str) -> str:
@@ -79,13 +79,8 @@ class StationProbe:
         self._validate_sse = bool(validate_sse)
         self._sse_timeout_s = max(0.5, float(sse_timeout_s))
         self._body, self._body_raw = self._load_payload()
-        # [P0 2026-11-14] The identity is chosen per egress IP among the
-        # 1.18.x/1.19.x profiles, but the current payload is a 2.2.5 capture.
-        # Sending a 2.2.5 body (13 tools, max_completion_tokens) with a 1.19.x
-        # UA is a wire mismatch and the gate answers 429 (disguised form
-        # rejection). Keep the matching 1.19.5 capture for those profiles.
-        self._body_v1, self._body_raw_v1 = self._load_payload(
-            str(PAYLOAD_PATH) + ".bak"
+        self._body_230, self._body_raw_230 = self._load_payload(
+            str(PAYLOAD_PATH.parent / "captures" / "2.3.0.json")
         )
 
     async def probe(self, station: int, model: str) -> ProbeResult:
@@ -164,7 +159,7 @@ class StationProbe:
                 last_error = f"{type(exc).__name__}: {exc}"
         return ProbeResult(status=0, tested_at=tested_at, error=last_error[:200])
 
-    def _template_fingerprint(self, model: str, version: str = "1.19.5") -> str:
+    def _template_fingerprint(self, model: str, version: str = "2.4.1") -> str:
         """Stable hash of the official request template for this model/version.
 
         Session/request IDs vary per egress and are intentionally excluded;
@@ -275,27 +270,30 @@ class StationProbe:
         with open(path or PAYLOAD_PATH, encoding="utf-8") as handle:
             data = json.load(handle)
         body = data.get("body") if isinstance(data, dict) else data
-        body = dict(body or {})
         raw = ""
         if isinstance(data, dict):
-            candidate = data.get("_body_raw")
-            expected = str(data.get("_body_sha256") or "")
+            candidate = data.get("_body_raw") or data.get("body_raw")
+            expected = str(data.get("_body_sha256") or data.get("body_sha256") or "")
             if isinstance(candidate, str) and candidate:
                 actual = hashlib.sha256(candidate.encode("utf-8")).hexdigest()
                 if not expected or actual == expected:
                     raw = candidate
+            if not body and isinstance(candidate, str) and candidate:
+                try:
+                    body = json.loads(candidate)
+                except Exception:
+                    body = None
+        body = dict(body or {})
         return body, raw
 
-    def _wire_bytes(self, model: str, version: str = "2.2.5") -> bytes:
-        """Exact official bytes; only the model string is substituted.
-
-        The raw body is the byte-exact client capture (compact UTF-8 JSON).
-        The 1.18.x/1.19.x identities use the matching 1.19.5 capture; the
-        2.2.x identity uses the current 2.2.5 capture.
-        """
-        v1 = str(version or "").startswith(("1.18", "1.19"))
-        body = self._body_v1 if v1 else self._body
-        body_raw = self._body_raw_v1 if v1 else self._body_raw
+    def _wire_bytes(self, model: str, version: str = "2.4.1") -> bytes:
+        """Exact capture bytes for the requested supported version."""
+        if str(version) == "2.3.0":
+            body = self._body_230
+            body_raw = self._body_raw_230
+        else:
+            body = self._body
+            body_raw = self._body_raw
         old = str(body.get("model") or "")
         if body_raw and model != old:
             needle = f'"model":{json.dumps(old, ensure_ascii=False)}'
@@ -312,13 +310,12 @@ class StationProbe:
 
     @staticmethod
     def _version_for(egress_ip: str) -> str:
-        # Only the 1.19.5 body capture is bundled. Any other 1.18.x/1.19.x
-        # identity paired with that body is a wire mismatch, and the gate can
-        # answer 429 as a disguised form rejection. Keep one matched pair.
-        return "1.19.5"
+        from free.identities import version_for
+
+        return version_for(egress_ip or "probe")
 
     @staticmethod
-    def _headers(egress_ip: str, version: str = "1.19.5") -> dict:
+    def _headers(egress_ip: str, version: str = "2.4.1") -> dict:
         # Lazy imports: the probe adapter must not drag the whole app at import.
         from free.identity_generator import generate_profile
 
@@ -355,7 +352,7 @@ class StationProbe:
         body = kwargs.pop("json", None)
         if body is not None and "content" not in kwargs:
             kwargs["content"] = oc._serialize_json_body(body)
-        version = str(kwargs.pop("fp_version", "1.19.5") or "1.19.5")
+        version = str(kwargs.pop("fp_version", "2.4.1") or "2.4.1")
         impersonate, fp = oc._get_free_fp_kwargs(version)
         if impersonate:
             kwargs["impersonate"] = impersonate

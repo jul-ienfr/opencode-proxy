@@ -277,6 +277,48 @@ def test_duplicate_ip_is_degraded_and_one_station_is_drained():
     assert 1 not in pool._draining_stations and 2 in pool._draining_stations
 
 
+def test_duplicate_ip_is_not_drained_when_rotation_is_not_queued():
+    """[T009] Un `False` explicite de `_launch_rotation` ne draine pas.
+
+    Sans ce test, une délégation superviseur morte (rotation non enfilée)
+    laissait la station dans `_draining_stations` à vie : exclue de la
+    sélection, plus jamais servie.
+    """
+    cfg = _cfg(rotation_planner={"enabled": True, "spare_station": 0})
+    st1 = _RelStation(1, "same-ip", config=cfg)
+    st2 = _RelStation(2, "same-ip", config=cfg)
+    st3 = _RelStation(3, "other-ip", config=cfg)
+    pool = fp.FreeIPPool(st1, st2)
+    pool.set_stations([st1, st2, st3])
+    pool._launch_rotation = lambda station, **kw: False  # type: ignore[method-assign]
+    assert pool._plan_duplicate_rotation("m") is False
+    assert pool._draining_stations == set()
+
+
+def test_duplicate_ip_is_drained_when_rotation_is_queued():
+    cfg = _cfg(rotation_planner={"enabled": True, "spare_station": 0})
+    st1 = _RelStation(1, "same-ip", config=cfg)
+    st2 = _RelStation(2, "same-ip", config=cfg)
+    st3 = _RelStation(3, "other-ip", config=cfg)
+    pool = fp.FreeIPPool(st1, st2)
+    pool.set_stations([st1, st2, st3])
+    pool._launch_rotation = lambda station, **kw: True  # type: ignore[method-assign]
+    assert pool._plan_duplicate_rotation("m") is True
+    assert len(pool._draining_stations) == 1
+
+
+def test_kick_connect_propagates_the_launch_result():
+    """[T009] `_kick_connect` ne jette plus le booléen de `_launch_rotation`."""
+    cfg = _cfg()
+    st1 = _RelStation(1, "1.1.1.1", config=cfg)
+    pool = fp.FreeIPPool(st1)
+    pool._launch_rotation = lambda station, **kw: False  # type: ignore[method-assign]
+    assert pool._kick_connect(st1) is False
+    pool._per_station(st1)["last_connect_attempt"] = 0.0
+    pool._launch_rotation = lambda station, **kw: True  # type: ignore[method-assign]
+    assert pool._kick_connect(st1) is True
+
+
 def test_duplicate_rotation_is_not_blocked_by_another_rotation():
     """A queued rotation for another station must not starve the duplicate fix."""
 
@@ -323,7 +365,9 @@ def test_get_status_exposes_reliability_instrumentation():
     pool._last_model = "m"
     status = pool.get_status()
     assert status["configured_stations"] == 2
-    assert status["usable_stations"] == 2
+    # [2026-11-30] `usable_stations` exige une preuve 200 : sans preuve
+    # client, une station routable n'est pas « usable ».
+    assert status["usable_stations"] == 0
     assert status["active_stations_with_quota"] == 2
     assert status["quota_profile"]["reserve_pct"] == 10.0
     assert status["quota_profile"]["rotation_pct"] == 20.0

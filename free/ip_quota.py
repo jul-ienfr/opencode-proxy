@@ -32,6 +32,10 @@ BAD = "bad"
 _SELECTABLE = {QUALIFIED, ACTIVE}
 _NON_SELECTABLE = {WARMING, DRAINING, EXHAUSTED, BAD}
 
+#: Borne de sécurité à la restauration d'un blocage : une durée restante
+#: incohérente ne doit jamais exclure un lease plus de 24 h. [P0 2026-11-20]
+_MAX_BLOCK_RESTORE_S = 86400.0
+
 
 def _now(now: float | None) -> float:
     return float(now if now is not None else time.monotonic())
@@ -416,6 +420,15 @@ class IpQuotaRegistry:
         return [item.snapshot(ts) for item in items]
 
     def export_state(self) -> list[dict[str, Any]]:
+        """État persistable, en **durées restantes** (P0 2026-11-20).
+
+        ``_now()`` est ``time.monotonic()``, qui **repart de zéro au reboot** :
+        persister ``blocked_until`` / ``last_429_at`` / ``last_ok_at`` tels
+        quels rendait les échéances absurdes après un redémarrage (un blocage
+        de 20 min devenait « dans 20 min + uptime précédent »). On persiste des
+        secondes restantes, rejouées sur l'horloge courante au boot.
+        """
+        ts = _now(None)
         return [
             {
                 "station": item.station,
@@ -426,12 +439,19 @@ class IpQuotaRegistry:
                 "success_count": item.success_count,
                 "error_count": item.error_count,
                 "recent_429": item.recent_429,
-                "last_429_at": item.last_429_at,
-                "last_ok_at": item.last_ok_at,
-                "blocked_until": item.blocked_until,
                 "state": item.state,
                 "latency_ms": item.latency_ms,
                 "server_health": item.server_health,
+                # Durées restantes (rejouables après reboot).
+                "blocked_remaining_s": max(0.0, float(item.blocked_until) - ts)
+                if item.blocked_until
+                else 0.0,
+                "last_429_age_s": max(0.0, ts - float(item.last_429_at))
+                if item.last_429_at
+                else None,
+                "last_ok_age_s": max(0.0, ts - float(item.last_ok_at))
+                if item.last_ok_at
+                else None,
             }
             for item in self._items.values()
         ]
@@ -470,9 +490,35 @@ class IpQuotaRegistry:
                 item.success_count = max(0, int(raw.get("success_count", 0) or 0))
                 item.error_count = max(0, int(raw.get("error_count", 0) or 0))
                 item.recent_429 = max(0, int(raw.get("recent_429", 0) or 0))
-                item.last_429_at = max(0.0, float(raw.get("last_429_at", 0.0) or 0.0))
-                item.last_ok_at = max(0.0, float(raw.get("last_ok_at", 0.0) or 0.0))
-                item.blocked_until = max(0.0, float(raw.get("blocked_until", 0.0) or 0.0))
+                # [P0 2026-11-20] Rejouer les DURÉES RESTANTES sur l'horloge
+                # courante. Repli ancien format : une valeur monotone ne peut
+                # pas dépasser l'uptime courant, sinon c'est un epoch d'un
+                # boot antérieur → écartée.
+                _now_ts = _now(None)
+                _429_age = raw.get("last_429_age_s")
+                if _429_age is not None:
+                    item.last_429_at = max(0.0, _now_ts - max(0.0, float(_429_age or 0.0)))
+                else:
+                    _legacy_429 = float(raw.get("last_429_at", 0.0) or 0.0)
+                    item.last_429_at = (
+                        _legacy_429 if 0.0 < _legacy_429 <= _now_ts else 0.0
+                    )
+                _ok_age = raw.get("last_ok_age_s")
+                if _ok_age is not None:
+                    item.last_ok_at = max(0.0, _now_ts - max(0.0, float(_ok_age or 0.0)))
+                else:
+                    _legacy_ok = float(raw.get("last_ok_at", 0.0) or 0.0)
+                    item.last_ok_at = (
+                        _legacy_ok if 0.0 < _legacy_ok <= _now_ts else 0.0
+                    )
+                _blocked_rem = raw.get("blocked_remaining_s")
+                if _blocked_rem is not None:
+                    _rem = min(
+                        max(0.0, float(_blocked_rem or 0.0)), _MAX_BLOCK_RESTORE_S
+                    )
+                    item.blocked_until = _now_ts + _rem if _rem > 0 else 0.0
+                else:
+                    item.blocked_until = 0.0
                 state = str(raw.get("state") or QUALIFIED)
                 item.state = state if state in _SELECTABLE | _NON_SELECTABLE else QUALIFIED
                 latency = raw.get("latency_ms")

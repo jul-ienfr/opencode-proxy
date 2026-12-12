@@ -13,7 +13,7 @@ import pytest
 from free.identities import VERSION_SPECS
 from free.profile_generator import VerifiedProfileGenerator
 from free.profile_registry import (
-    PROFILE_225,
+    PROFILE_241,
     STATUS_CANDIDATE,
     STATUS_REJECTED,
     STATUS_STALE,
@@ -33,20 +33,17 @@ from free.profile_verifier import ProfileVerifier
 
 
 def _profile(
-    profile_id: str = "oc-2.2.5-cli-13",
+    profile_id: str = "oc-2.4.1-cli-14",
     *,
-    version: str = "2.2.5",
+    version: str = "2.4.1",
     client: str = "cli",
-    tls_family: str = PROFILE_225["tls_family"],
-    tools_count: int = PROFILE_225["tools_count"],
-    user_agent: str = "opencode/latest/2.2.5/cli",
+    tls_family: str = PROFILE_241["tls_family"],
+    tools_count: int = PROFILE_241["tools_count"],
+    user_agent: str = "opencode/latest/2.4.1/cli",
     session_headers: list[str] | None = None,
     ttl_s: float = 1000.0,
 ) -> VerifiedProfile:
-    if version == "2.2.5":
-        md5 = PROFILE_225["ja3_md5"]
-    else:
-        md5 = str(VERSION_SPECS[version]["ja3_md5"])
+    md5 = str(VERSION_SPECS[version]["ja3_md5"])
     return VerifiedProfile(
         profile_id=profile_id,
         version=version,
@@ -56,7 +53,7 @@ def _profile(
         ja3_md5=md5,
         sigalgs=["rsa_pss_rsae_sha256"],
         user_agent=user_agent,
-        body_capture="free/captures/2.2.5.json",
+        body_capture="free/captures/2.4.1.json",
         body_sha256="a" * 64,
         tools_count=tools_count,
         session_headers=session_headers
@@ -99,12 +96,12 @@ def test_two_distinct_passes_promote_to_verified():
         ["block-a", "block-b", "block-c"],
         clock=lambda: 1000.0,
     )
-    outcome = verifier.verify(registry, "oc-2.2.5-cli-13")
+    outcome = verifier.verify(registry, "oc-2.4.1-cli-14")
     assert outcome.status == STATUS_VERIFIED
     assert outcome.passes == 2
     assert outcome.rejects == 0
     assert outcome.reason == "verified"
-    profile = registry.get("oc-2.2.5-cli-13")
+    profile = registry.get("oc-2.4.1-cli-14")
     assert profile is not None
     assert profile.expires_at == 2000.0
 
@@ -118,7 +115,7 @@ def test_quota_is_not_a_reject():
         "block-c": _evidence("block-c", 429, content=False),
     }
     verifier = ProfileVerifier(lambda profile, block: responses[block], responses, clock=lambda: 1000.0)
-    outcome = verifier.verify(registry, "oc-2.2.5-cli-13")
+    outcome = verifier.verify(registry, "oc-2.4.1-cli-14")
     assert outcome.status == STATUS_CANDIDATE
     assert outcome.passes == 1
     assert outcome.rejects == 0
@@ -134,7 +131,7 @@ def test_three_distinct_rejects_reject_profile():
         ["block-a", "block-b", "block-c", "block-d"],
         clock=lambda: 1000.0,
     )
-    outcome = verifier.verify(registry, "oc-2.2.5-cli-13")
+    outcome = verifier.verify(registry, "oc-2.4.1-cli-14")
     assert outcome.status == STATUS_REJECTED
     assert outcome.rejects == 3
     assert outcome.passes == 0
@@ -188,20 +185,19 @@ def test_assign_without_verified_profile_returns_no_verified():
 
 def test_audit_flags_mixed_ua_and_body():
     profile = _profile(
-        "oc-1.19.3-desktop-11",
-        version="1.19.3",
-        client="desktop",
+        "oc-2.3.0-cli-14",
+        version="2.3.0",
+        tools_count=14,
+        user_agent="opencode/latest/2.4.1/cli",
         tls_family="bun-1.3.14",
-        tools_count=11,
-        user_agent="opencode/latest/2.2.5/cli",
     )
     reasons = audit_profile(profile)
     assert "ua_version_mismatch" in reasons
-    assert "ua_bun_mismatch" in reasons
+    assert "tools_count:14!=13" in reasons
     registry = ProfileRegistry([profile])
     audit = registry.audit()
     assert audit.status == "mixed"
-    assert audit.mixed[0]["profile_id"] == "oc-1.19.3-desktop-11"
+    assert audit.mixed[0]["profile_id"] == "oc-2.3.0-cli-14"
 
 
 def test_audit_accepts_consistent_225_profile():
@@ -215,7 +211,7 @@ def test_registry_roundtrip_is_atomic(tmp_path):
     assert target.exists()
     assert not list(target.parent.glob("*.tmp"))
     loaded = ProfileRegistry.load(target)
-    assert loaded.get("oc-2.2.5-cli-13") is not None
+    assert loaded.get("oc-2.4.1-cli-14") is not None
     assert json.loads(target.read_text(encoding="utf-8"))["schema"] == 1
 
 
@@ -235,28 +231,28 @@ def test_corrupt_registry_falls_back_to_empty(tmp_path):
 
 def test_profile_from_generated_preserves_wire_fields():
     generated = {
-        "version": "1.19.5",
-        "client": "desktop",
+        "version": "2.4.1",
+        "client": "cli",
         "tls": {
             "ja3": "771,4865",
-            "ja3_md5": VERSION_SPECS["1.19.5"]["ja3_md5"],
+            "ja3_md5": VERSION_SPECS["2.4.1"]["ja3_md5"],
             "sigalgs": ["rsa_pss_rsae_sha256"],
         },
         "headers": {
-            "User-Agent": "opencode/1.19.5 ai-sdk/provider-utils/4.0.23 runtime/bun/1.4.4",
+            "User-Agent": "opencode/latest/2.4.1/cli",
             "x-opencode-session": "ses_x",
             "x-opencode-session-id": "ses_x",
         },
     }
     profile = VerifiedProfile.from_generated(
         generated,
-        body_capture="free/captures/1.19.5.json",
+        body_capture="free/captures/2.4.1.json",
         body_sha256="b" * 64,
-        tools_count=11,
+        tools_count=14,
     )
-    assert profile.profile_id == "oc-1.19.5-desktop-11"
+    assert profile.profile_id == "oc-2.4.1-cli-14"
     assert profile.tls_family == "bun-1.4.4"
-    assert profile.user_agent.startswith("opencode/1.19.5")
+    assert profile.user_agent == "opencode/latest/2.4.1/cli"
     assert "x-opencode-session-id" in profile.session_headers
 
 
@@ -264,11 +260,11 @@ def test_generator_registers_candidate_then_emits_only_after_verification():
     registry = ProfileRegistry()
     generator = VerifiedProfileGenerator(registry)
     candidate = generator.register(
-        "1.19.5",
-        "desktop",
-        body_capture="free/captures/1.19.5.json",
+        "2.4.1",
+        "cli",
+        body_capture="free/captures/2.4.1.json",
         body_sha256="c" * 64,
-        tools_count=11,
+        tools_count=14,
     )
     assert candidate.status == STATUS_CANDIDATE
     assert generator.for_station("warp-1", "secret", now=1000.0) is None

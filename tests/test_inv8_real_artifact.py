@@ -5,10 +5,8 @@ chaque artefact déclaré dans la configuration existe sur disque et est
 versionné par git. Le fichier `free/official_payload.json.bak` est explicitement
 hors périmètre (c'est un duplicata optionnel non versionné).
 
-L'audit 2026-11-20 a repéré les manquants suivants, maintenant corrigés :
-- `free/captures/1.18.31.json` et `free/captures/1.19.3.json` supprimés
-  du registre alors que `free/profiles/verified_profiles.json` y référait
-  (corrigé en pointer vers les captures existantes 1.19.5 / 2.2.5 / 2.3.0).
+Seules les captures `free/captures/2.4.1.json` et
+`free/captures/2.3.0.json` restent déclarées et versionnées.
 """
 
 from __future__ import annotations

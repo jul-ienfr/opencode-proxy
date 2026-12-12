@@ -46,6 +46,29 @@ def build_stations_payload(
             status = {}
         sid = int(getattr(manager, "_station", 0) or 0)
         station_health = _health_for(sid)
+        project = getattr(pool, "client_station_verdict", None)
+        verdict = project(manager) if callable(project) else {}
+        routable = bool(verdict.get("routable"))
+        reason = verdict.get("client_usable_reason")
+        _proven = bool(verdict.get("client_usable"))
+        _egress_p = status.get("ip") or status.get("current_ip")
+        _status_p = str(status.get("status") or status.get("vpn_status") or "").lower()
+        _egress_state_p = str(
+            status.get("egress_state")
+            or getattr(manager, "_egress_state", "")
+            or ""
+        ).lower()
+        # [2026-11-30] `tunnel_up` = le tunnel porte du trafic, indépendamment
+        # du quota free. `transport_usable` l'expose ; `usable` reste réservé
+        # à une preuve 200 (constitution I/VII).
+        _tunnel_up = bool(_egress_p) and _status_p in ("connected", "degraded") and (
+            _egress_state_p != "tunnel_down"
+        )
+        _health_state = station_health.get("state") or status.get("status") or "unknown"
+        if _health_state == "usable" and not _proven:
+            # [2026-11-30] « usable » est réservé à une preuve 200. Un tunnel
+            # up sans preuve est `routable` (ou `unproven`), jamais `usable`.
+            _health_state = "routable" if routable else "unproven"
         rows.append(
             {
                 "provider": "nordvpn",
@@ -53,15 +76,23 @@ def build_stations_payload(
                 "container": status.get("container")
                 or getattr(manager, "_docker_container", ""),
                 "generation": int(status.get("generation", 0) or 0),
-                "state": station_health.get("state") or status.get("status") or "unknown",
-                "client_usable": bool(station_health.get("usable", False)),
-                "egress_ip": status.get("ip") or status.get("current_ip"),
+                "state": _health_state,
+                "model": verdict.get("model"),
+                "routable": routable,
+                "tunnel_up": _tunnel_up,
+                "transport_usable": _tunnel_up,
+                "client_usable": _proven,
+                "egress_ip": _egress_p,
                 "block": quota_block(status.get("ip") or status.get("current_ip")),
                 "quota_state": "unknown",
                 "reset_at": None,
-                "last_evidence": None,
-                "reason": station_health.get("last_error") or status.get("error"),
-                "next_action": "none" if station_health.get("usable") else "repair",
+                "last_evidence": verdict.get("last_evidence"),
+                "reason": reason or station_health.get("last_error") or status.get("error"),
+                "next_action": (
+                    "verify" if reason == "awaiting-client-proof" or not verdict
+                    else "none" if routable or str(reason).startswith("quota=")
+                    else "repair"
+                ),
                 "provider_details": {
                     "stack": status.get("assigned_stack") or status.get("stack"),
                     "transport": status.get("ovpn_protocol_effective"),
@@ -79,18 +110,41 @@ def build_stations_payload(
             station_health = _health_for(sid)
             egress = getattr(endpoint, "egress_ip", None)
             try:
-                endpoint_usable = bool(pool._socks5_client_usable(endpoint))
+                endpoint_transport = bool(pool._socks5_client_usable(endpoint))
             except Exception:
-                endpoint_usable = bool(station_health.get("usable", False) and egress)
+                endpoint_transport = bool(station_health.get("usable", False) and egress)
+            # [2026-11-30] Une preuve 200 (bucket modèle) est requise pour
+            # `client_usable`/`state=client_usable` ; l'egress seul ne suffit pas.
+            try:
+                from free.egress_probes import DEFAULT_PROBE_MODEL
+
+                _models = [
+                    m
+                    for m in (
+                        str(getattr(pool, "_last_model", "") or ""),
+                        DEFAULT_PROBE_MODEL,
+                    )
+                    if m
+                ]
+                endpoint_usable = bool(
+                    endpoint_transport
+                    and any(
+                        pool.model_bucket_usable(m, endpoint) for m in _models
+                    )
+                )
+            except Exception:
+                endpoint_usable = False
             rows.append(
                 {
                     "provider": "warp",
                     "station": sid,
                     "container": getattr(endpoint, "container", None),
                     "generation": 0,
+                    "transport_usable": endpoint_transport,
+                    "tunnel_up": endpoint_transport,
                     "state": "client_usable"
                     if endpoint_usable
-                    else (station_health.get("state") or "degraded"),
+                    else ("routable" if endpoint_transport else (station_health.get("state") or "degraded")),
                     "client_usable": endpoint_usable,
                     "egress_ip": egress,
                     "block": bucket_for_endpoint(endpoint),

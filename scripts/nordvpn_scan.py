@@ -271,7 +271,7 @@ def _probe(port: int, ip: str, body: dict, imp: str, fp: dict | None):
         f"scan-{port}-{ip}",
         base_project="global",
         forced_client="desktop",
-        forced_version="1.19.5",
+        forced_version="2.4.1",
         generation=1,
         persist=False,
     )
@@ -703,7 +703,7 @@ def main() -> int:
     with open(ROOT / "free" / "official_payload.json", encoding="utf-8") as f:
         body = json.load(f)["body"]
     body["model"] = MODEL
-    imp, fp = oc._get_free_fp_kwargs("1.19.5")
+    imp, fp = oc._get_free_fp_kwargs("2.4.1")
 
     print(f"stations={stations} countries={len(countries)} passes={args.passes}")
     print(f"registry: {REGISTRY_PATH}")

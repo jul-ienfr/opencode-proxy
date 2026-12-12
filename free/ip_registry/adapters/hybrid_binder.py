@@ -36,9 +36,14 @@ class HybridBinder:
         compose: ComposeHostnameBinder,
         clock: Callable[[], float] = time.monotonic,
         cache_s: float = 300.0,
+        allow_compose: bool = True,
     ) -> None:
+        """``allow_compose=False`` keeps a catalog scan fully in place: a
+        failed control switch skips the candidate instead of recreating the
+        container (~2 min each)."""
         self._control = control
         self._compose = compose
+        self._allow_compose = bool(allow_compose)
         self._clock = clock
         self._cache_s = max(0.0, float(cache_s))
         self._known: dict[int, str] = {}
@@ -93,6 +98,10 @@ class HybridBinder:
                     # failed_degraded station loop is different: a recreate is
                     # the only way to reset it.
                     return result
+        if not self._allow_compose:
+            # In-place-only scan: the caller probes the candidate itself and
+            # moves on; recreating the container would defeat the sweep.
+            return BindResult(False, hostname, error="in-place-only")
         result = await self._compose.assign(
             station,
             hostname,

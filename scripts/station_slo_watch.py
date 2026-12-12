@@ -177,9 +177,7 @@ def _update_incidents(
             continue
         if sid <= 0:
             continue
-        client_usable = bool(station.get("station_usable")) and bool(
-            station.get("model_usable")
-        )
+        client_usable = station.get("client_usable") is True
         if not client_usable and sid not in open_ids:
             cursor = conn.execute(
                 """
@@ -253,13 +251,12 @@ def _build_row(base: str, no_metrics: bool) -> dict:
                 "ip": st.get("current_ip"),
                 "station_usable": bool(st.get("station_usable")),
                 "model_usable": bool(st.get("model_usable")),
-                "client_usable": bool(st.get("station_usable"))
-                and bool(st.get("model_usable")),
+                "client_usable": st.get("client_usable") is True,
                 "flap_1h": (st.get("vpn") or {}).get("flap_count_1h"),
                 "secondary": (st.get("vpn") or {}).get("secondary_path_issue"),
                 "auth_failed": (st.get("vpn") or {}).get("auth_failed"),
                 "total_switches": (st.get("vpn") or {}).get("total_switches"),
-                "reason": st.get("non_routable_reason"),
+                "reason": st.get("client_usable_reason") or st.get("non_routable_reason"),
             }
             for st in (s.get("stations") or [])
         ],

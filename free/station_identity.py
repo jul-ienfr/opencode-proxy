@@ -484,7 +484,7 @@ def template_official_body(
 class StationIdentity:
     label: str
     secret: bytes
-    version: str = "2.2.5"
+    version: str = "2.4.1"
     client: str = "cli"
     project: str = field(init=False)
     trace: str = field(init=False)
@@ -547,15 +547,10 @@ class StationIdentity:
         client = str(profile.client if profile is not None else self.client)
         user_agent = str(profile.user_agent if profile is not None else "")
         if not user_agent:
-            user_agent = "opencode/latest/2.2.5/cli"
+            user_agent = "opencode/latest/2.4.1/cli"
         style = str(wire_style or "auto")
         if style == "auto":
-            if version == "1.18.31":
-                style = "legacy18"
-            elif version in ("1.19.0", "1.19.3"):
-                style = "legacy19"
-            else:
-                style = "official"
+            style = "official"
         session = self.session_for(conversation_key)
         out: dict[str, str] = {
             "Authorization": "Bearer public",
@@ -576,7 +571,7 @@ class StationIdentity:
             out["x-opencode-request"] = request
             out["x-opencode-session"] = session
             out["x-opencode-session-id"] = session
-            if version == "2.2.5":
+            if version in ("2.3.0", "2.4.1"):
                 span = secrets.token_hex(8)
                 parent = secrets.token_hex(8)
                 out["b3"] = f"{self.trace}-{span}-1-{parent}"
@@ -593,6 +588,13 @@ class StationIdentity:
             if host:
                 out["Host"] = host
             out["Accept-Encoding"] = "gzip, deflate, br, zstd"
+        if style == "official":
+            try:
+                from free.impersonation import apply_spec
+
+                out = apply_spec(out, session, version)
+            except Exception:
+                pass
         return out
 
     def snapshot(self) -> dict[str, str]:
@@ -737,7 +739,7 @@ class StationIdentityVault:
         self._identities: dict[str, StationIdentity] = {}
         self._lock = threading.Lock()
 
-    def identity_for(self, label: str, *, version: str = "2.2.5", client: str = "cli") -> StationIdentity:
+    def identity_for(self, label: str, *, version: str = "2.4.1", client: str = "cli") -> StationIdentity:
         key = str(label or "").strip() or "station"
         with self._lock:
             existing = self._identities.get(key)

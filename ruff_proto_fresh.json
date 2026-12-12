@@ -1,0 +1,3144 @@
+[
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 87,
+      "row": 45
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_anthropic.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import hashlib\r\nimport json\r\nimport re\r\nimport time\r\nimport uuid\r\nfrom collections import OrderedDict\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom config.effort_policy import resolve_effort as _resolve_effort\r\nfrom dashboard.display import debug as _debug\r\n\r\nfrom .mapping_io import (\r\n    _apply_anthropic_effort,\r\n    _extract_text,\r\n    _normalize_tool_schema,\r\n    _set_output_token_limit,\r\n    _tool_id_or_stable,\r\n    _usage_int,\r\n    anthropic_usage_from_openai,\r\n)\r\nfrom .mapping_relay import _relay_anthropic_optional_fields\r\nfrom .mapping_tools import (\r\n    _PARITY_DISABLED,\r\n    filter_empty_anthropic_messages,\r\n    restore_tool_name,\r\n    scrub_claude_tool_id,\r\n)\r\nfrom .tool_aliases import adapt_tool_call, dropped_tool_call_text, tool_call_supported\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 47
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 60,
+      "row": 40
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import hashlib\r\nimport json\r\nfrom collections import OrderedDict\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\nfrom config import yaml_get\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom config.effort_policy import resolve_effort as _resolve_effort\r\nfrom dashboard.display import debug as _debug\r\n\r\nfrom .mapping_io import (\r\n    _REDACTED_THINKING_CACHE_MAX,\r\n    _apply_anthropic_effort,\r\n    _cache_control_to_openai_breakpoint,\r\n    _drop_orphan_tool_messages,\r\n    _extract_text,\r\n    _normalize_tool_schema,\r\n    _redacted_thinking_cache,\r\n    _set_output_token_limit,\r\n    _strip_billing_header,\r\n    _system_cache_control,\r\n)\r\nfrom .mapping_relay import filter_anthropic_request_body as _filter_anthropic_request_body\r\nfrom .mapping_tools import _apply_cache_control_to_messages\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 43
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "F401",
+    "end_location": {
+      "column": 28,
+      "row": 29
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "from .mapping_io import (\r\n    _REDACTED_THINKING_CACHE_MAX,\r\n    _cache_control_to_openai_breakpoint,\r\n    _drop_orphan_tool_messages,\r\n    _extract_text,\r\n    _normalize_tool_schema,\r\n    _redacted_thinking_cache,\r\n    _set_output_token_limit,\r\n    _system_cache_control,\r\n    _strip_billing_header,\r\n)",
+          "end_location": {
+            "column": 2,
+            "row": 38
+          },
+          "location": {
+            "column": 1,
+            "row": 27
+          }
+        }
+      ],
+      "message": "Remove unused import: `.mapping_io._apply_anthropic_effort`"
+    },
+    "location": {
+      "column": 5,
+      "row": 29
+    },
+    "message": "`.mapping_io._apply_anthropic_effort` imported but unused",
+    "name": "unused-import",
+    "noqa_row": 29,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-import"
+  },
+  {
+    "cell": null,
+    "code": "F401",
+    "end_location": {
+      "column": 91,
+      "row": 39
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 40
+          },
+          "location": {
+            "column": 1,
+            "row": 39
+          }
+        }
+      ],
+      "message": "Remove unused import: `.mapping_relay.filter_anthropic_request_body`"
+    },
+    "location": {
+      "column": 61,
+      "row": 39
+    },
+    "message": "`.mapping_relay.filter_anthropic_request_body` imported but unused",
+    "name": "unused-import",
+    "noqa_row": 39,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-import"
+  },
+  {
+    "cell": null,
+    "code": "F401",
+    "end_location": {
+      "column": 60,
+      "row": 40
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 41
+          },
+          "location": {
+            "column": 1,
+            "row": 40
+          }
+        }
+      ],
+      "message": "Remove unused import: `.mapping_tools._apply_cache_control_to_messages`"
+    },
+    "location": {
+      "column": 28,
+      "row": 40
+    },
+    "message": "`.mapping_tools._apply_cache_control_to_messages` imported but unused",
+    "name": "unused-import",
+    "noqa_row": 40,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-import"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 41,
+      "row": 102
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 12,
+      "row": 102
+    },
+    "message": "Undefined name `filter_anthropic_request_body`",
+    "name": "undefined-name",
+    "noqa_row": 102,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 49,
+      "row": 275
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 31,
+      "row": 275
+    },
+    "message": "Undefined name `_tool_id_or_stable`",
+    "name": "undefined-name",
+    "noqa_row": 275,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 48,
+      "row": 651
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 28,
+      "row": 651
+    },
+    "message": "Undefined name `_sanitize_chat_tools`",
+    "name": "undefined-name",
+    "noqa_row": 651,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 57,
+      "row": 703
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 34,
+      "row": 703
+    },
+    "message": "Undefined name `_remap_chat_tool_choice`",
+    "name": "undefined-name",
+    "noqa_row": 703,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 32,
+      "row": 707
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 707
+    },
+    "message": "Undefined name `_relay_chat_optional_fields`",
+    "name": "undefined-name",
+    "noqa_row": 707,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 34,
+      "row": 714
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 9,
+      "row": 714
+    },
+    "message": "Undefined name `_remap_chat_history_names`",
+    "name": "undefined-name",
+    "noqa_row": 714,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 32,
+      "row": 735
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 16,
+      "row": 735
+    },
+    "message": "Undefined name `_PARITY_DISABLED`",
+    "name": "undefined-name",
+    "noqa_row": 735,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 42,
+      "row": 736
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 13,
+      "row": 736
+    },
+    "message": "Undefined name `_apply_opencode_client_parity`",
+    "name": "undefined-name",
+    "noqa_row": 736,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 39,
+      "row": 747
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 9,
+      "row": 747
+    },
+    "message": "Undefined name `_apply_top_level_cache_control`",
+    "name": "undefined-name",
+    "noqa_row": 747,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 40,
+      "row": 748
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 9,
+      "row": 748
+    },
+    "message": "Undefined name `_enforce_cache_breakpoint_limit`",
+    "name": "undefined-name",
+    "noqa_row": 748,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 45,
+      "row": 763
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 14,
+      "row": 763
+    },
+    "message": "Undefined name `_enforce_cache_breakpoint_limit`",
+    "name": "undefined-name",
+    "noqa_row": 763,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 68,
+      "row": 763
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 46,
+      "row": 763
+    },
+    "message": "Undefined name `_restructure_for_cache`",
+    "name": "undefined-name",
+    "noqa_row": 763,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 44,
+      "row": 790
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 16,
+      "row": 790
+    },
+    "message": "Undefined name `_HAS_SYNTHETIC_REASONING_KEY`",
+    "name": "undefined-name",
+    "noqa_row": 790,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 34,
+      "row": 796
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": null,
+    "location": {
+      "column": 16,
+      "row": 796
+    },
+    "message": "Undefined name `_TOOL_NAME_MAP_KEY`",
+    "name": "undefined-name",
+    "noqa_row": 796,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 42,
+      "row": 30
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import copy\r\nimport hashlib\r\nimport json\r\nimport re\r\nfrom collections import OrderedDict\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\nfrom config import CACHE_MIN_PROMPT_SIZE, yaml_get\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom config.limits import clamp_output_token_limit as _clamp_output_token_limit\r\nfrom dashboard.display import debug as _debug\r\nfrom dashboard.display import log as _log\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 33
+          },
+          "location": {
+            "column": 1,
+            "row": 9
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 9
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 9,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 12,
+      "row": 98
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 98
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 98,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 42,
+      "row": 119
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import copy\r\nimport hashlib\r\nimport json\r\nimport re\r\nfrom collections import OrderedDict\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\nfrom config import CACHE_MIN_PROMPT_SIZE, yaml_get\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom config.limits import clamp_output_token_limit as _clamp_output_token_limit\r\nfrom dashboard.display import debug as _debug\r\nfrom dashboard.display import log as _log\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 122
+          },
+          "location": {
+            "column": 1,
+            "row": 98
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 98
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 98,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "F811",
+    "end_location": {
+      "column": 12,
+      "row": 98
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 99
+          },
+          "location": {
+            "column": 1,
+            "row": 98
+          }
+        }
+      ],
+      "message": "Remove definition: `copy`"
+    },
+    "location": {
+      "column": 8,
+      "row": 98
+    },
+    "message": "Redefinition of unused `copy` from line 9: `copy` redefined here",
+    "name": "redefined-while-unused",
+    "noqa_row": 98,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/redefined-while-unused"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 15,
+      "row": 99
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 99
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 99,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F811",
+    "end_location": {
+      "column": 15,
+      "row": 99
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 100
+          },
+          "location": {
+            "column": 1,
+            "row": 99
+          }
+        }
+      ],
+      "message": "Remove definition: `hashlib`"
+    },
+    "location": {
+      "column": 8,
+      "row": 99
+    },
+    "message": "Redefinition of unused `hashlib` from line 10: `hashlib` redefined here",
+    "name": "redefined-while-unused",
+    "noqa_row": 99,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/redefined-while-unused"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 12,
+      "row": 100
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 100
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 100,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F811",
+    "end_location": {
+      "column": 12,
+      "row": 100
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 101
+          },
+          "location": {
+            "column": 1,
+            "row": 100
+          }
+        }
+      ],
+      "message": "Remove definition: `json`"
+    },
+    "location": {
+      "column": 8,
+      "row": 100
+    },
+    "message": "Redefinition of unused `json` from line 11: `json` redefined here",
+    "name": "redefined-while-unused",
+    "noqa_row": 100,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/redefined-while-unused"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 10,
+      "row": 101
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 101
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 101,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F811",
+    "end_location": {
+      "column": 10,
+      "row": 101
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 102
+          },
+          "location": {
+            "column": 1,
+            "row": 101
+          }
+        }
+      ],
+      "message": "Remove definition: `re`"
+    },
+    "location": {
+      "column": 8,
+      "row": 101
+    },
+    "message": "Redefinition of unused `re` from line 12: `re` redefined here",
+    "name": "redefined-while-unused",
+    "noqa_row": 101,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/redefined-while-unused"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 36,
+      "row": 102
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 102
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 102,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F811",
+    "end_location": {
+      "column": 36,
+      "row": 102
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 103
+          },
+          "location": {
+            "column": 1,
+            "row": 102
+          }
+        }
+      ],
+      "message": "Remove definition: `OrderedDict`"
+    },
+    "location": {
+      "column": 25,
+      "row": 102
+    },
+    "message": "Redefinition of unused `OrderedDict` from line 13: `OrderedDict` redefined here",
+    "name": "redefined-while-unused",
+    "noqa_row": 102,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/redefined-while-unused"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 23,
+      "row": 103
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 103
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 103,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 25,
+      "row": 109
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 109
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 109,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F811",
+    "end_location": {
+      "column": 25,
+      "row": 109
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 110
+          },
+          "location": {
+            "column": 1,
+            "row": 109
+          }
+        }
+      ],
+      "message": "Remove definition: `_orjson`"
+    },
+    "location": {
+      "column": 18,
+      "row": 109
+    },
+    "message": "Redefinition of unused `_orjson` from line 20: `_orjson` redefined here",
+    "name": "redefined-while-unused",
+    "noqa_row": 109,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/redefined-while-unused"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 51,
+      "row": 111
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 111
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 111,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F811",
+    "end_location": {
+      "column": 41,
+      "row": 111
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 112
+          },
+          "location": {
+            "column": 1,
+            "row": 111
+          }
+        }
+      ],
+      "message": "Remove definition: `CACHE_MIN_PROMPT_SIZE`"
+    },
+    "location": {
+      "column": 20,
+      "row": 111
+    },
+    "message": "Redefinition of unused `CACHE_MIN_PROMPT_SIZE` from line 22: `CACHE_MIN_PROMPT_SIZE` redefined here",
+    "name": "redefined-while-unused",
+    "noqa_row": 111,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/redefined-while-unused"
+  },
+  {
+    "cell": null,
+    "code": "F811",
+    "end_location": {
+      "column": 51,
+      "row": 111
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 112
+          },
+          "location": {
+            "column": 1,
+            "row": 111
+          }
+        }
+      ],
+      "message": "Remove definition: `yaml_get`"
+    },
+    "location": {
+      "column": 43,
+      "row": 111
+    },
+    "message": "Redefinition of unused `yaml_get` from line 22: `yaml_get` redefined here",
+    "name": "redefined-while-unused",
+    "noqa_row": 111,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/redefined-while-unused"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 80,
+      "row": 117
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 117
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 117,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F811",
+    "end_location": {
+      "column": 80,
+      "row": 117
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 118
+          },
+          "location": {
+            "column": 1,
+            "row": 117
+          }
+        }
+      ],
+      "message": "Remove definition: `_clamp_output_token_limit`"
+    },
+    "location": {
+      "column": 55,
+      "row": 117
+    },
+    "message": "Redefinition of unused `_clamp_output_token_limit` from line 28: `_clamp_output_token_limit` redefined here",
+    "name": "redefined-while-unused",
+    "noqa_row": 117,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/redefined-while-unused"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 46,
+      "row": 118
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 118
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 118,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F811",
+    "end_location": {
+      "column": 46,
+      "row": 118
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 119
+          },
+          "location": {
+            "column": 1,
+            "row": 118
+          }
+        }
+      ],
+      "message": "Remove definition: `_debug`"
+    },
+    "location": {
+      "column": 40,
+      "row": 118
+    },
+    "message": "Redefinition of unused `_debug` from line 29: `_debug` redefined here",
+    "name": "redefined-while-unused",
+    "noqa_row": 118,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/redefined-while-unused"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 42,
+      "row": 119
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 119
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 119,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "F811",
+    "end_location": {
+      "column": 42,
+      "row": 119
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 120
+          },
+          "location": {
+            "column": 1,
+            "row": 119
+          }
+        }
+      ],
+      "message": "Remove definition: `_log`"
+    },
+    "location": {
+      "column": 38,
+      "row": 119
+    },
+    "message": "Redefinition of unused `_log` from line 30: `_log` redefined here",
+    "name": "redefined-while-unused",
+    "noqa_row": 119,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/redefined-while-unused"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 44,
+      "row": 209
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 24,
+      "row": 209
+    },
+    "message": "Undefined name `scrub_claude_tool_id`",
+    "name": "undefined-name",
+    "noqa_row": 209,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 32,
+      "row": 796
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 16,
+      "row": 796
+    },
+    "message": "Undefined name `_PARITY_DISABLED`",
+    "name": "undefined-name",
+    "noqa_row": 796,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 97,
+      "row": 806
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 63,
+      "row": 806
+    },
+    "message": "Undefined name `anthropic_modern_adaptive_thinking`",
+    "name": "undefined-name",
+    "noqa_row": 806,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 53,
+      "row": 809
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 21,
+      "row": 809
+    },
+    "message": "Undefined name `apply_anthropic_thinking_display`",
+    "name": "undefined-name",
+    "noqa_row": 809,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 33,
+      "row": 1176
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": null,
+    "location": {
+      "column": 14,
+      "row": 1176
+    },
+    "message": "Undefined name `_TRAILING_DIGITS_RE`",
+    "name": "undefined-name",
+    "noqa_row": 1176,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 46,
+      "row": 21
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import json\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom dashboard.display import debug as _debug\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 24
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 24,
+      "row": 86
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 8,
+      "row": 86
+    },
+    "message": "Undefined name `_PARITY_DISABLED`",
+    "name": "undefined-name",
+    "noqa_row": 86,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 51,
+      "row": 91
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 20,
+      "row": 91
+    },
+    "message": "Undefined name `filter_empty_anthropic_messages`",
+    "name": "undefined-name",
+    "noqa_row": 91,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 52,
+      "row": 94
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 21,
+      "row": 94
+    },
+    "message": "Undefined name `filter_empty_anthropic_messages`",
+    "name": "undefined-name",
+    "noqa_row": 94,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 60,
+      "row": 134
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 43,
+      "row": 134
+    },
+    "message": "Undefined name `TOOL_NAME_MAX_LEN`",
+    "name": "undefined-name",
+    "noqa_row": 134,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 77,
+      "row": 134
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 64,
+      "row": 134
+    },
+    "message": "Undefined name `_TOOL_NAME_RE`",
+    "name": "undefined-name",
+    "noqa_row": 134,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 46,
+      "row": 135
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 21,
+      "row": 135
+    },
+    "message": "Undefined name `_register_defensive_short`",
+    "name": "undefined-name",
+    "noqa_row": 135,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 42,
+      "row": 150
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 17,
+      "row": 150
+    },
+    "message": "Undefined name `_inverse_tool_name_lookup`",
+    "name": "undefined-name",
+    "noqa_row": 150,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 39,
+      "row": 153
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 22,
+      "row": 153
+    },
+    "message": "Undefined name `TOOL_NAME_MAX_LEN`",
+    "name": "undefined-name",
+    "noqa_row": 153,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 56,
+      "row": 153
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 43,
+      "row": 153
+    },
+    "message": "Undefined name `_TOOL_NAME_RE`",
+    "name": "undefined-name",
+    "noqa_row": 153,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 45,
+      "row": 154
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 20,
+      "row": 154
+    },
+    "message": "Undefined name `_register_defensive_short`",
+    "name": "undefined-name",
+    "noqa_row": 154,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 42,
+      "row": 166
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 17,
+      "row": 166
+    },
+    "message": "Undefined name `_inverse_tool_name_lookup`",
+    "name": "undefined-name",
+    "noqa_row": 166,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 60,
+      "row": 167
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 43,
+      "row": 167
+    },
+    "message": "Undefined name `TOOL_NAME_MAX_LEN`",
+    "name": "undefined-name",
+    "noqa_row": 167,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 77,
+      "row": 167
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 64,
+      "row": 167
+    },
+    "message": "Undefined name `_TOOL_NAME_RE`",
+    "name": "undefined-name",
+    "noqa_row": 167,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 46,
+      "row": 168
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 21,
+      "row": 168
+    },
+    "message": "Undefined name `_register_defensive_short`",
+    "name": "undefined-name",
+    "noqa_row": 168,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 42,
+      "row": 177
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 17,
+      "row": 177
+    },
+    "message": "Undefined name `_inverse_tool_name_lookup`",
+    "name": "undefined-name",
+    "noqa_row": 177,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 60,
+      "row": 178
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 43,
+      "row": 178
+    },
+    "message": "Undefined name `TOOL_NAME_MAX_LEN`",
+    "name": "undefined-name",
+    "noqa_row": 178,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 77,
+      "row": 178
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 64,
+      "row": 178
+    },
+    "message": "Undefined name `_TOOL_NAME_RE`",
+    "name": "undefined-name",
+    "noqa_row": 178,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 46,
+      "row": 179
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 21,
+      "row": 179
+    },
+    "message": "Undefined name `_register_defensive_short`",
+    "name": "undefined-name",
+    "noqa_row": 179,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 43,
+      "row": 300
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 24,
+      "row": 300
+    },
+    "message": "Undefined name `sanitize_tool_names`",
+    "name": "undefined-name",
+    "noqa_row": 300,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 64,
+      "row": 346
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 47,
+      "row": 346
+    },
+    "message": "Undefined name `TOOL_NAME_MAX_LEN`",
+    "name": "undefined-name",
+    "noqa_row": 346,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 81,
+      "row": 346
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 68,
+      "row": 346
+    },
+    "message": "Undefined name `_TOOL_NAME_RE`",
+    "name": "undefined-name",
+    "noqa_row": 346,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 50,
+      "row": 347
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 25,
+      "row": 347
+    },
+    "message": "Undefined name `_register_defensive_short`",
+    "name": "undefined-name",
+    "noqa_row": 347,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 38,
+      "row": 377
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 13,
+      "row": 377
+    },
+    "message": "Undefined name `_inverse_tool_name_lookup`",
+    "name": "undefined-name",
+    "noqa_row": 377,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 56,
+      "row": 378
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 39,
+      "row": 378
+    },
+    "message": "Undefined name `TOOL_NAME_MAX_LEN`",
+    "name": "undefined-name",
+    "noqa_row": 378,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 73,
+      "row": 378
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 60,
+      "row": 378
+    },
+    "message": "Undefined name `_TOOL_NAME_RE`",
+    "name": "undefined-name",
+    "noqa_row": 378,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 42,
+      "row": 379
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 17,
+      "row": 379
+    },
+    "message": "Undefined name `_register_defensive_short`",
+    "name": "undefined-name",
+    "noqa_row": 379,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 32,
+      "row": 413
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 14,
+      "row": 413
+    },
+    "message": "Undefined name `_TOOL_NAME_MAP_KEY`",
+    "name": "undefined-name",
+    "noqa_row": 413,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 44,
+      "row": 560
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 24,
+      "row": 560
+    },
+    "message": "Undefined name `_effort_to_reasoning`",
+    "name": "undefined-name",
+    "noqa_row": 560,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 42,
+      "row": 569
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 24,
+      "row": 569
+    },
+    "message": "Undefined name `_TOOL_NAME_MAP_KEY`",
+    "name": "undefined-name",
+    "noqa_row": 569,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 43,
+      "row": 573
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 24,
+      "row": 573
+    },
+    "message": "Undefined name `sanitize_tool_names`",
+    "name": "undefined-name",
+    "noqa_row": 573,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 31,
+      "row": 592
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 13,
+      "row": 592
+    },
+    "message": "Undefined name `_TOOL_NAME_MAP_KEY`",
+    "name": "undefined-name",
+    "noqa_row": 592,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 35,
+      "row": 594
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": null,
+    "location": {
+      "column": 17,
+      "row": 594
+    },
+    "message": "Undefined name `_TOOL_NAME_MAP_KEY`",
+    "name": "undefined-name",
+    "noqa_row": 594,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 46,
+      "row": 23
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import json\r\nimport uuid\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom config.effort_policy import resolve_effort as _resolve_effort\r\nfrom dashboard.display import debug as _debug\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 26
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 60,
+      "row": 124
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 40,
+      "row": 124
+    },
+    "message": "Undefined name `scrub_claude_tool_id`",
+    "name": "undefined-name",
+    "noqa_row": 124,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 67,
+      "row": 157
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 39,
+      "row": 157
+    },
+    "message": "Undefined name `_responses_part_to_anthropic`",
+    "name": "undefined-name",
+    "noqa_row": 157,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 67,
+      "row": 160
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 39,
+      "row": 160
+    },
+    "message": "Undefined name `_responses_part_to_anthropic`",
+    "name": "undefined-name",
+    "noqa_row": 160,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 37,
+      "row": 170
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 17,
+      "row": 170
+    },
+    "message": "Undefined name `scrub_claude_tool_id`",
+    "name": "undefined-name",
+    "noqa_row": 170,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 41,
+      "row": 200
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 23,
+      "row": 200
+    },
+    "message": "Undefined name `_tool_id_or_stable`",
+    "name": "undefined-name",
+    "noqa_row": 200,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 55,
+      "row": 253
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 27,
+      "row": 253
+    },
+    "message": "Undefined name `_responses_part_to_anthropic`",
+    "name": "undefined-name",
+    "noqa_row": 253,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 28,
+      "row": 298
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 298
+    },
+    "message": "Undefined name `_set_output_token_limit`",
+    "name": "undefined-name",
+    "noqa_row": 298,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 62,
+      "row": 313
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 40,
+      "row": 313
+    },
+    "message": "Undefined name `_normalize_tool_schema`",
+    "name": "undefined-name",
+    "noqa_row": 313,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 32,
+      "row": 359
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 9,
+      "row": 359
+    },
+    "message": "Undefined name `_apply_anthropic_effort`",
+    "name": "undefined-name",
+    "noqa_row": 359,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 37,
+      "row": 361
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 361
+    },
+    "message": "Undefined name `_relay_anthropic_optional_fields`",
+    "name": "undefined-name",
+    "noqa_row": 361,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 50,
+      "row": 408
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 32,
+      "row": 408
+    },
+    "message": "Undefined name `_tool_id_or_stable`",
+    "name": "undefined-name",
+    "noqa_row": 408,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 46,
+      "row": 415
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 29,
+      "row": 415
+    },
+    "message": "Undefined name `restore_tool_name`",
+    "name": "undefined-name",
+    "noqa_row": 415,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 34,
+      "row": 438
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 24,
+      "row": 438
+    },
+    "message": "Undefined name `_usage_int`",
+    "name": "undefined-name",
+    "noqa_row": 438,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 34,
+      "row": 439
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 24,
+      "row": 439
+    },
+    "message": "Undefined name `_usage_int`",
+    "name": "undefined-name",
+    "noqa_row": 439,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 35,
+      "row": 440
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 25,
+      "row": 440
+    },
+    "message": "Undefined name `_usage_int`",
+    "name": "undefined-name",
+    "noqa_row": 440,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 23,
+      "row": 442
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 13,
+      "row": 442
+    },
+    "message": "Undefined name `_usage_int`",
+    "name": "undefined-name",
+    "noqa_row": 442,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 58,
+      "row": 454
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 33,
+      "row": 454
+    },
+    "message": "Undefined name `_extract_reasoning_tokens`",
+    "name": "undefined-name",
+    "noqa_row": 454,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 37,
+      "row": 519
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 20,
+      "row": 519
+    },
+    "message": "Undefined name `restore_tool_name`",
+    "name": "undefined-name",
+    "noqa_row": 519,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 46,
+      "row": 526
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 28,
+      "row": 526
+    },
+    "message": "Undefined name `_tool_id_or_stable`",
+    "name": "undefined-name",
+    "noqa_row": 526,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 42,
+      "row": 529
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 25,
+      "row": 529
+    },
+    "message": "Undefined name `restore_tool_name`",
+    "name": "undefined-name",
+    "noqa_row": 529,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 35,
+      "row": 545
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 14,
+      "row": 545
+    },
+    "message": "Undefined name `_extract_cache_tokens`",
+    "name": "undefined-name",
+    "noqa_row": 545,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 58,
+      "row": 556
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": null,
+    "location": {
+      "column": 33,
+      "row": 556
+    },
+    "message": "Undefined name `_extract_reasoning_tokens`",
+    "name": "undefined-name",
+    "noqa_row": 556,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 46,
+      "row": 23
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import json\r\nimport time\r\nimport uuid\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom dashboard.display import debug as _debug\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 26
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 50,
+      "row": 84
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 16,
+      "row": 84
+    },
+    "message": "Undefined name `_sanitize_native_responses_request`",
+    "name": "undefined-name",
+    "noqa_row": 84,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 45,
+      "row": 89
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 16,
+      "row": 89
+    },
+    "message": "Undefined name `_is_responses_reasoning_model`",
+    "name": "undefined-name",
+    "noqa_row": 89,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 38,
+      "row": 301
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 20,
+      "row": 301
+    },
+    "message": "Undefined name `_tool_id_or_stable`",
+    "name": "undefined-name",
+    "noqa_row": 301,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 39,
+      "row": 312
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 11,
+      "row": 312
+    },
+    "message": "Undefined name `_drop_orphan_responses_input`",
+    "name": "undefined-name",
+    "noqa_row": 312,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 36,
+      "row": 315
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 11,
+      "row": 315
+    },
+    "message": "Undefined name `_strip_responses_item_ids`",
+    "name": "undefined-name",
+    "noqa_row": 315,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 41,
+      "row": 330
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 13,
+      "row": 330
+    },
+    "message": "Undefined name `_HAS_SYNTHETIC_REASONING_KEY`",
+    "name": "undefined-name",
+    "noqa_row": 330,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 64,
+      "row": 346
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 40,
+      "row": 346
+    },
+    "message": "Undefined name `_clamp_max_output_tokens`",
+    "name": "undefined-name",
+    "noqa_row": 346,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 36,
+      "row": 352
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 352
+    },
+    "message": "Undefined name `_relay_responses_storage_fields`",
+    "name": "undefined-name",
+    "noqa_row": 352,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 37,
+      "row": 355
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 355
+    },
+    "message": "Undefined name `_relay_responses_optional_fields`",
+    "name": "undefined-name",
+    "noqa_row": 355,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 27,
+      "row": 357
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 357
+    },
+    "message": "Undefined name `_relay_response_format`",
+    "name": "undefined-name",
+    "noqa_row": 357,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 51,
+      "row": 363
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 22,
+      "row": 363
+    },
+    "message": "Undefined name `_is_responses_reasoning_model`",
+    "name": "undefined-name",
+    "noqa_row": 363,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 38,
+      "row": 376
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 18,
+      "row": 376
+    },
+    "message": "Undefined name `_effort_to_reasoning`",
+    "name": "undefined-name",
+    "noqa_row": 376,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 55,
+      "row": 389
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 35,
+      "row": 389
+    },
+    "message": "Undefined name `_effort_to_reasoning`",
+    "name": "undefined-name",
+    "noqa_row": 389,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 39,
+      "row": 404
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 16,
+      "row": 404
+    },
+    "message": "Undefined name `_resolve_schema_profile`",
+    "name": "undefined-name",
+    "noqa_row": 404,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 48,
+      "row": 424
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 26,
+      "row": 424
+    },
+    "message": "Undefined name `_normalize_tool_schema`",
+    "name": "undefined-name",
+    "noqa_row": 424,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 48,
+      "row": 441
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 30,
+      "row": 441
+    },
+    "message": "Undefined name `_TOOL_NAME_MAP_KEY`",
+    "name": "undefined-name",
+    "noqa_row": 441,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 52,
+      "row": 448
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 33,
+      "row": 448
+    },
+    "message": "Undefined name `sanitize_tool_names`",
+    "name": "undefined-name",
+    "noqa_row": 448,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 39,
+      "row": 453
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 9,
+      "row": 453
+    },
+    "message": "Undefined name `_remap_responses_history_names`",
+    "name": "undefined-name",
+    "noqa_row": 453,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 35,
+      "row": 455
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 17,
+      "row": 455
+    },
+    "message": "Undefined name `_TOOL_NAME_MAP_KEY`",
+    "name": "undefined-name",
+    "noqa_row": 455,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 50,
+      "row": 461
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 18,
+      "row": 461
+    },
+    "message": "Undefined name `_normalize_responses_tool_choice`",
+    "name": "undefined-name",
+    "noqa_row": 461,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 62,
+      "row": 463
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 34,
+      "row": 463
+    },
+    "message": "Undefined name `_remap_responses_tool_choice`",
+    "name": "undefined-name",
+    "noqa_row": 463,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 50,
+      "row": 468
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 32,
+      "row": 468
+    },
+    "message": "Undefined name `_TOOL_NAME_MAP_KEY`",
+    "name": "undefined-name",
+    "noqa_row": 468,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 39,
+      "row": 470
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 9,
+      "row": 470
+    },
+    "message": "Undefined name `_remap_responses_history_names`",
+    "name": "undefined-name",
+    "noqa_row": 470,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 35,
+      "row": 472
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 17,
+      "row": 472
+    },
+    "message": "Undefined name `_TOOL_NAME_MAP_KEY`",
+    "name": "undefined-name",
+    "noqa_row": 472,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 38,
+      "row": 475
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 475
+    },
+    "message": "Undefined name `_ensure_encrypted_content_include`",
+    "name": "undefined-name",
+    "noqa_row": 475,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 50,
+      "row": 482
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 16,
+      "row": 482
+    },
+    "message": "Undefined name `_sanitize_native_responses_request`",
+    "name": "undefined-name",
+    "noqa_row": 482,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 31,
+      "row": 483
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 12,
+      "row": 483
+    },
+    "message": "Undefined name `anthropic_to_openai`",
+    "name": "undefined-name",
+    "noqa_row": 483,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 36,
+      "row": 489
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 489
+    },
+    "message": "Undefined name `_relay_responses_storage_fields`",
+    "name": "undefined-name",
+    "noqa_row": 489,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 37,
+      "row": 490
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 490
+    },
+    "message": "Undefined name `_relay_responses_optional_fields`",
+    "name": "undefined-name",
+    "noqa_row": 490,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 38,
+      "row": 491
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 5,
+      "row": 491
+    },
+    "message": "Undefined name `_ensure_encrypted_content_include`",
+    "name": "undefined-name",
+    "noqa_row": 491,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 50,
+      "row": 517
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 33,
+      "row": 517
+    },
+    "message": "Undefined name `restore_tool_name`",
+    "name": "undefined-name",
+    "noqa_row": 517,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 58,
+      "row": 572
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 42,
+      "row": 572
+    },
+    "message": "Undefined name `_local_signature`",
+    "name": "undefined-name",
+    "noqa_row": 572,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 41,
+      "row": 584
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 24,
+      "row": 584
+    },
+    "message": "Undefined name `restore_tool_name`",
+    "name": "undefined-name",
+    "noqa_row": 584,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 45,
+      "row": 595
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 27,
+      "row": 595
+    },
+    "message": "Undefined name `_tool_id_or_stable`",
+    "name": "undefined-name",
+    "noqa_row": 595,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 45,
+      "row": 620
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 18,
+      "row": 620
+    },
+    "message": "Undefined name `anthropic_usage_from_openai`",
+    "name": "undefined-name",
+    "noqa_row": 620,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 42,
+      "row": 25
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_stream.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import json\r\nimport time\r\nimport uuid\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom dashboard.display import debug as _debug\r\n\r\nfrom .tool_aliases import adapt_tool_call\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 27
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 33,
+      "row": 204
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_stream.py",
+    "fix": null,
+    "location": {
+      "column": 16,
+      "row": 204
+    },
+    "message": "Undefined name `restore_tool_name`",
+    "name": "undefined-name",
+    "noqa_row": 204,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 41,
+      "row": 223
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_stream.py",
+    "fix": null,
+    "location": {
+      "column": 23,
+      "row": 223
+    },
+    "message": "Undefined name `_tool_id_or_stable`",
+    "name": "undefined-name",
+    "noqa_row": 223,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 41,
+      "row": 440
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_stream.py",
+    "fix": null,
+    "location": {
+      "column": 23,
+      "row": 440
+    },
+    "message": "Undefined name `_tool_id_or_stable`",
+    "name": "undefined-name",
+    "noqa_row": 440,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "F821",
+    "end_location": {
+      "column": 37,
+      "row": 449
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_stream.py",
+    "fix": null,
+    "location": {
+      "column": 20,
+      "row": 449
+    },
+    "message": "Undefined name `restore_tool_name`",
+    "name": "undefined-name",
+    "noqa_row": 449,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/undefined-name"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 46,
+      "row": 23
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_tools.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import hashlib\r\nimport json\r\nimport re\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom dashboard.display import debug as _debug\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 26
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  }
+]

@@ -267,6 +267,30 @@ def load_yaml_config() -> dict:
         return {}
 
 
+def _restore_missing_keys(disk, mem) -> int:
+    """Restaure dans ``mem`` (en place) toute clé présente sur ``disk`` mais absente.
+
+    [2026-11-18] Incident : un proxy démarré AVANT l'ajout d'une entrée
+    (ex. ``glm-5.3-flash-free``) réécrivait ``config.yaml`` et la supprimait —
+    une route déclarée restait sans cible. La fusion restaure ces clés
+    disque-seules ; une valeur mémoire existante est **conservée** (elle gagne).
+    Récursif sur les sous-dicts. Renvoie le nombre de clés restaurées ;
+    ``0`` si l'un des deux arguments n'est pas un dict.
+    """
+    if not isinstance(disk, dict) or not isinstance(mem, dict):
+        return 0
+    added = 0
+    for key, disk_val in disk.items():
+        if key not in mem:
+            mem[key] = disk_val
+            added += 1
+            continue
+        mem_val = mem[key]
+        if isinstance(disk_val, dict) and isinstance(mem_val, dict):
+            added += _restore_missing_keys(disk_val, mem_val)
+    return added
+
+
 def save_yaml_config():
     """Write current config back to config.yaml (atomic tmp+fsync+replace)."""
     global _yaml_data
@@ -305,8 +329,16 @@ def save_yaml_config():
         if isinstance(_disk_map, dict):
             _mem_map = _yaml_data.setdefault("free_model_map", {})
             if isinstance(_mem_map, dict):
-                for _k, _v in _disk_map.items():
-                    _mem_map.setdefault(_k, _v)
+                _restore_missing_keys(_disk_map, _mem_map)
+        # [2026-11-18] `models` porte des routes déclarées : un process
+        # démarré avant l'ajout d'une entrée la supprimait de `config.yaml`
+        # (route sans cible). On restaure toute entrée disque absente de la
+        # mémoire ; une valeur mémoire existante gagne.
+        _disk_models = _on_disk.get("models")
+        if isinstance(_disk_models, dict):
+            _mem_models = _yaml_data.setdefault("models", {})
+            if isinstance(_mem_models, dict):
+                _restore_missing_keys(_disk_models, _mem_models)
     except Exception:
         pass  # jamais bloquer la sauvegarde pour une fusion manquée
     # _reload_lock may not yet be defined at import time; resolve at call time

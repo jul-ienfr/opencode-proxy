@@ -97,6 +97,10 @@ class QualificationStore(EpochStoreMixin):
         # sur une base neuve se disputent le verrou exclusif du journal_mode
         # (024 T133) ; le lock python ne protège que ce processus.
         self._conn.execute("PRAGMA busy_timeout=10000")
+        # [P0 2026-11-20] T016 — les FK sont par connexion, non persistantes.
+        # Sans ce pragma, `server_transports` acceptait des orphelins (mesure :
+        # 15 179 violations) et `ON DELETE CASCADE` ne s'appliquait jamais.
+        self._conn.execute("PRAGMA foreign_keys=ON")
         with _INIT_LOCK:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.executescript(SCHEMA_SQL)
@@ -257,6 +261,16 @@ class QualificationStore(EpochStoreMixin):
         if not rows:
             return 0
         with self._lock, self._conn:
+            # [P0 2026-11-20] T016 — la FK `server_transports.hostname ->
+            # servers.hostname` exige la ligne parente. L'ancien code insérait
+            # l'enfant seul : avec `PRAGMA foreign_keys=ON`, l'insertion est
+            # refusée. Créer le parent (idempotent) avant l'enfant.
+            hostnames = sorted({str(row[0]) for row in rows})
+            self._conn.executemany(
+                "INSERT INTO servers(hostname) VALUES(?) "
+                "ON CONFLICT(hostname) DO NOTHING",
+                [(hostname,) for hostname in hostnames],
+            )
             self._conn.executemany(
                 """
                 INSERT INTO server_transports(hostname, transport, supported)
@@ -495,7 +509,7 @@ class QualificationStore(EpochStoreMixin):
                     current_host=excluded.current_host,
                     client_usable=excluded.client_usable,
                     last_probe_at=excluded.last_probe_at,
-                    last_200_at=COALESCE(excluded.last_200_at, station_state.last_200_at),
+                    last_200_at=excluded.last_200_at,
                     reason=excluded.reason,
                     updated_at=excluded.updated_at
                 """,
@@ -913,17 +927,34 @@ class QualificationStore(EpochStoreMixin):
             return False
         with self._lock:
             try:
-                row = self._conn.execute(
+                rows = self._conn.execute(
                     """
-                    SELECT 1 FROM egress_options
-                    WHERE egress_ip=? AND status='usable' AND station<>?
-                    LIMIT 1
+                    SELECT station FROM egress_options
+                    WHERE egress_ip=? AND status='usable'
                     """,
-                    (ip, str(int(station))),
-                ).fetchone()
+                    (ip,),
+                ).fetchall()
             except sqlite3.OperationalError:
                 return False
-        return row is not None
+        # [T010] La colonne `station` est TEXT et contient aussi bien `'1'`
+        # que `'station-1'` ou `'warp-1'`. Comparer `station<>str(int(s))`
+        # en SQL déclarait TOUTE IP déjà présente comme un doublon pour un
+        # endpoint non numérique (`'warp-1' <> '1'` est vrai) : le garde
+        # d'unicité était inopérant. On normalise en Python.
+        want = str(int(station))
+        for row in rows:
+            value = str(row["station"] or "").strip()
+            if not value:
+                continue
+            if value == want or value == f"station-{want}":
+                continue
+            try:
+                if int(value) == int(station):
+                    continue
+            except (TypeError, ValueError):
+                pass
+            return True
+        return False
 
     def has_claimable(self, *, now: float | None = None) -> bool:
         ts = float(self._clock() if now is None else now)
@@ -983,68 +1014,92 @@ class QualificationStore(EpochStoreMixin):
     # ── attempts ──────────────────────────────────────────────────────────
 
     def record_attempt(self, attempt: Attempt) -> str:
-        attempt_id = f"att_{uuid.uuid4().hex}"
-        ts = float(attempt.finished_at or attempt.started_at or self._clock())
+        """Enregistre une tentative. Transaction unique (cf. T133)."""
         with self._lock, self._conn:
-            if attempt.transport:
-                duplicate = self._conn.execute(
-                    """
-                    SELECT 1 FROM qualification_attempts
-                    WHERE hostname = ? AND transport = ? AND round = ?
-                      AND epoch_id = ? AND station = ?
-                    LIMIT 1
-                    """,
-                    (
-                        str(attempt.hostname),
-                        str(attempt.transport),
-                        int(attempt.round or 0),
-                        str(attempt.epoch_id or ""),
-                        int(attempt.station or 0),
-                    ),
-                ).fetchone()
-                if duplicate is not None:
-                    return ""
-            self._conn.execute(
-                """
-                INSERT INTO qualification_attempts(
-                    attempt_id, run_id, epoch_id, station, hostname, transport, round,
-                    status, egress_ip, latency_ms, rtt_ms, dns_ms, connect_ms,
-                    handshake_ms, endpoint_ip, reset_at, retry_after_s,
-                    error, validation, started_at, finished_at, provider
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """,
-                (
-                    attempt_id,
-                    str(attempt.run_id or ""),
-                    str(attempt.epoch_id or ""),
-                    int(attempt.station or 0),
-                    str(attempt.hostname),
-                    str(attempt.transport or ""),
-                    int(attempt.round or 0),
-                    str(attempt.status),
-                    str(attempt.egress_ip or ""),
-                    float(attempt.latency_ms or 0.0),
-                    float(attempt.rtt_ms or 0.0),
-                    float(attempt.dns_ms or 0.0),
-                    float(attempt.connect_ms or 0.0),
-                    float(attempt.handshake_ms or 0.0),
-                    str(attempt.endpoint_ip or ""),
-                    float(attempt.reset_at or 0.0),
-                    float(attempt.retry_after_s or 0.0),
-                    str(attempt.error or "")[:500],
-                    str(attempt.validation or "")[:500],
-                    float(attempt.started_at or ts),
-                    ts,
-                    str(attempt.provider or "nordvpn"),
-                ),
+            return self._record_attempt_locked(attempt)
+
+    def record_chain_attempt(self, attempt: Attempt) -> str:
+        """Tentative réelle de la chaîne → transport_health.
+
+        [P1 2026-11-20] T133 — ATOMICITÉ. L'ancienne version appelait
+        ``record_attempt`` (qui ouvrait ET FERMAIT sa propre transaction)
+        puis ouvrait une **seconde** transaction pour
+        ``refresh_transport_health``. Entre les deux, un autre thread pouvait
+        insérer une tentative : l'agrégat de ``transport_health`` pouvait être
+        calculé sur un état qui n'incluait pas la ligne qu'on venait
+        d'écrire. On fusionne les deux écritures dans **une seule**
+        transaction, sous le même verrou.
+        """
+        with self._lock, self._conn:
+            attempt_id = self._record_attempt_locked(attempt)
+            refresh_transport_health(
+                self._conn,
+                attempt,
+                min_attempts=100,
+                now=float(attempt.finished_at or self._clock()),
             )
         return attempt_id
 
-    def record_chain_attempt(self, attempt: Attempt) -> str:
-        """Tentative réelle de la chaîne → transport_health."""
-        attempt_id = self.record_attempt(attempt)
-        with self._lock, self._conn:
-            refresh_transport_health(self._conn, attempt, min_attempts=100, now=float(attempt.finished_at or self._clock()))
+    def _record_attempt_locked(self, attempt: Attempt) -> str:
+        """Corps de ``record_attempt``, SANS ouvrir de transaction.
+
+        L'appelant tient déjà ``self._lock`` et ``self._conn``. Extrait pour
+        que ``record_chain_attempt`` fusionne les deux écritures (T133).
+        """
+        attempt_id = f"att_{uuid.uuid4().hex}"
+        ts = float(attempt.finished_at or attempt.started_at or self._clock())
+        if attempt.transport:
+            duplicate = self._conn.execute(
+                """
+                SELECT 1 FROM qualification_attempts
+                WHERE hostname = ? AND transport = ? AND round = ?
+                  AND epoch_id = ? AND station = ?
+                LIMIT 1
+                """,
+                (
+                    str(attempt.hostname),
+                    str(attempt.transport),
+                    int(attempt.round or 0),
+                    str(attempt.epoch_id or ""),
+                    int(attempt.station or 0),
+                ),
+            ).fetchone()
+            if duplicate is not None:
+                return ""
+        self._conn.execute(
+            """
+            INSERT INTO qualification_attempts(
+                attempt_id, run_id, epoch_id, station, hostname, transport, round,
+                status, egress_ip, latency_ms, rtt_ms, dns_ms, connect_ms,
+                handshake_ms, endpoint_ip, reset_at, retry_after_s,
+                error, validation, started_at, finished_at, provider
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                attempt_id,
+                str(attempt.run_id or ""),
+                str(attempt.epoch_id or ""),
+                int(attempt.station or 0),
+                str(attempt.hostname),
+                str(attempt.transport or ""),
+                int(attempt.round or 0),
+                str(attempt.status),
+                str(attempt.egress_ip or ""),
+                float(attempt.latency_ms or 0.0),
+                float(attempt.rtt_ms or 0.0),
+                float(attempt.dns_ms or 0.0),
+                float(attempt.connect_ms or 0.0),
+                float(attempt.handshake_ms or 0.0),
+                str(attempt.endpoint_ip or ""),
+                float(attempt.reset_at or 0.0),
+                float(attempt.retry_after_s or 0.0),
+                str(attempt.error or "")[:500],
+                str(attempt.validation or "")[:500],
+                float(attempt.started_at or ts),
+                ts,
+                str(attempt.provider or "nordvpn"),
+            ),
+        )
         return attempt_id
 
     def apply_attempt(

@@ -96,7 +96,9 @@ def test_stations_payload_includes_nordvpn_and_warp():
     assert payload["providers"] == {"nordvpn": {"desired": 6}}
     stations = {row["provider"]: row for row in payload["stations"]}
     assert stations["nordvpn"]["station"] == 1
-    assert stations["nordvpn"]["client_usable"] is True
+    assert stations["nordvpn"]["client_usable"] is False
+    assert stations["nordvpn"]["last_evidence"] is None
+    assert stations["nordvpn"]["next_action"] == "verify"
     assert stations["nordvpn"]["egress_ip"] == "1.2.3.4"
     assert stations["nordvpn"]["block"] == "1.2.3.4/32"
     assert stations["nordvpn"]["provider_details"]["hostname"] == "se1.nordvpn.com"
@@ -105,6 +107,20 @@ def test_stations_payload_includes_nordvpn_and_warp():
     assert stations["warp"]["block"] == "5.6.7.8/32"
     assert payload["duplicate_buckets"] == {"1.2.3.4/32": [1]}
     assert payload["warnings"] == ["duplicate_block:1.2.3.4/32"]
+
+
+def test_station_inventory_uses_pool_proof_and_reason():
+    pool = FakePool()
+    proof = {"status": 200, "source": "free-client", "model": "example-free", "at": 1000}
+    pool.client_station_verdict = lambda manager: {
+        "model": "example-free", "routable": True, "client_usable": True, "last_evidence": proof,
+    }
+    client = TestClient(_app(pool=pool))
+    row = client.get("/api/stations/nordvpn/1").json()
+    assert row["client_usable"] is True
+    assert row["model"] == "example-free"
+    assert row["last_evidence"] == proof
+    assert row["next_action"] == "none"
 
 
 def test_stations_payload_without_pool_is_fail_soft():

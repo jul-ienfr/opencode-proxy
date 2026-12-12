@@ -159,7 +159,7 @@ async def test_auto_chain_rejects_an_exhausted_rotate_without_assign(
         "yaml_get",
         lambda section, key, default=None: False
         if key == "allocator.scan_audit_enabled"
-        else default,
+        else 1 if key == "allocator.rotate_batch_candidates" else default,
     )
 
     args = argparse.Namespace(
@@ -175,11 +175,8 @@ async def test_auto_chain_rejects_an_exhausted_rotate_without_assign(
         claims=True,
     )
     candidates = [
-        {
-            "host": "dead.nordvpn.com",
-            "country": "Germany",
-            "transports": ["wireguard"],
-        }
+        {"host": host, "country": "Germany", "transports": ["wireguard"]}
+        for host in ("first.invalid", "second.invalid")
     ]
 
     rc = await module._run_claims(
@@ -198,9 +195,11 @@ async def test_auto_chain_rejects_an_exhausted_rotate_without_assign(
     assert assign_calls == []
 
 
-async def test_auto_chain_tries_next_transport_for_same_host(tmp_path, monkeypatch):
+@pytest.mark.parametrize("quota_at", [None, "initial", "confirmation"])
+async def test_auto_chain_tries_next_transport_for_same_host(tmp_path, monkeypatch, quota_at):
     module = _module()
     calls = []
+    quota = ProbeResult(status=429, tested_at=0.0, retry_after_s=300.0, quota_scope="daily")
 
     class Binder:
         async def assign(
@@ -214,16 +213,24 @@ async def test_auto_chain_tries_next_transport_for_same_host(tmp_path, monkeypat
             **kwargs,
         ):
             calls.append((vpn_type, openvpn_protocol))
-            if vpn_type == "wireguard":
+            if vpn_type == "wireguard" and quota_at is None:
                 return BindResult(False, hostname, error="no-egress")
             return BindResult(True, hostname, egress_ip="1.2.3.4")
 
     class Probe:
-        async def probe(self, station, model):
-            return ProbeResult(status=200, tested_at=0.0, valid=True)
+        pass
+
+    results = iter(
+        [quota] if quota_at == "initial" else [
+            ProbeResult(status=200, tested_at=0.0),
+            quota if quota_at == "confirmation" else ProbeResult(status=200, tested_at=0.0),
+        ]
+    )
 
     async def probe_with_fallbacks(probe, station, model, fallbacks):
-        return ProbeResult(status=200, tested_at=0.0, valid=True), model
+        return next(results), model
+
+    monkeypatch.setattr(module, "_record_registry_429", lambda *a, **k: None)
 
     async def restore(*args, **kwargs):
         return False
@@ -276,8 +283,13 @@ async def test_auto_chain_tries_next_transport_for_same_host(tmp_path, monkeypat
         set(),
         {},
     )
-    assert rc == 0
-    assert calls == [("wireguard", None), ("openvpn", "tcp")]
+    if quota_at is None:
+        assert rc == 0
+        assert calls == [("wireguard", None), ("openvpn", "tcp")]
+    else:
+        assert rc == 2
+        assert calls == [("wireguard", None)]
+        assert module.load_state(tmp_path / "state.json")["results"][-1]["status"] == "429"
 
 
 def test_station_transport_follows_station_stack(tmp_path, monkeypatch):
@@ -308,6 +320,48 @@ def test_station_transport_defaults_to_configured_order(tmp_path, monkeypatch):
         else default,
     )
     assert module._station_transport(4) == ""
+
+
+def test_active_egress_ips_counts_every_other_station(monkeypatch):
+    """Uniqueness is fleet-wide: a burned/unproven station still owns its IP.
+
+    Live regression 2026-12-09: stations 2 and 6 shared 186.247.51.11
+    because the gate only counted serving stations. The requesting station
+    is the only exclusion; nested vpn.ip/current_ip count too.
+    """
+
+    module = _module()
+
+    class Resp:
+        def json(self):
+            return {
+                "stations": [
+                    {"station": 1, "current_ip": "203.0.113.1"},
+                    {
+                        "station": 2,
+                        "current_ip": "203.0.113.2",
+                        "model_usable": False,
+                        "client_usable": False,
+                    },
+                    {"station": 3, "vpn": {"ip": "203.0.113.3"}},
+                    {"station": 4, "vpn": {"current_ip": "203.0.113.4"}},
+                    {"station": 6, "current_ip": "203.0.113.2"},
+                    {"station": 5, "current_ip": ""},
+                ]
+            }
+
+    monkeypatch.setattr(module.requests, "get", lambda *a, **k: Resp())
+    assert module._active_egress_ips("http://127.0.0.1:4000", 6) == {
+        "203.0.113.1",
+        "203.0.113.2",
+        "203.0.113.3",
+        "203.0.113.4",
+    }
+    assert module._active_egress_ips("http://127.0.0.1:4000", 1) == {
+        "203.0.113.2",
+        "203.0.113.3",
+        "203.0.113.4",
+    }
 
 
 def test_fleet_usable_counts_model_usable(monkeypatch):

@@ -56,8 +56,6 @@ ENDPOINT = "https://opencode.ai/inference/openai/v1/chat/completions"
 
 def _capture_headers(style=None, monkeypatch=None):
     """Envoie _official_free_headers a un captureur local, renvoie le wire recu."""
-    if style is not None:
-        monkeypatch.setattr(oc, "_FREE_WIRE_STYLE", style)
     captured = []
 
     class Srv(HTTPServer):
@@ -130,15 +128,6 @@ def test_free_wire_uses_official_quartet(monkeypatch):
 
 
 @pytest.mark.skipif(not oc._ensure_curl_cffi(), reason="curl_cffi requis")
-def test_free_wire_legacy_style_is_rollbackable(monkeypatch):
-    """Le drapeau `legacy` restaure l'ancien wire, a chaud, sans redeploiement."""
-    got = {k.lower() for k, _ in _capture_headers("legacy", monkeypatch)}
-    for h in free_gate.LEGACY_IDENTITY_HEADERS:
-        assert h in got, f"{h} absent du wire legacy"
-    assert "x-opencode-session-id" not in got
-
-
-@pytest.mark.skipif(not oc._ensure_curl_cffi(), reason="curl_cffi requis")
 def test_free_wire_values_match_official_client(monkeypatch):
     """Valeurs statiques identiques a la capture du client officiel."""
     got = {k.lower(): v for k, v in _capture_headers("official", monkeypatch)}
@@ -151,11 +140,8 @@ def test_free_wire_values_match_official_client(monkeypatch):
 
 
 def test_user_agent_is_the_measured_one():
-    """L'UA par defaut est celui du client 1.19.3, et il a la bonne forme."""
-    assert oc._OPENCODE_OFFICIAL_UA == OFFICIAL_UA_1193, (
-        "UA par defaut != capture du client officiel : re-mesurer avant de changer (voir _research/oc-1.19.3/README.md)"
-    )
-    assert UA_SHAPE.match(oc._OPENCODE_OFFICIAL_UA)
+    """L'UA par défaut est celui de la capture 2.4.1."""
+    assert oc._OPENCODE_OFFICIAL_UA == "opencode/latest/2.4.1/cli"
 
 
 def test_ua_version_is_not_a_gate_factor():
@@ -269,11 +255,10 @@ def test_accept_encoding_announces_zstd_like_bun():
 def test_full_headers_kill_switch(monkeypatch):
     """OPENCODE_FREE_WIRE_FULL_HEADERS=0 retire les 4 en-tetes de transport."""
     monkeypatch.setattr(oc, "_FREE_WIRE_FULL_HEADERS", False)
-    monkeypatch.setattr(oc, "_FREE_WIRE_STYLE", "official")
     h = oc._official_free_headers(ENDPOINT)
     for hdr in TRANSPORT_HEADERS:
         assert hdr not in h, f"{hdr} devrait etre absent avec le kill-switch"
-    assert len(h) == 10, f"wire 2.2.5 sans transport = 10 en-tetes, recu {sorted(h)}"
+    assert len(h) == 11, f"wire 2.4.1 sans transport = 11 en-tetes, recu {sorted(h)}"
 
 
 def test_host_recomputed_per_endpoint():

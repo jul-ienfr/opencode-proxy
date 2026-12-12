@@ -524,16 +524,26 @@ def init_requests_schema_fast(conn: sqlite3.Connection, *, busy_timeout: int, ca
     # massif (mesuré 2,4 Go sur 7 Go libres). Tronqué à 64 Mo après checkpoint.
     conn.execute("PRAGMA journal_size_limit=67108864")
     conn.execute(_SCHEMA_REQUESTS)
-    # [P0.6] 3 colonnes d'observabilité ajoutées au boot (ALTER = métadonnée,
-    # ~0 ms) pour éviter la course « insert avant migration de fond ».
-    for _col, _ddl in (
-        ("ttfb_ms", "INTEGER"),
-        ("stop_reason", "TEXT"),
-        ("aborted", "INTEGER DEFAULT 0"),
-        ("server_host", "TEXT"),
-    ):
+    # [P0 2026-11-20] T026 — créer TOUTES les colonnes de migration au boot,
+    # pas seulement 4. Le writer démarre avant `_db_migrate_bg` : un insert
+    # dans cette fenêtre levait `table requests has no column named …`,
+    # avalé par item (`_db_writer_loop`) → requêtes perdues pour
+    # l'observabilité sur base neuve ou restaurée. `ALTER TABLE ADD COLUMN`
+    # est une opération de métadonnée (~0 ms) ; les index restent différés
+    # dans `migrate_and_canary`.
+    _existing_cols = {
+        str(row[1]) for row in conn.execute("PRAGMA table_info(requests)")
+    }
+    for _col, _default in _REQUEST_COLUMN_MIGRATIONS:
+        if _col in _existing_cols:
+            continue
         try:
-            conn.execute(f"ALTER TABLE requests ADD COLUMN {_col} {_ddl}")
+            conn.execute(f"ALTER TABLE requests ADD COLUMN {_col} TEXT DEFAULT {_default}")
+        except sqlite3.OperationalError:
+            pass
+    if "station" not in _existing_cols:
+        try:
+            conn.execute("ALTER TABLE requests ADD COLUMN station INTEGER DEFAULT NULL")
         except sqlite3.OperationalError:
             pass
     conn.commit()

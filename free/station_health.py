@@ -29,6 +29,11 @@ DISABLED = "disabled"
 
 _ALL_STATES = {USABLE, SUSPECT, REPAIRING, PROBING, PARKED, DISABLED}
 
+#: Borne de sécurité à la restauration d'un park/retry : une durée restante
+#: incohérente (horloge corrompue, valeur négative ou absurde) ne doit jamais
+#: exclure une station plus de 24 h. [P0 2026-11-20]
+_MAX_PARK_RESTORE_S = 86400.0
+
 
 def _now(now: float | None) -> float:
     return float(now if now is not None else time.monotonic())
@@ -283,13 +288,21 @@ class StationHealthRegistry:
         return item
 
     def observe(self, station_id: int, ok: bool, now: float | None = None, **kw) -> str:
+        """Enregistre une observation ; retourne le nouvel état.
+
+        [P1 2026-11-20] T132 — l'ancien ``if ok: item.clear_egress_park()``
+        levait un park egress **par effet de bord** : un seul probe OK (y
+        compris un 200 client, qui ne prouve pas l'egress du parc) sortait la
+        station du park et la faisait osciller ``parked -> probing -> usable``.
+        Un succès ne lève donc plus un park ; le lever reste réservé aux
+        preuves d'egress explicites (``StationHealth.clear_egress_park``
+        appelée par ``mark_station_ok``, la probe egress réelle et le 200
+        client). Sinon, le park expire par ``parked_until`` et la station
+        repasse par ``repairing -> probing -> usable``.
+        """
         item = self.get(station_id)
         assert item is not None
-        state = item.observe_probe(ok, now, **kw)
-        if ok:
-            item.clear_egress_park(now)
-            state = item.state
-        return state
+        return item.observe_probe(ok, now, **kw)
 
     def remove(self, station_id: int) -> None:
         self._items.pop(int(station_id), None)
@@ -305,7 +318,23 @@ class StationHealthRegistry:
         return {sid: item.snapshot(ts) for sid, item in sorted(self._items.items())}
 
     def export_state(self) -> dict[str, dict[str, Any]]:
-        """État minimal persistable (sans les âges relatifs)."""
+        """État minimal persistable, en **durées restantes** (P0 2026-11-20).
+
+        ``_now()`` est ``time.monotonic()``, qui **repart de zéro au reboot**.
+        Persister ``parked_until`` / ``next_retry_at`` / ``last_ok_at`` tels
+        quels produisait, après un reboot, des échéances dans un futur absurde :
+        un park de 30 min devenait « dans 30 min + uptime précédent », donc une
+        station invisible pendant des heures/jours. Mesure du 2026-11-20 :
+        ``last_ok_at = 762 626`` alors que ``monotonic()`` valait ``269 939``
+        (2,8×), valeur identique sur les 6 stations — des epochs d'un boot
+        antérieur.
+
+        On persiste donc des **secondes restantes**, réappliquées à
+        ``monotonic()`` courant au boot. Les clés ``*_until`` ne sont plus
+        écrites ; ``restore_state`` ignore l'ancien format plutôt que de le
+        restaurer aveuglément.
+        """
+        ts = _now(None)
         out: dict[str, dict[str, Any]] = {}
         for sid, item in self._items.items():
             out[str(sid)] = {
@@ -314,12 +343,18 @@ class StationHealthRegistry:
                 "bad_probes": item.bad_probes,
                 "repair_attempts": item.repair_attempts,
                 "repair_successes": item.repair_successes,
-                "last_ok_at": item.last_ok_at,
                 "last_error": item.last_error,
                 "cause": item.cause,
-                "parked_until": item.parked_until,
-                "next_retry_at": item.next_retry_at,
                 "action_required": item.action_required,
+                "parked_remaining_s": max(0.0, float(item.parked_until) - ts)
+                if item.parked_until
+                else 0.0,
+                "next_retry_remaining_s": max(0.0, float(item.next_retry_at) - ts)
+                if item.next_retry_at
+                else 0.0,
+                "last_ok_age_s": max(0.0, ts - float(item.last_ok_at))
+                if item.last_ok_at
+                else None,
             }
         return out
 
@@ -341,11 +376,31 @@ class StationHealthRegistry:
                 item.bad_probes = max(0, int(raw.get("bad_probes", 0) or 0))
                 item.repair_attempts = max(0, int(raw.get("repair_attempts", 0) or 0))
                 item.repair_successes = max(0, int(raw.get("repair_successes", 0) or 0))
-                item.last_ok_at = max(0.0, float(raw.get("last_ok_at", 0.0) or 0.0))
+                # Rejouer les DURÉES RESTANTES sur l'horloge monotone courante.
+                _now_ts = _now(None)
+                _last_ok_age = raw.get("last_ok_age_s")
+                if _last_ok_age is not None:
+                    item.last_ok_at = max(0.0, _now_ts - max(0.0, float(_last_ok_age or 0.0)))
+                else:
+                    # Ancien format : une valeur monotone ne peut pas dépasser
+                    # l'uptime courant ; au-delà, c'est un epoch d'un boot
+                    # antérieur (762 626 s contre 269 939 s mesurés) → écarté.
+                    _legacy_ok = float(raw.get("last_ok_at", 0.0) or 0.0)
+                    item.last_ok_at = _legacy_ok if 0.0 < _legacy_ok <= _now_ts else 0.0
                 item.last_error = raw.get("last_error")
                 item.cause = raw.get("cause")
-                item.parked_until = max(0.0, float(raw.get("parked_until", 0.0) or 0.0))
-                item.next_retry_at = max(0.0, float(raw.get("next_retry_at", 0.0) or 0.0))
+                _parked_rem = raw.get("parked_remaining_s")
+                if _parked_rem is not None:
+                    _rem = min(max(0.0, float(_parked_rem or 0.0)), _MAX_PARK_RESTORE_S)
+                    item.parked_until = _now_ts + _rem if _rem > 0 else 0.0
+                else:
+                    item.parked_until = 0.0
+                _retry_rem = raw.get("next_retry_remaining_s")
+                if _retry_rem is not None:
+                    _rem2 = min(max(0.0, float(_retry_rem or 0.0)), _MAX_PARK_RESTORE_S)
+                    item.next_retry_at = _now_ts + _rem2 if _rem2 > 0 else 0.0
+                else:
+                    item.next_retry_at = 0.0
                 item.action_required = bool(raw.get("action_required", False))
             except (TypeError, ValueError):
                 continue

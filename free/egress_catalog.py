@@ -152,6 +152,12 @@ class EgressOption:
     score: float = 0.0
     source_ids: tuple[str, ...] = ()
     meta: dict[str, Any] = field(default_factory=dict)
+    # [P0 2026-11-20] T021 — credentials d'un proxy authentifié. Séparés de
+    # l'URL pour survivre au round-trip par le store (l'adapter construit
+    # l'option avec host/port, pas avec l'URL complète). `repr=False` évite
+    # la fuite dans les logs ; le dashboard masque les deux champs.
+    username: str = ""
+    password: str = field(default="", repr=False)
 
     def with_updates(self, **changes: Any) -> EgressOption:
         return replace(self, **changes)
@@ -215,6 +221,8 @@ def new_option(
     source_ids: tuple[str, ...] = (),
     meta: dict[str, Any] | None = None,
     now: float | None = None,
+    username: str = "",
+    password: str = "",
 ) -> EgressOption:
     ts = time.time() if now is None else float(now)
     normalized_egress = _normalize_ip(egress_ip)
@@ -242,6 +250,8 @@ def new_option(
         expires_at=ts + 300.0,
         source_ids=tuple(str(item) for item in source_ids if str(item).strip()),
         meta=dict(meta or {}),
+        username=str(username or ""),
+        password=str(password or ""),
     )
 
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 import shutil
 import sqlite3
 
+import pytest
+
 from free.qualification.domain import Attempt, AttemptStatus, Candidate, CandidateStatus
 from free.qualification.store import QualificationStore
 
@@ -309,5 +311,58 @@ def test_close_running_epochs_is_namespaced_and_keeps_the_live_one(tmp_path):
         assert statuses["qualifier-7-2"] == "running"
         assert statuses["qualifier-8-1"] == "running"
         assert statuses["epoch-manual"] == "running"
+    finally:
+        store.close()
+
+
+def test_egress_ip_in_use_normalizes_station_formats(tmp_path):
+    """[T010] `station` est TEXT : `'1'`, `'station-1'` et `'warp-1'` cohabitent.
+
+    L'ancienne requête `station<>str(int(station))` déclarait toute IP déjà
+    présente comme un doublon pour un endpoint non numérique (`'warp-1' <> '1'`).
+    """
+    store = QualificationStore(tmp_path / "registry.db")
+    try:
+        store._conn.execute(
+            "CREATE TABLE IF NOT EXISTS egress_options("
+            "egress_ip TEXT, status TEXT, station TEXT)"
+        )
+
+        def put(ip: str, station: str) -> None:
+            store._conn.execute(
+                "INSERT INTO egress_options(egress_ip,status,station) VALUES(?,?,?)",
+                (ip, "usable", station),
+            )
+            store._conn.commit()
+
+        put("10.0.0.1", "warp-1")
+        assert store.egress_ip_in_use("10.0.0.1", station=1) is True
+        put("10.0.0.2", "1")
+        assert store.egress_ip_in_use("10.0.0.2", station=1) is False
+        put("10.0.0.3", "station-1")
+        assert store.egress_ip_in_use("10.0.0.3", station=1) is False
+        put("10.0.0.4", "2")
+        assert store.egress_ip_in_use("10.0.0.4", station=1) is True
+    finally:
+        store.close()
+
+
+def test_foreign_keys_enabled_and_parent_row_created(tmp_path):
+    """[T016] `PRAGMA foreign_keys=ON` + parent `servers` avant l'enfant."""
+    store = QualificationStore(tmp_path / "registry.db")
+    try:
+        assert store._conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert store.upsert_server_transports(
+            [_candidate("h1", transports=("wireguard",))]
+        ) == 1
+        assert store._conn.execute(
+            "SELECT 1 FROM servers WHERE hostname='h1'"
+        ).fetchone() is not None
+        assert store._conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        with pytest.raises(sqlite3.IntegrityError):
+            store._conn.execute(
+                "INSERT INTO server_transports(hostname, transport) "
+                "VALUES('orphan', 'wireguard')"
+            )
     finally:
         store.close()

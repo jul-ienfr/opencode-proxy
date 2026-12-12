@@ -37,9 +37,14 @@ SESSION_HEADERS = (
     "x-session-id",
 )
 
-#: 2.2.5 n'est pas dans `VERSION_SPECS` (voir research P0.5) : sa définition
-#: vit dans `free/impersonation.json` et sa capture dans `free/captures/`.
-PROFILE_225 = {
+PROFILE_241 = {
+    "tls_family": "bun-1.4.4",
+    "ja3_md5": "1523504b38f0fae0d881d4b6554aac1b",
+    "tools_count": 14,
+    "client": "cli",
+}
+
+PROFILE_230 = {
     "tls_family": "bun-1.4.4",
     "ja3_md5": "1523504b38f0fae0d881d4b6554aac1b",
     "tools_count": 13,
@@ -47,12 +52,8 @@ PROFILE_225 = {
 }
 
 TOOLS_BY_VERSION = {
-    "1.18.31": 10,
-    "1.18.35": 10,
-    "1.19.0": 10,
-    "1.19.3": 10,
-    "1.19.5": 11,
-    "2.2.5": 13,
+    "2.4.1": 14,
+    "2.3.0": 13,
 }
 
 DEFAULT_TTL_S = 7 * 24 * 3600.0
@@ -314,27 +315,17 @@ class ProfileAudit:
 def audit_profile(profile: VerifiedProfile) -> list[str]:
     """Retourne les raisons de rejet d'un profil (vide si cohérent)."""
     reasons: list[str] = []
-    if profile.version == "2.2.5":
-        expected_tools = PROFILE_225["tools_count"]
-        expected_family = PROFILE_225["tls_family"]
-        expected_md5 = PROFILE_225["ja3_md5"]
-        expected_client = PROFILE_225["client"]
-        session_id = True
-        bun_suffix = ""
-        expected_version_in_ua = "2.2.5"
-        expected_client_in_ua = "cli"
-    else:
-        spec = VERSION_SPECS.get(profile.version)
-        if spec is None:
-            return [f"unknown_version:{profile.version}"]
-        expected_tools = TOOLS_BY_VERSION.get(profile.version, 0)
-        expected_family = f"bun-{str(spec['bun']).rsplit('/', 1)[-1]}"
-        expected_md5 = str(spec["ja3_md5"])
-        expected_client = None
-        session_id = bool(spec.get("session_id"))
-        bun_suffix = str(spec["bun"])
-        expected_version_in_ua = profile.version
-        expected_client_in_ua = ""
+    spec = VERSION_SPECS.get(profile.version)
+    if spec is None:
+        return [f"unknown_version:{profile.version}"]
+    expected_tools = TOOLS_BY_VERSION.get(profile.version, 0)
+    expected_family = f"bun-{str(spec['bun']).rsplit('/', 1)[-1]}"
+    expected_md5 = str(spec["ja3_md5"])
+    expected_client = None
+    session_id = bool(spec.get("session_id"))
+    bun_suffix = ""
+    expected_version_in_ua = profile.version
+    expected_client_in_ua = "cli"
     if profile.tools_count != expected_tools:
         reasons.append(f"tools_count:{profile.tools_count}!={expected_tools}")
     if profile.tls_family != expected_family:
@@ -418,7 +409,10 @@ class ProfileRegistry:
         if not profiles:
             return None
         for profile in profiles:
-            if profile.version == "2.2.5" and profile.client == "cli":
+            if profile.version == "2.4.1" and profile.client == "cli":
+                return profile
+        for profile in profiles:
+            if profile.version == "2.3.0" and profile.client == "cli":
                 return profile
         return profiles[0]
 
@@ -583,7 +577,8 @@ __all__ = [
     "DEFAULT_TTL_S",
     "MAX_REJECTS",
     "MIN_PASSES",
-    "PROFILE_225",
+    "PROFILE_230",
+    "PROFILE_241",
     "ProfileAssignment",
     "ProfileAudit",
     "ProfileEvidence",

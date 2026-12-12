@@ -40,22 +40,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-#: En-têtes qui satisfont, à eux seuls, le facteur « identité de session ».
-#: Mesuré le 2026-10-20 : la passerelle accepte indifféremment l'un des trois
-#: premiers ; le quatrième est l'ancien nom (client 1.18.x) et reste accepté.
+#: Quartet d'identité de session des versions 2.4.1 / 2.3.0.
 SESSION_IDENTITY_HEADERS: tuple[str, ...] = (
     "x-opencode-session-id",
     "x-session-affinity",
     "x-session-id",
-    "x-opencode-session",
-)
-
-#: Quartet historique du client 1.18.x. Conservé ici pour pouvoir *vérifier*
-#: qu'il n'est pas requis — pas pour l'exiger.
-LEGACY_IDENTITY_HEADERS: tuple[str, ...] = (
-    "x-opencode-client",
-    "x-opencode-project",
-    "x-opencode-request",
     "x-opencode-session",
 )
 
@@ -86,12 +75,6 @@ def session_identity(headers: dict | None) -> list[str]:
 def identity_ok(headers: dict | None) -> bool:
     """Facteur « identité de session » : au moins un en-tête reconnu, non vide."""
     return bool(session_identity(headers))
-
-
-def legacy_identity_present(headers: dict | None) -> list[str]:
-    """Quartet historique présent (informatif : jamais une condition d'accès)."""
-    low = _lower_keys(headers)
-    return [h for h in LEGACY_IDENTITY_HEADERS if str(low.get(h) or "").strip()]
 
 
 def shim_tools(body: dict | None) -> list[str]:

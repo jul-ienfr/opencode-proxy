@@ -9,7 +9,6 @@ sous leurs noms historiques (``_sse``, ``_stream_has_yielded``, …).
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 try:  # orjson est le chemin nominal ; repli stdlib si absent.

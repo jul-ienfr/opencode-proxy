@@ -36,6 +36,7 @@ class GluetunControlBinder:
         *,
         container: str,
         egress: Callable[[int], Awaitable[str]] | None = None,
+        egress_fallback: Callable[[int], Awaitable[str]] | None = None,
         settle_s: float = 2.0,
         egress_wait_s: float = 30.0,
         egress_poll_s: float = 2.0,
@@ -45,6 +46,11 @@ class GluetunControlBinder:
     ) -> None:
         self._container = str(container)
         self._egress = egress
+        # [2026-11-30] Le chemin `control_only` est rapide mais peut déclarer
+        # `no-egress` sur un control plane périmé alors que le SOCKS/HTTP du
+        # tunnel répond. Ce fallback (egress complet) n'est appelé qu'après
+        # l'échec du chemin rapide, une seule fois.
+        self._egress_fallback = egress_fallback
         self._settle_s = max(0.0, float(settle_s))
         self._egress_wait_s = max(1.0, float(egress_wait_s))
         self._egress_poll_s = max(0.2, float(egress_poll_s))
@@ -82,7 +88,24 @@ class GluetunControlBinder:
         # Gluetun answers 204 No Content on success (wget prints nothing);
         # older builds answer "running". Both mean the settings were applied.
         answer = str(response).strip().lower()
-        if answer and answer not in ("running", "ok", "200", "204"):
+        # [P0 2026-11-30] « already stopping » : le loop VPN est en cours
+        # d'arrêt. Attendre puis réessayer le MÊME hostname, au lieu de
+        # brûler le candidat suivant (boucle observée sur 2/4/5).
+        if "already stopping" in answer:
+            for _ in range(3):
+                await asyncio.sleep(2.0)
+                response = await asyncio.to_thread(self._put_settings, key, body)
+                if response is None:
+                    continue
+                answer = str(response).strip().lower()
+                if "already stopping" not in answer:
+                    break
+            else:
+                return BindResult(False, hostname, error="control-busy:already-stopping")
+        # [P0 2026-11-30] « settings left unchanged » = les réglages demandés
+        # sont déjà actifs : no-op réussi, pas un échec. Sans cela, la chaîne
+        # passait au host suivant et perdait un candidat valide.
+        if answer and answer not in ("running", "ok", "200", "204", "settings left unchanged"):
             return BindResult(False, hostname, error=f"control-unavailable:{str(response)[:120]}")
         if self._settle_s:
             await asyncio.sleep(self._settle_s)
@@ -98,6 +121,22 @@ class GluetunControlBinder:
                 return BindResult(True, hostname, egress_ip=ip)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                # [2026-11-30] Dernier recours : le chemin complet (control,
+                # SOCKS, HTTP, docker exec). Un `control-no-egress` du fork
+                # n'est pas une preuve que le tunnel est mort.
+                if self._egress_fallback is not None:
+                    try:
+                        ip = str(
+                            await asyncio.wait_for(
+                                self._egress_fallback(int(station)),
+                                timeout=self._egress_wait_s,
+                            )
+                            or ""
+                        ).strip()
+                    except Exception:
+                        ip = ""
+                    if ip:
+                        return BindResult(True, hostname, egress_ip=ip)
                 return BindResult(False, hostname, error="control-no-egress")
             await asyncio.sleep(min(self._egress_poll_s, remaining))
 

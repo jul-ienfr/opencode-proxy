@@ -30,6 +30,7 @@ from contextlib import asynccontextmanager
 
 from app.protocol.sse_wire import _iter_sse_data, _normalize_chat_reasoning_chunk, _sse, _stream_has_yielded, _terminate_after_started
 from app.protocol.chat_wire import _CLIENT_CHAT_KEY_ORDER, _reorder_client_body
+from free import station_evidence as _station_evidence
 from typing import TYPE_CHECKING, Annotated, Any
 
 # [021 T008/T009] Capture de crash : faulthandler + excepthook vers
@@ -931,6 +932,13 @@ _current_client_ip: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 # Value: {"ip": str, "identity": str} — identity = profile impersonate (fingerprint).
 _current_free_attempt: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "_current_free_attempt", default=None
+)
+
+# [T322 / constitution XVIII] La requête free a-t-elle été construite avec un
+# profil vérifié et un wire cohérent ? Un 429 sur une requête non conforme est
+# un `format_429` : l'IP est brûlée 24 h, pas marquée comme quota consommé.
+_free_format_ok: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_free_format_ok", default=True
 )
 
 # [path-map 2026-11-08] Le prompt free est templaté (`/workspace/oc-<station>`)
@@ -3222,6 +3230,41 @@ def _note_catalog_probe_proof(pool, endpoint, outcome, model: str, ip: str = "")
         return
 
 
+def _free_gate_probe_allowed(pool, egress_ip, model: str) -> bool:
+    """[2026-11-30] Ne JAMAIS re-sonder une IP déjà à 429 actif.
+
+    Le gateway renvoie `Retry-After` ~4-5 h. Une sonde toutes les 30 min
+    **re-armait la fenêtre** et l'IP ne se libérait jamais. Tant que le reset
+    n'est pas écoulé, la sonde est interdite (elle ne peut que re-429).
+    """
+    ip = str(egress_ip or "").strip()
+    if not ip:
+        return True
+    try:
+        ledger = pool._get_ledger() if pool is not None else None
+        if ledger is not None:
+            ok, why = ledger.usable(ip, model)
+            if not ok and str(why or "") in (
+                "daily-bucket-exhausted",
+                "daily-bucket-reserve",
+            ):
+                return False
+    except Exception:
+        pass
+    try:
+        from free import ip_state as _ipst
+
+        for state in _ipst.store().get_any(ip):
+            if (
+                str(getattr(state, "state", "")) in ("spent", "burned")
+                and not state.reset_elapsed()
+            ):
+                return False
+    except Exception:
+        pass
+    return True
+
+
 def _catalog_nordvpn_target(option):
     """Résout ``(pool, manager)`` NordVPN visé par le catalogue."""
     try:
@@ -3253,6 +3296,8 @@ async def _catalog_warp_probe(option):
         )
     if not egress:
         egress = str(option.egress_ip or "")
+    if not _free_gate_probe_allowed(pool, egress, DEFAULT_PROBE_MODEL):
+        return None
     outcome = await probe_proxy_free_gate(
         url,
         provider="warp",
@@ -3280,6 +3325,8 @@ async def _catalog_nordvpn_probe(option):
         )
     if not egress:
         egress = str(option.egress_ip or "")
+    if not _free_gate_probe_allowed(pool, egress, DEFAULT_PROBE_MODEL):
+        return None
     outcome = await probe_proxy_free_gate(
         url,
         provider="nordvpn",
@@ -4184,6 +4231,15 @@ async def lifespan(app):
     if yaml_get("canary", "enabled", True):
         app.state._canary_loop_task = asyncio.create_task(_free_canary_loop())
         _debug("  [lifespan] canary loop started")
+
+    # [max-points 2026-11-24] Prouve les buckets des endpoints managés
+    # silencieux : sans preuve ledger du jour, un endpoint est exclu de la
+    # sélection et ne peut jamais se prouver lui-même. La boucle sonde les
+    # `unproven` (une fois par endpoint et par jour UTC) pour maximiser les
+    # points utilisables, sans désactiver ni supprimer aucun endpoint.
+    if yaml_get("ip_rotation", "ip_quota.idle_probe_enabled", True):
+        app.state._free_idle_probe_task = asyncio.create_task(_free_idle_probe_loop())
+        _debug("  [lifespan] free idle-probe loop started")
 
     # [2026-10-25] Préchauffage TLS : le pool évince une session après 10 min
     # d'inactivité (TTL 600 s) ; la requête suivante repayait ~600 ms de
@@ -5307,6 +5363,18 @@ def _build_metrics_text() -> str:
         lines.extend(
             _metrics_mod.render_egress_section(_eg_s(_eg_states), _eg_r(_eg_states))
         )
+        # [T322 / XVIII] IPs en quarantaine 24 h après un 429 de format.
+        _format_blocked = sum(
+            1
+            for _st in _eg_states
+            if str(getattr(_st, "state", "")) == "burned"
+            and not _st.reset_elapsed()
+        )
+        lines.append(
+            "# HELP format_blocked_ips IPs en quarantaine 24 h après un 429 de format"
+        )
+        lines.append("# TYPE format_blocked_ips gauge")
+        lines.append(f"format_blocked_ips {_format_blocked}")
     except Exception as e:
         _debug(f"  [metrics] egress availability échoué (partiel): {e}")
 
@@ -6861,43 +6929,14 @@ def _proxy_session_id() -> str:
 #     (compteur PARTAGÉ entre préfixes), 6 octets big-endian
 #     (descending = ~now), 12 hex + 14 base62 (crypto.randomBytes % 62).
 #     Un UUID ou un aléatoire pur est rejeté.
-# Preuve : capture du desktop officiel v1.18.31 + rejeu byte-exact (200 OK).
-# Rafraîchir après chaque release du client : capturer le nouvel UA
-# (ex. via mitmproxy devant le CLI) puis poser OPENCODE_OFFICIAL_UA
-# (et OPENCODE_CLIENT_NAME / OPENCODE_TLS_IMPERSONATE si besoin).
 _OPENCODE_OFFICIAL_UA = os.getenv(
     "OPENCODE_OFFICIAL_UA",
-    "opencode/1.19.3 ai-sdk/provider-utils/4.0.23 runtime/bun/1.3.14",
+    "opencode/latest/2.4.1/cli",
 )
-# UA de la jambe Responses — MESURÉ sur le vrai client 1.18.31 (même
-# opencode/Bun, mais ai-sdk provider-utils 4.0.40 : autre bundle ai-sdk pour
-# l'API Responses, vérifié sur le fil le 2026-10-15 : chat=4.0.23,
-# responses=4.0.40). Envoyer l'UA chat (4.0.23) sur /responses = combinaison
-# qui n'existe jamais dans la nature.
-# [ALIGNEMENT 2026-10-20] Ce couple 1.18.31/4.0.40 est CONSERVÉ : /responses
-# n'a pas été re-capturé sur le binaire 1.19.3. Ce n'est pas une dette de
-# parité : la mesure a établi que le NUMÉRO DE VERSION de l'UA n'est pas un
-# facteur de la porte (1.18.31 comme 1.19.3 → 200, mêmes en-têtes, même
-# corps). On ne « re-bumpe » donc un UA qu'après une capture, jamais à
-# l'aveugle. (La note 2026-10-15 « UA 1.19.0 REJETÉ par la gateway » n'a pas
-# été reproduite le 2026-10-20 : à conditions identiques, 1.19.3 passe. La
-# contrainte de version est donc considérée comme inexistante jusqu'à preuve
-# du contraire, et aucun test ne doit en dépendre.)
-# [CORRECTIF 2026-10-24 — mesure duo 1.18.31] La décision ci-dessus reposait
-# sur l'idée d'un wire unique : elle est dépassée. Le binaire 1.18.31 local,
-# capturé contre un serveur local (`_research/oc-1.19.3/capture-1.18.31.jsonl`),
-# n'émet JAMAIS `x-opencode-session-id` (duo affinity+id), alors que le proxy
-# émet le trio sur les deux endpoints. Avec l'UA 1.18.31 ci-dessous, la jambe
-# /responses globale exhibait donc un combo qui n'existe sur AUCUNE version
-# (1.18.31 = duo, 1.19.3 = trio — request.ts ne varie les headers que par
-# providerID, jamais par endpoint). Le défaut passe à 1.19.3/4.0.40 : la face
-# globale devient UNE installation 1.19.3 cohérente sur les deux endpoints
-# (même double-bundle 4.0.23/4.0.40 embarqué dans les deux binaires, vérifié
-# par scan statique). Kill-switch inchangé : OPENCODE_OFFICIAL_UA_RESPONSES
-# restaure n'importe quelle valeur sans redéploiement.
+# UA de la jambe Responses, aligné sur la capture 2.4.1.
 _OPENCODE_OFFICIAL_UA_RESPONSES = os.getenv(
     "OPENCODE_OFFICIAL_UA_RESPONSES",
-    "opencode/1.19.3 ai-sdk/provider-utils/4.0.40 runtime/bun/1.3.14",
+    "opencode/latest/2.4.1/cli",
 )
 # Parité officielle v2 (`packages/core/src/app.ts:useragent`) :
 # `opencode/<channel>/<version>/<name>` — plus de `ai-sdk/provider-utils`,
@@ -6981,67 +7020,14 @@ _SYSTEMONE_ENDPOINT = os.getenv(
     "OPENCODE_SYSTEMONE_ENDPOINT",
     "https://opencode.ai/inference/v1/systemone",
 )
-# Empreinte réseau de la jambe free — la VRAIE face TLS+HTTP du client Bun,
-# capturée octet-exact le 2026-09-18 (Bun standalone 1.3.11 PUIS le vrai
-# client opencode 1.18.31 lui-même, redirigé vers un captureur local :
-# ClientHello du binaire officiel en main). Le client réel :
-#   * 17 ciphers BoringSSL SANS GREASE, SNI en premier, ALPN = http/1.1
-#     UNIQUEMENT (le fetch Bun ne fait pas de H2), key_share x25519 unique,
-#     9 sigalgs, extensions 0-23-65281-10-11-35-16-5(OCSP)-13-18(SCT)-51-45-43
-#     (+ pad) — et PAS d'ECH (le Bun standalone en met, le binaire non).
-#   * HTTP/1.1 : headers utilisateur TRIÉS (spec fetch — mesuré sur le wire),
-#     puis Connection/Host/Accept-Encoding/Content-Length ajoutés par Bun.
-# Rejeu via curl_cffi — recette validée au captureur (ClientHello conforme au
-# binaire officiel, MESURÉ) :
-# preset chrome131 (porteur : émission OCSP/SCT) + ja3 Bun + sigalgs +
-# tls_grease False + http_version v1 + default_headers False (sans quoi les
-# headers navigateur du preset — sec-ch-ua, Sec-Fetch-*, Accept-Language —
-# polluent le wire, MESURÉ).
-# [65037 — CORRIGÉ] La version précédente portait 65037 (ALPS/ECH) dans la
-# liste d'extensions en croyant qu'elle ne serait pas émise. MESURE DIRECTE
-# du vrai binaire (opencode.exe lancé contre un captureur TLS local) : le
-# client émet 13 extensions — 0, 23, 65281, 10, 11, 35, 16, 5, 13, 18, 51,
-# 45, 43 — et AUCUN 65037. Avec 65037 le proxy émettait une extension en
-# trop dont la longueur VARIE aléatoirement (186/218/250/282 octets -> 4
-# profils distincts, empreinte instable). Retiré : le profil devient
-# exactement celui du binaire (vérifié, sonde AQ).
-# Re-mesuré le 2026-10-15 sur le binaire 1.18.31 natif (`localhost:48443`, 517
-# octets) : ciphers/curves/sigalgs(9)/ALPN http/1.1/GREASE-absent IDENTIQUES
-# au replay, SNI premier, + extension padding 21 en fin — ajoutée
-# automatiquement par la stack (BoringSSL/curl_cffi l'émet aussi : notre
-# replay fait également 517 octets avec `-21` final). La chaîne JA3
-# ci-dessous ne liste donc pas le 21 : il vient de la stack des deux côtés.
-# Surchargeable (kill-switch preset navigateur si le replay casse un jour :
-# OPENCODE_TLS_IMPERSONATE=chrome131).
+# Empreinte TLS Bun 1.4.4 commune aux captures 2.4.1 / 2.3.0.
 _OPENCODE_JA3 = os.getenv(
     "OPENCODE_JA3",
     "771,4865-4866-4867-49195-49199-49196-49200-52393-52392-49161-49171"
     "-49162-49172-156-157-47-53,0-23-65281-10-11-35-16-5-13-18-51-45-43,"
-    "29-23-24,0",
-)
-# Les 9 signature_algorithms de Bun (noms OpenSSL — 1027,2052,1025,1283,2053,
-# 1281,2054,1537,513 ; le dernier, rsa_pkcs1_sha1, manque aux presets Chrome).
-_OPENCODE_SIG_ALGS = (
-    "ecdsa_secp256r1_sha256",
-    "rsa_pss_rsae_sha256",
-    "rsa_pkcs1_sha256",
-    "ecdsa_secp384r1_sha384",
-    "rsa_pss_rsae_sha384",
-    "rsa_pkcs1_sha384",
-    "rsa_pss_rsae_sha512",
-    "rsa_pkcs1_sha512",
-    "rsa_pkcs1_sha1",
-)
-# [2026-11-01] TLS 1.19.5 = Bun 1.4.4 (capture tunnel CONNECT, ClientHello
-# en clair) : extension 21 (padding) disparue, courbe 4588 (X25519Kyber768)
-# ajoutée, ed25519 + ecdsa_secp521r1_sha512 dans signature_algorithms.
-_OPENCODE_JA3_1195 = os.getenv(
-    "OPENCODE_JA3_1195",
-    "771,4865-4866-4867-49195-49199-49196-49200-52393-52392-49161-49171"
-    "-49162-49172-156-157-47-53,0-23-65281-10-11-35-16-5-13-18-51-45-43,"
     "4588-29-23-24,0",
 )
-_OPENCODE_SIG_ALGS_1195 = (
+_OPENCODE_SIG_ALGS = (
     "ecdsa_secp256r1_sha256",
     "rsa_pss_rsae_sha256",
     "rsa_pkcs1_sha256",
@@ -7073,14 +7059,6 @@ _OPENCODE_ACCEPT_ENCODING = os.getenv("OPENCODE_ACCEPT_ENCODING", "gzip, deflate
 # ── [ALIGNEMENT 2026-10-20] Style du jeu d'en-têtes de la jambe free ─────────
 # Mesuré le 2026-10-20 en faisant parler le binaire officiel 1.19.3 à un
 # serveur de capture local (`_research/oc-1.19.3/capture.jsonl`) : le client
-# émet `x-opencode-session-id` + `x-session-affinity` + `x-session-id` et
-# N'ÉMET PAS le quartet `x-opencode-client/project/request/session`.
-# Vérifié dans la foulée sur la passerelle : ce jeu exact passe la porte
-# (200), tout comme l'ancien — donc le quartet n'est pas load-bearing et
-# l'alignement est sans risque. `legacy` restaure l'ancien wire à chaud,
-# sans redéploiement, si la passerelle change d'avis.
-_FREE_WIRE_STYLE = os.getenv("OPENCODE_FREE_WIRE_STYLE", "official").strip().lower() or "official"
-
 # [ordre exact] Ordre des en-têtes sur le fil — MESURÉ au mitmproxy sur le
 # vrai client 1.18.31 natif le 2026-10-15 (`opencode run`, provider `opencode`,
 # POST https://opencode.ai/inference/v1/responses + /chat/completions) :
@@ -7095,39 +7073,7 @@ _FREE_WIRE_STYLE = os.getenv("OPENCODE_FREE_WIRE_STYLE", "official").strip().low
 # échouer le binding cffi : « initializer for ctype 'void *' must be a cdata
 # pointer, not list »).
 # Kill-switch : OPENCODE_FREE_HEADER_ORDER=0.
-_OPENCODE_HEADER_ORDER = os.getenv(
-    "OPENCODE_FREE_HEADER_ORDER",
-    "Authorization,Content-Type,User-Agent,x-opencode-client,x-opencode-project,"
-    "x-opencode-request,x-opencode-session,Connection,Accept,Host,Accept-Encoding,"
-    "Content-Length",
-)
-# [2026-11-01] 1.19.0+ ajoute x-opencode-session-id APRÈS x-opencode-session.
-# L'ordre libcurl doit suivre, sinon l'en-tête part après Connection/Host et
-# le wire ne correspond plus au client (13 en-têtes).
-_OPENCODE_HEADER_ORDER_119 = os.getenv(
-    "OPENCODE_FREE_HEADER_ORDER_119",
-    "Authorization,Content-Type,User-Agent,x-opencode-client,x-opencode-project,"
-    "x-opencode-request,x-opencode-session,x-opencode-session-id,Connection,Accept,"
-    "Host,Accept-Encoding,Content-Length",
-)
-# [2026-11-06] Wire 1.19.3 natif : session-id + affinity + session-id, sans
-# quartet client/project/request/session.
-_OPENCODE_HEADER_ORDER_119_LEGACY = os.getenv(
-    "OPENCODE_FREE_HEADER_ORDER_119_LEGACY",
-    "Authorization,Content-Type,User-Agent,x-opencode-session-id,"
-    "x-session-affinity,x-session-id,Connection,Accept,Host,Accept-Encoding,"
-    "Content-Length",
-)
-# [2026-11-06] Wire 1.18.31 natif : affinity + session-id seulement.
-_OPENCODE_HEADER_ORDER_118 = os.getenv(
-    "OPENCODE_FREE_HEADER_ORDER_118",
-    "Authorization,Content-Type,User-Agent,x-session-affinity,x-session-id,"
-    "Connection,Accept,Host,Accept-Encoding,Content-Length",
-)
-# [2026-11-06] Ordre EXACT du client 2.2.5 (capture 2026-11-05) : le tracing
-# est placé après l'UA, le quartet de session après le projet. Sans cette
-# constante, libcurl ajoute b3/traceparent/x-session-* APRÈS Content-Length,
-# ce qui n'existe chez aucun client réel.
+# Ordre exact de la capture 2.4.1 / 2.3.0.
 _OPENCODE_HEADER_ORDER_225 = os.getenv(
     "OPENCODE_FREE_HEADER_ORDER_225",
     "Authorization,Content-Type,User-Agent,b3,traceparent,"
@@ -7143,70 +7089,80 @@ _FREE_HEADER_ORDER_ON = os.getenv("OPENCODE_FREE_HEADER_ORDER_ON", "1") not in (
 )
 
 
-def _free_fp_override(version: str = "", header_names=()) -> dict:
-    """Params de session curl_cffi pour la face Bun officielle (replay exact).
+def _free_tls_diversity_enabled() -> bool:
+    """Diversité TLS par IP — désactivée par défaut.
 
-    Recette validée au captureur contre les vrais clients 1.18.31/1.19.0/
-    1.19.3 (Bun 1.3.14) et 1.19.5 (Bun 1.4.4). Le ClientHello 1.19.5 est
-    capturé par tunnel CONNECT : courbe 4588 (X25519Kyber768), plus de
-    padding (ext 21), 11 sigalgs (ed25519 + ecdsa_secp521r1_sha512).
-      * ``impersonate="chrome131"`` comme PORTEUR des comportements natifs
-        (émission OCSP/SCT) — SANS ses headers navigateur (``default_headers``
-        False : sinon sec-ch-ua/Sec-Fetch-*/Accept-Language polluent le wire),
-      * ``ja3`` = ClientHello Bun (ciphers BoringSSL sans GREASE, SNI premier,
-        ALPN http/1.1, key_share x25519 unique, ordre d'extensions Bun),
-      * ``tls_signature_algorithms`` = les 9 sigalgs Bun (noms OpenSSL),
-      * ``tls_grease`` False (Bun ne grease rien — vérifié sur 6 captures),
-      * ``http_version`` "v1" (= V1_1 : Bun n'offre que http/1.1 en ALPN),
-      * ``header_order`` = l'ordre EXACT des 12 en-têtes du client 1.18.31 natif (voir
-        _OPENCODE_HEADER_ORDER). C'est ce qui place ``Connection`` en 8e
-        position comme le client, au lieu de la dernière (limite libcurl).
-    Données pures (pas d'import curl_cffi ici — la factory garde son import
-    paresseux + son garde). Kill-switch : si OPENCODE_TLS_IMPERSONATE est
-    posé, retourne {} et l'appelant utilise le preset navigateur seul.
+    [2026-12-12] Le gate est sensible au couple UA↔face TLS : élargir la face
+    réseau sans mesure live peut produire un ``format_429`` et brûler l'IP.
+    Le mécanisme est donc posé mais inerte tant que l'opérateur n'a pas validé
+    une variante sur une IP neuve (cf. plan §6).
     """
+    raw = os.getenv("OPENCODE_FREE_TLS_DIVERSITY", "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def _free_tls_variation(egress_ip: str) -> dict:
+    """Options TLS/HTTP stables par IP, pour casser la face unique.
+
+    Ne touche ni au JA3 ni aux signature algorithms : ceux-là sont l'ancre
+    vérifiée du gate. Seules varient des options qui ne changent pas le jeu
+    de chiffrement offert.
+
+    ``http2_stream_weight`` est volontairement absent : la jambe free force
+    HTTP/1.1, la priorité H2 n'aurait aucun effet sur le fil.
+    """
+    ip = str(egress_ip or "").strip()
+    if not ip or not _free_tls_diversity_enabled():
+        return {}
+    import hashlib as _hashlib
+
+    digest = _hashlib.sha256(f"free-tls|{ip}".encode()).digest()
+    seed = int.from_bytes(digest[:8], "big")
+    out: dict = {
+        "tls_cert_compression": "zlib" if seed & 1 else "brotli",
+        "tls_record_size_limit": 16385 + (seed >> 1) % 4096,
+    }
+    if (seed >> 13) & 1:
+        out["tls_permute_extensions"] = True
+    return out
+
+
+def _free_fp_override(version: str = "", header_names=(), egress_ip: str = "") -> dict:
+    """Replay curl_cffi de la face TLS/HTTP Bun 1.4.4 des deux captures."""
     if _OPENCODE_TLS_IMPERSONATE:
         return {}
-    _version = str(version or "")
-    is_1195 = _version in ("1.19.5", "2.2.5")
-    ja3 = _OPENCODE_JA3_1195 if is_1195 else _OPENCODE_JA3
-    sigalgs = _OPENCODE_SIG_ALGS_1195 if is_1195 else _OPENCODE_SIG_ALGS
     fp = {
-        "tls_signature_algorithms": list(sigalgs),
+        "tls_signature_algorithms": list(_OPENCODE_SIG_ALGS),
         "tls_grease": False,
     }
     if _FREE_HEADER_ORDER_ON:
-        names = {str(name).strip().lower() for name in (header_names or ())}
-        if "b3" in names and "x-session-affinity" in names:
-            fp["header_order"] = _OPENCODE_HEADER_ORDER_225
-        elif _version == "1.18.31":
-            fp["header_order"] = _OPENCODE_HEADER_ORDER_118
-        elif _version in ("1.19.0", "1.19.3"):
-            fp["header_order"] = _OPENCODE_HEADER_ORDER_119_LEGACY
-        elif _version:
-            fp["header_order"] = _OPENCODE_HEADER_ORDER_119
-        else:
-            fp["header_order"] = _OPENCODE_HEADER_ORDER
+        fp["header_order"] = _OPENCODE_HEADER_ORDER_225
+    fp.update(_free_tls_variation(egress_ip))
     return {
         "impersonate": "chrome131",
-        "ja3": ja3,
+        "ja3": _OPENCODE_JA3,
         "extra_fp": fp,
         "http_version": "v1",
         "default_headers": False,
     }
 
 
-def _get_free_fp_kwargs(version: str = "", header_names=()) -> tuple[str, dict | None]:
+def _get_free_fp_kwargs(
+    version: str = "", header_names=(), egress_ip: str = ""
+) -> tuple[str, dict | None]:
     """(impersonate, fp_override) pour la jambe free — kill-switch inclus.
 
     ``version`` ajuste le profil TLS ; ``header_names`` ajuste l'ordre imposé
     à libcurl. Quand le wire porte le tracing + le quartet de session 2.2.5,
     l'ordre 2.2.5 complet est utilisé (sinon b3/traceparent partiraient après
     Content-Length). Sans ces en-têtes, l'ordre 1.19.x/1.18.x reste le défaut.
+
+    ``egress_ip`` active la variation TLS par IP (cf. ``_free_tls_variation``),
+    inerte par défaut.
     """
     if _OPENCODE_TLS_IMPERSONATE:
         return _OPENCODE_TLS_IMPERSONATE, None
-    fp = _free_fp_override(version, header_names)
+    fp = _free_fp_override(version, header_names, egress_ip)
     return "", fp
 
 
@@ -7277,17 +7233,19 @@ def _free_shim_tool(name: str, responses: bool) -> dict:
     }
 
 
-def _official_free_payload() -> dict:
-    """Payload officiel figé (capture intégrale du client 1.19.5).
-
-    Le gate gratuit du provider vérifie la signature du client : suite
-    complète des 11 tools + prompt système officiel. Une version réduite
-    (un seul tool, sans système) est refusée 403/429 — mesuré le 2026-10-25.
-    """
-    global _OFFICIAL_FREE_PAYLOAD
-    if _OFFICIAL_FREE_PAYLOAD is not None:
-        return _OFFICIAL_FREE_PAYLOAD
+def _official_free_payload(version: str | None = None) -> dict:
+    """Payload officiel figé de la version demandée."""
+    ver = str(version or "2.4.1")
+    if ver == "2.3.0":
+        return _official_free_payload_230()
+    global _OFFICIAL_FREE_PAYLOAD, _OFFICIAL_FREE_PAYLOAD_MTIME
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "free", "official_payload.json")
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        mtime = 0.0
+    if _OFFICIAL_FREE_PAYLOAD is not None and _OFFICIAL_FREE_PAYLOAD_MTIME == mtime:
+        return _OFFICIAL_FREE_PAYLOAD
     try:
         with open(path, encoding="utf-8") as f:
             body = (json.load(f) or {}).get("body") or {}
@@ -7314,6 +7272,7 @@ def _official_free_payload() -> dict:
         or 32000,
         "stream_options": body.get("stream_options") or {"include_usage": True},
     }
+    _OFFICIAL_FREE_PAYLOAD_MTIME = mtime
     # [2026-10-25] Échec bruyant : une copie absente/corrompue ferait envoyer
     # un corps réduit, donc un 403 sur TOUTE la jambe free. On le dit une fois
     # (le champ /health?detail=full>free_payload>ok le montre aussi).
@@ -7330,6 +7289,44 @@ def _official_free_payload() -> dict:
 
 
 _OFFICIAL_FREE_PAYLOAD: dict | None = None
+_OFFICIAL_FREE_PAYLOAD_MTIME: float = 0.0
+_OFFICIAL_FREE_PAYLOAD_230: dict | None = None
+
+
+def _official_free_payload_230() -> dict:
+    global _OFFICIAL_FREE_PAYLOAD_230
+    if _OFFICIAL_FREE_PAYLOAD_230 is not None:
+        return _OFFICIAL_FREE_PAYLOAD_230
+    path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "free", "captures", "2.3.0.json"
+    )
+    try:
+        with open(path, encoding="utf-8") as f:
+            capture = json.load(f) or {}
+        body = json.loads(capture.get("body_raw") or "{}")
+    except Exception:
+        body = {}
+    tools = body.get("tools") if isinstance(body.get("tools"), list) else []
+    system = None
+    for message in body.get("messages") or []:
+        if isinstance(message, dict) and message.get("role") == "system":
+            system = message
+            break
+    _OFFICIAL_FREE_PAYLOAD_230 = {
+        "tools": tools,
+        "names": {
+            tool.get("function", {}).get("name")
+            for tool in tools
+            if isinstance(tool, dict) and isinstance(tool.get("function"), dict)
+        },
+        "system": system,
+        "max_tokens": body.get("max_tokens") or body.get("max_completion_tokens") or 32000,
+        "max_completion_tokens": body.get("max_completion_tokens")
+        or body.get("max_tokens")
+        or 32000,
+        "stream_options": body.get("stream_options") or {"include_usage": True},
+    }
+    return _OFFICIAL_FREE_PAYLOAD_230
 
 
 #: [2026-10-25] Consigne ajoutée aux clients dont le prompt n'est PAS
@@ -8246,7 +8243,116 @@ def _sanitize_free_messages(messages):
     return out, changed
 
 
-def _free_wire_body(body, force_stream: bool = False, egress_ip: str | None = None):
+def _strict_official_chat_body(body, version: str | None = None, egress_ip: str | None = None):
+    payload = _official_free_payload(version)
+    if not isinstance(payload, dict):
+        return body, False
+    model = body.get("model") or payload.get("model") or "deepseek-v4.1-flash-free"
+    # [correctif Muse 2026-12-11] Le client OpenCode envoie la signature
+    # officielle à 6 clés PLUS ``reasoning_effort`` en fin de corps (mesuré sur
+    # les requêtes réelles ``muse-ember-1.1-free`` : ``minimal``/``max``). La
+    # copie stricte reconstruisait un corps à clés fixes et JETAIT le champ :
+    # Ember était servi avec effort zéro alors que le client demandait un
+    # niveau. On résout l'effort pour le modèle réellement envoyé (source
+    # unique ``config.effort_policy`` : plafond catalogue vivant puis config)
+    # et on l'émet après ``max_completion_tokens``, dans l'ordre du client.
+    try:
+        _effort = _resolve_effort(body, str(model))
+    except Exception:  # jamais bloquant : un corps sans effort vaut mieux qu'un 500
+        _effort = None
+    _effort_level = _effort.level if (_effort is not None and _effort.wants) else None
+    _official_keys = [
+        "model",
+        "messages",
+        "tools",
+        "stream",
+        "stream_options",
+        "max_completion_tokens",
+    ]
+    if list(body) in (_official_keys, _official_keys + ["reasoning_effort"]):
+        official_system = payload.get("system")
+        official_messages = body.get("messages") or []
+        if "reasoning_effort" in body:
+            _raw_effort = body.get("reasoning_effort")
+            # Valeur non textuelle (null, nombre) : pas un niveau valide → on
+            # reconstruit plutôt que de la laisser partir telle quelle.
+            _carried = _raw_effort.strip().lower() if isinstance(_raw_effort, str) else "__invalid__"
+        else:
+            _carried = None
+        if (
+            body.get("tools") == payload.get("tools")
+            and official_messages
+            and official_messages[0] == official_system
+            and body.get("max_completion_tokens") == payload.get("max_completion_tokens")
+            and body.get("stream_options") == payload.get("stream_options")
+            and body.get("stream") is True
+            and _carried == _effort_level
+        ):
+            # [2026-12-12] Corps déjà conforme : il porte le prompt officiel
+            # TEL QUEL, donc le chemin hôte de la capture. Le masque s'applique
+            # aussi sur ce retour anticipé.
+            return _free_mask_official_prompt(body, egress_ip), False
+    messages = []
+    if isinstance(body.get("messages"), list):
+        messages, _ = _sanitize_free_messages(body["messages"])
+    messages = [
+        copy.deepcopy(message)
+        for message in messages
+        if not (isinstance(message, dict) and message.get("role") == "system")
+    ]
+    official = payload.get("messages") if isinstance(payload.get("messages"), list) else []
+    system = copy.deepcopy(payload.get("system"))
+    if not isinstance(system, dict):
+        system = next(
+            (
+                copy.deepcopy(message)
+                for message in official
+                if isinstance(message, dict) and message.get("role") == "system"
+            ),
+            None,
+        )
+    if not messages:
+        messages = [
+            copy.deepcopy(message)
+            for message in official
+            if isinstance(message, dict) and message.get("role") != "system"
+        ]
+    official_cap = int(payload.get("max_completion_tokens") or _FREE_MAX_OUTPUT_TOKENS)
+    requested_cap = body.get("max_completion_tokens") or body.get("max_tokens")
+    if isinstance(requested_cap, int) and not isinstance(requested_cap, bool) and requested_cap > 0:
+        official_cap = min(requested_cap, official_cap)
+    wire = {
+        "model": model,
+        "messages": ([system] if system is not None else []) + messages,
+        "tools": copy.deepcopy(payload.get("tools") or []),
+        "stream": True,
+        "stream_options": copy.deepcopy(payload.get("stream_options") or {"include_usage": True}),
+        "max_completion_tokens": official_cap,
+    }
+    if _effort_level:
+        wire["reasoning_effort"] = _effort_level
+    try:
+        from app.protocol.mapping import ensure_deepseek_reasoning
+
+        ensure_deepseek_reasoning(wire["messages"], str(wire.get("model") or ""))
+    except Exception:
+        pass
+    cap = _free_max_wire_bytes()
+    if cap > 0 and _quick_body_size(wire) > cap:
+        wire, _ = _trim_free_wire_messages(wire, cap)
+    # [2026-12-12] Le prompt officiel injecté ici est la capture de la
+    # machine hôte (chemin de disque + date figée) : on le rend dépendant de
+    # l'IP d'egress avant l'envoi.
+    wire = _free_mask_official_prompt(wire, egress_ip)
+    return wire, not bool(body.get("stream"))
+
+
+def _free_wire_body(
+    body,
+    force_stream: bool = False,
+    egress_ip: str | None = None,
+    version: str | None = None,
+):
     """Copie d'envoi jambe free : copie officielle + stream (±prompt_cache_key).
 
     [2026-10-25] DEUX régimes, mesurés sur le vrai endpoint :
@@ -8296,6 +8402,9 @@ def _free_wire_body(body, force_stream: bool = False, egress_ip: str | None = No
         # Petit modèle de titre : copie officielle dédiée, jamais la grille
         # principale (mesuré : 2 477 octets, 0 outil).
         return body, False
+    if is_chat and not _free_is_summary_request(body):
+        _version = str(version or "2.4.1")
+        return _strict_official_chat_body(body, _version, egress_ip)
     # [2026-10-29] La porte free refuse certains outils (mesuré : subagent_fork)
     # en renvoyant un faux quota. On les retire de la copie d'envoi, sans
     # toucher au corps client ni aux autres outils.
@@ -8396,7 +8505,10 @@ def _free_wire_body(body, force_stream: bool = False, egress_ip: str | None = No
         and not need_env
         and not need_tc_none
     ):
-        return body, False
+        # [2026-12-12] Corps « signature OK » : rien à reconstruire, mais le
+        # prompt officiel qu'il porte peut encore exposer le chemin de la
+        # capture. Le masque s'applique avant l'envoi.
+        return _free_mask_official_prompt(body, egress_ip), False
     wire = dict(body)
     if need_summary_tokens:
         # Le summary Hermes n'a pas de max_tokens ; le gate/officiel en attend
@@ -8670,7 +8782,228 @@ def _free_wire_body(body, force_stream: bool = False, egress_ip: str | None = No
         _ensure_ds_reasoning(wire.get("messages") or [], str(wire.get("model") or ""))
     except Exception:
         pass  # jamais bloquant : un corps sans défaut vaut mieux qu'un 500 local
+    wire = _free_mask_official_prompt(wire, egress_ip)
     return wire, forced
+
+
+def _free_mask_official_prompt(wire: dict, egress_ip: str | None = None) -> dict:
+    """Rend le prompt officiel libre de traces de la machine hôte.
+
+    [2026-12-12] Le prompt officiel (`free/official_payload.json`) est une
+    capture faite sur UNE machine : chemin de disque (`C:\\Users\\<user>\\…`),
+    nom d'utilisateur et date figée. Il était réinjecté IDENTIQUE pour toutes
+    les IP d'egress — le provider voyait alors des centaines d'IP partageant le
+    même chemin et le même horodatage, preuve directe qu'un seul client est
+    derrière.
+
+    On rend le bloc `<env>` et la date dépendants de l'IP d'egress. Le reste
+    du prompt (marqueur officiel exigé par le gate) est conservé tel quel.
+
+    Les messages DU CLIENT sont laissés intacts : ils portent la conversation
+    réelle, chemins compris. Les masquer ferait perdre au modèle la
+    connaissance des fichiers dont on parle, sans supprimer le vecteur
+    (le provider voit le contenu de la conversation).
+
+    Fail-soft : un échec du masquage ne doit jamais casser la jambe free —
+    au pire, on logue et on laisse le prompt tel quel.
+    """
+    try:
+        from free.official_prompt_masking import (
+            is_official_prompt,
+            residual_paths,
+            sanitize_prompt_content,
+        )
+
+        ip = str(egress_ip or "")
+        if not isinstance(wire, dict):
+            return wire
+        # Deux formes porteuses du prompt officiel : Chat (`messages`, rôle
+        # `system`) et Responses (`input`, rôle `developer`). Seul le contenu
+        # qui porte un marqueur officiel est masqué : un message système écrit
+        # par le client reste intact (c'est sa conversation).
+        for field, role in (("messages", "system"), ("input", "developer")):
+            items = wire.get(field)
+            if not isinstance(items, list):
+                continue
+            changed = False
+            out_items = []
+            for item in items:
+                if not isinstance(item, dict) or item.get("role") != role:
+                    out_items.append(item)
+                    continue
+                content = item.get("content")
+                if not content or not is_official_prompt(content):
+                    out_items.append(item)
+                    continue
+                masked = sanitize_prompt_content(content, ip)
+                if masked == content:
+                    out_items.append(item)
+                    continue
+                copy_item = dict(item)
+                copy_item["content"] = masked
+                out_items.append(copy_item)
+                changed = True
+            if not changed:
+                continue
+            out = dict(wire)
+            out[field] = out_items
+            wire = out
+            # Garde fail-closed : si une trace de chemin d'utilisateur
+            # subsiste, on le signale (le provider ne doit pas voir le chemin
+            # du serveur).
+            leaks: list[str] = []
+            for item in out_items:
+                if isinstance(item, dict) and item.get("role") == role:
+                    leaks.extend(residual_paths(item.get("content")))
+            if leaks:
+                _log(
+                    f"  [free] trace de chemin hôte résiduelle dans le prompt "
+                    f"officiel ({len(set(leaks))} motif(s)) — revérifier le gabarit"
+                )
+        return wire
+    except Exception as exc:
+        _debug(f"  [free] masquage du prompt officiel ignoré: {exc}")
+        return wire
+
+
+#: Champs volontairement partagés entre IP (documentés, pas des fuites).
+#: ``ua`` : le gate exige l'UA du client officiel ; sa diversité demande une
+#: mesure live avant élargissement (couplage UA↔corps).
+_FREE_KNOWN_SHARED_FIELDS = frozenset({"ua"})
+
+
+def _free_correlation_report(ips) -> dict:
+    """Ce que le provider voit pour chaque IP, et les champs partagés.
+
+    Instrument de mesure de la non-corrélation : pour une liste d'IP d'egress,
+    construit l'identité observée (project, UA, racine ``<env>``, date,
+    empreinte du corps) et signale les champs à valeur unique sur plusieurs IP.
+
+    Un champ partagé autre que ``ua`` est un défaut : deux IP se ressemblent.
+    ``ua`` reste partagé tant que la diversité de versions n'a pas été mesurée
+    contre le gate (couplage UA↔corps, cf. plan §4).
+    """
+    import hashlib as _hashlib
+    import json as _json
+
+    from free.official_prompt_masking import date_for, fake_root_for
+
+    ips = [str(ip).strip() for ip in (ips or []) if str(ip).strip()]
+    per_ip: dict[str, dict] = {}
+    for ip in ips:
+        try:
+            # Endpoint vide : le rapport mesure l'identité (project, UA,
+            # racine, date, corps), pas l'hôte. Évite un littéral d'URL en dur
+            # que le ratchet du dépôt interdit.
+            headers = _official_free_headers("", None, ip)
+        except Exception:
+            headers = {}
+        body_sha = ""
+        try:
+            wire, _forced = _free_wire_body(
+                {
+                    "model": "deepseek-v4.1-flash-free",
+                    "messages": [{"role": "user", "content": "ping"}],
+                    "stream": True,
+                },
+                force_stream=True,
+                egress_ip=ip,
+            )
+            body_sha = _hashlib.sha256(
+                _json.dumps(wire, sort_keys=True, ensure_ascii=False).encode()
+            ).hexdigest()
+        except Exception:
+            pass
+        per_ip[ip] = {
+            "project": str(headers.get("x-opencode-project") or ""),
+            "ua": str(headers.get("User-Agent") or ""),
+            "env_root": fake_root_for(ip),
+            "date": date_for(ip),
+            "body_sha": body_sha,
+        }
+    fields = ("project", "ua", "env_root", "date", "body_sha")
+    shared: dict[str, list[str]] = {}
+    for field in fields:
+        values = {str(per_ip[ip].get(field) or "") for ip in per_ip}
+        values.discard("")
+        if len(values) == 1 and len(per_ip) > 1:
+            shared[field] = sorted(values)
+    return {
+        "ips": ips,
+        "per_ip": per_ip,
+        "shared": shared,
+        "correlated": sorted(f for f in shared if f not in _FREE_KNOWN_SHARED_FIELDS),
+        "known_shared": sorted(f for f in shared if f in _FREE_KNOWN_SHARED_FIELDS),
+    }
+
+
+def _free_station_correlation_report(labels) -> dict:
+    """Même audit, sur le chemin STATION (celui qui tourne en production).
+
+    Le chemin station (``free.station_identity: true``) résout un profil
+    vérifié par label et ne garde que la version la plus récente : l'UA y est
+    donc structurellement identique pour toutes les stations, alors que le
+    chemin vault la fait varier par IP. Ce rapport rend l'écart visible.
+    """
+    from types import SimpleNamespace
+
+    labels = [str(label).strip() for label in (labels or []) if str(label).strip()]
+    # Chauffe du registre : un profil dont `expires_at` est passé est marqué
+    # STALE au premier `verified()`, puis re-promu VERIFIED au suivant parce
+    # que ses preuves (pass_blocks) sont toujours là. Sans ce tour à vide, la
+    # première station auditée paraîtrait sans profil et fausserait le rapport.
+    try:
+        _station_identity_runtime(SimpleNamespace(label="__warmup__", current_ip=""))
+    except Exception:
+        pass
+    per_label: dict[str, dict] = {}
+    for label in labels:
+        station = SimpleNamespace(label=label, current_ip="")
+        try:
+            runtime = _station_identity_runtime(station)
+        except Exception as exc:
+            per_label[label] = {"error": str(exc)[:120]}
+            continue
+        if runtime is None:
+            per_label[label] = {"error": "no runtime"}
+            continue
+        try:
+            # Endpoint vide : l'audit compare l'identité, pas l'hôte (et le
+            # ratchet du dépôt interdit un nouveau littéral d'URL).
+            headers = _station_free_headers(runtime, None, "")
+        except Exception as exc:
+            per_label[label] = {"error": str(exc)[:120]}
+            continue
+        per_label[label] = {
+            "project": str(headers.get("x-opencode-project") or ""),
+            "ua": str(headers.get("User-Agent") or ""),
+            "version": str(getattr(runtime, "version", "") or ""),
+            # Profil vérifié présent ? Sans lui, `_free_wire_head` lève
+            # « aucun profil vérifié » : la version affichée n'est alors que
+            # le repli par label, pas la face réellement servie.
+            "profile": getattr(getattr(runtime, "profile", None), "profile_id", None),
+        }
+    # `version` n'est pas comparé : c'est la même information que l'UA (déjà
+    # suivie), et la compter deux fois doublerait le signal.
+    fields = ("project", "ua")
+    shared: dict[str, list[str]] = {}
+    if len(per_label) > 1:
+        for field in fields:
+            values = {
+                str(row.get(field) or "")
+                for row in per_label.values()
+                if "error" not in row
+            }
+            values.discard("")
+            if len(values) == 1:
+                shared[field] = sorted(values)
+    return {
+        "labels": labels,
+        "per_label": per_label,
+        "shared": shared,
+        "correlated": sorted(f for f in shared if f not in _FREE_KNOWN_SHARED_FIELDS),
+        "known_shared": sorted(f for f in shared if f in _FREE_KNOWN_SHARED_FIELDS),
+    }
 
 
 def _note_current_wire_fp(wire_body) -> str:
@@ -8786,16 +9119,42 @@ def _free_wire_head(
             endpoint or "", _body_conversation_key(body), _egress_ip
         )
         _ident_version = "" if ident_version is None else str(ident_version)
+        if not _ident_version and _egress_ip and _per_ip_identity_enabled():
+            try:
+                _ident_version = str(_ip_vault().get(_egress_ip).version)
+            except Exception:
+                _ident_version = ""
+    _ident_version = _ident_version or "2.4.1"
     req_headers = _guard_free_wire_headers(req_headers, station=station, proxy_url=proxy_url)
-    _free_impersonate, _free_fp = _get_free_fp_kwargs(_ident_version, req_headers)
+    _free_impersonate, _free_fp = _get_free_fp_kwargs(
+        _ident_version, req_headers, _egress_ip or ""
+    )
     wire_body, _force_wire_stream = _free_wire_body(
-        body, force_stream=True, egress_ip=_egress_ip
+        body, force_stream=True, egress_ip=_egress_ip, version=_ident_version
     )
     if station_runtime is not None:
         try:
             wire_body = _station_free_body(wire_body, station_runtime, body)
         except Exception:
             pass
+    # [2026-12-12] Le chemin station reconstruit le corps depuis la capture
+    # officielle APRÈS le masque de `_free_wire_body` : on rejoue donc le
+    # masquage sur le corps final, une fois, pour les deux chemins.
+    wire_body = _free_mask_official_prompt(wire_body, _egress_ip)
+    # [audit Muse 2026-12-11] Trace l'effort RÉELLEMENT envoyé (post-copie
+    # stricte), pas seulement celui du corps client : c'est le seul moyen de
+    # voir une perte ou un plafonnement sur le fil free. Silencieux quand la
+    # demande et le wire concordent (cas courant) pour ne pas noyer debug.log.
+    try:
+        _sent_effort = wire_body.get("reasoning_effort") if isinstance(wire_body, dict) else None
+        _asked_effort = body.get("reasoning_effort") if isinstance(body, dict) else None
+        if _sent_effort != _asked_effort:
+            _debug(
+                f"  [free] effort wire: demandé={_asked_effort!r} envoyé={_sent_effort!r} "
+                f"(model={wire_body.get('model') if isinstance(wire_body, dict) else '?'})"
+            )
+    except Exception:
+        pass
     try:
         wire_fp = _note_current_wire_fp(wire_body) or _free_fp
     except Exception:
@@ -9032,6 +9391,19 @@ def _delta_has_visible_content(delta) -> bool:
         if isinstance(_v, str) and _v:
             return True
     return False
+
+
+def _forwarded_usage(chunks) -> bool:
+    """True when a forwarded chunk already carries the upstream usage totals.
+
+    OpenAI ``include_usage`` ends the stream with a chunk whose ``choices`` is
+    empty and whose ``usage`` holds the totals. Forwarding that chunk and then
+    synthesizing another usage frame doubles the client's counters.
+    """
+    return any(
+        isinstance(chunk, dict) and isinstance(chunk.get("usage"), dict)
+        for chunk in (chunks or [])
+    )
 
 
 def _chat_chunk_has_payload(chunk) -> bool:
@@ -9849,232 +10221,61 @@ def _free_affinity_key(body) -> str:
 
 
 def _official_free_headers(
-    endpoint: str = "", conversation_key: str | None = None, egress_ip: str | None = None
+    endpoint: str = "",
+    conversation_key: str | None = None,
+    egress_ip: str | None = None,
+    version: str | None = None,
 ) -> dict:
-    """Jeu de headers officiel complet pour UN envoi jambe free.
-
-    `egress_ip` renseigné (chemin nominal via vault) → identité COMPLÈTE de
-    CETTE IP : UA versionnée par IP (pool 1.18.31/1.19.3 mesuré), client
-    cli/desktop par IP, project dérivé par IP, `ses_` par (IP, conversation),
-    `msg_` frais par envoi. Deux IPs n'émettent jamais le même identifiant.
-    Sans IP (sondes discovery, tests) → singletons historiques.
-
-    Copie du wire Bun MESURÉ au mitmproxy sur le vrai client natif 1.18.31
-    (2026-10-15, `opencode run`, provider `opencode`,
-    POST https://opencode.ai/inference/v1/responses + /chat/completions) :
-      Authorization: Bearer public
-      Content-Type: application/json
-      User-Agent: opencode/1.18.31 ai-sdk/provider-utils/<4.0.23|4.0.40> runtime/bun/1.3.14
-      x-opencode-client / x-opencode-project / x-opencode-request /
-      x-opencode-session (12 en-têtes, SANS x-opencode-session-id : le natif
-      ne l'envoie jamais)
-    puis la pile Bun ajoute : Connection: keep-alive, Accept: */*, Host,
-    Accept-Encoding: gzip, deflate, br, zstd, Content-Length.
-    Points critiques (le gate 403 les discrimine) :
-      * PAS de header ``Accept`` explicite : le vrai client ne le pose
-        jamais (transport Bun l'ajoute en 9ᵉ position) ; un Accept explicite
-        serait trié en premier par le fetch et trahirait la copie ;
-      * Authorization en premier (ai-sdk pose ses headers avant ceux du
-        user : request.ts + provider.ts) ;
-      * UA complet avec suffixes ai-sdk/Bun (composés par ai-sdk, VÉRIFIÉS
-        sur le wire : pas de suffixe ajouté par Bun lui-même).
-    La clé payante du client n'est JAMAIS recopiée : seul ``Bearer public``
-    part vers l'amont (A.0). AUCUN header navigateur (Accept-Language,
-    sec-ch-ua, cookies…) : le vrai client n'en envoie jamais — les
-    ``extra_headers`` des profils d'identité ne partent donc plus sur la
-    jambe free (ils restent utilisés sur le chemin geo, qui lui imite un
-    navigateur).
-    ``endpoint`` sélectionne l'UA : le client envoie provider-utils/4.0.23
-    sur /chat/completions mais 4.0.40 sur /responses (deux bundles ai-sdk).
-
-    [wire complet, 2e passe] Les 4 en-têtes de transport sont désormais posés
-    EXPLICITEMENT, dans l'ordre exact du client, au lieu d'être laissés à
-    libcurl qui les plaçait autrement (mesuré au captureur) :
-      * ``Accept: */*``      — absente avant (libcurl ne l'ajoute pas) ;
-      * ``Connection``       — absente avant ;
-      * ``Host``             — libcurl la mettait en TÊTE (position 1) au lieu
-                               de la 10e ;
-      * ``Accept-Encoding``  — la nôtre valait ``gzip, deflate, br`` (celle de
-                               libcurl) au lieu de ``gzip, deflate, br, zstd``.
-    Risque de compression vérifié AVANT livraison (probe E2) : libcurl décode
-    toujours gzip/br/zstd même quand Accept-Encoding est posé explicitement
-    (6/6 cas décodés) — annoncer zstd est donc sûr, le build le décode
-    (libcurl/8.21.0 zstd/1.5.7).
-    Limite structurelle : libcurl émet TOUJOURS ``Connection`` en dernier ;
-    l'ordre du client (Connection en 8e) est inatteignable via curl_cffi.
-    Vérifié : hors Connection, l'ordre obtenu est IDENTIQUE à celui du client.
-
-    [per-IP vault] Quand `egress_ip` est fourni et le vault actif, les 4
-    identifiants (UA version, client, project, ses_/msg_) viennent de
-    l'identité de CETTE IP — jamais des singletons globaux.
-    """
-    _per_ip = bool(egress_ip) and _per_ip_identity_enabled()
-    _vault_ident = None
-    if _per_ip:
+    per_ip = bool(egress_ip) and _per_ip_identity_enabled()
+    vault_ident = None
+    if per_ip:
         try:
-            _vlt = _ip_vault()
-            if _vlt is not None:
-                _vault_ident = _vlt.get(egress_ip or "direct")
-                ua = _vault_ident.ua(endpoint or "")
-            else:
-                ua = _OPENCODE_OFFICIAL_UA_RESPONSES if "/responses" in (endpoint or "") else _OPENCODE_OFFICIAL_UA
+            vault_ident = _ip_vault().get(str(egress_ip))
         except Exception:
-            _vault_ident = None
-            ua = _OPENCODE_OFFICIAL_UA_RESPONSES if "/responses" in (endpoint or "") else _OPENCODE_OFFICIAL_UA
+            vault_ident = None
+    if vault_ident is not None:
+        session = vault_ident.session_for(conversation_key)
+        spec_version = str(version or vault_ident.version)
+        out = vault_ident.official_provider_headers(endpoint, conversation_key)
     else:
-        ua = _OPENCODE_OFFICIAL_UA_RESPONSES if "/responses" in (endpoint or "") else _OPENCODE_OFFICIAL_UA
-    # [per-IP coherent wire] Le style suit la VERSION de l'installation de
-    # cette IP : 1.18.31 n'émet QUE le quartet (client/project/request/
-    # session) et jamais `x-opencode-session-id` ; 1.19.3 n'émet QUE le trio.
-    # Un combo 1.18.31+trio (ou 1.19.3+quartet) n'existe sur AUCUNE version
-    # réelle — c'était le défaut : toutes les IP partageaient le wire
-    # « official » amputé du quartet, donc le provider ne voyait aucune
-    # installation distincte. Hors chemin per-IP (sondes/tests) le réglage
-    # global `_FREE_WIRE_STYLE` reste souverain.
-    _wire_style = _FREE_WIRE_STYLE
-    if _per_ip and _vault_ident is not None:
+        session = _conversation_session_id(conversation_key, egress_ip)
+        spec_version = str(version or "2.4.1")
+        # [2026-12-12] Jamais le littéral ``global`` sur le fil : hors vault
+        # (sondes), le project est dérivé d'une graine locale stable.
         try:
-            _wire_style = "legacy" if str(_vault_ident.version) == "1.18.31" else "official"
-        except Exception:
-            _wire_style = _FREE_WIRE_STYLE
-    try:
-        if _per_ip and _vault_ident is not None:
-            _conv_session = _vault_ident.session_for(conversation_key)
-        else:
-            _conv_session = _conversation_session_id(conversation_key)
-    except Exception:
-        _conv_session = _free_session_id(egress_ip if _per_ip else None)
-    # [2026-11-01] Wire EXACT du provider `opencode`, mesuré au mitm sur
-    # 1.18.31 / 1.19.3 / 1.19.5 :
-    # Authorization, Content-Type, UA, x-opencode-client, x-opencode-project,
-    # x-opencode-request, x-opencode-session, [x-opencode-session-id], puis
-    # transport. Aucun x-session-affinity/x-session-id/directory/workspace.
-    # 1.18.31 n'émet PAS x-opencode-session-id ; 1.19.3+ l'émet.
-    if _per_ip and _vault_ident is not None:
-        try:
-            out = _vault_ident.official_provider_headers(endpoint or "", conversation_key)
-        except Exception:
-            # Fallback minimal : jamais casser la jambe free sur un vault
-            # incomplet (double de test, identité illisible).
-            out = {
-                "Authorization": "Bearer public",
-                "Content-Type": "application/json",
-                "User-Agent": ua,
-                "x-opencode-client": "desktop",
-                "x-opencode-project": _OPENCODE_PROJECT,
-                "x-opencode-request": _free_request_msg_id(),
-                "x-opencode-session": _conv_session,
-                "x-opencode-session-id": _conv_session,
-            }
-        if _FREE_WIRE_FULL_HEADERS:
-            try:
-                from urllib.parse import urlparse as _urlparse
+            from free.identities import project_for as _project_for
 
-                _host = _urlparse(endpoint or "").netloc
-            except Exception:
-                _host = ""
-            if _host:
-                out["Connection"] = "keep-alive"
-                out["Accept"] = "*/*"
-                out["Host"] = _host
-                out["Accept-Encoding"] = _OPENCODE_ACCEPT_ENCODING
-        return out
-    if _wire_style == "legacy":
-        # Wire 1.18.x — conservé pour rollback à chaud.
-        if _per_ip and _vault_ident is not None:
-            try:
-                _msg = _vault_ident.new_msg()
-            except Exception:
-                _msg = _free_request_msg_id()
-            out = {
-                "Authorization": "Bearer public",
-                "Content-Type": "application/json",
-                "User-Agent": ua,
-                "x-opencode-client": _vault_ident.client,
-                "x-opencode-project": _vault_ident.project,
-                "x-opencode-request": _msg,
-                "x-opencode-session": _conv_session,
-            }
-        else:
-            out = {
-                "Authorization": "Bearer public",
-                "Content-Type": "application/json",
-                "User-Agent": ua,
-                "x-opencode-client": _OPENCODE_CLIENT_NAME,
-                "x-opencode-project": _OPENCODE_PROJECT,
-                "x-opencode-request": _free_request_msg_id(),
-                "x-opencode-session": _conv_session,
-            }
-    else:
-        # Wire officiel versionné par instance (vault) :
-        # * identité 1.19.3 → trio MESURÉ (`_research/oc-1.19.3/capture.jsonl`),
-        # * identité 1.18.31 → duo MESURÉ (capture locale 2026-10-24 : le 1.18.31
-        #   n'émet JAMAIS `x-opencode-session-id`).
-        # UA et jeu de headers viennent TOUJOURS de la même version : un combo
-        # 1.18.31+trio (ou 1.19.3+duo) n'existe jamais dans la nature.
-        # Sans IP (sondes, tests) : trio global historique inchangé.
+            _fallback_project = _project_for(
+                str(egress_ip or "direct"), _OPENCODE_PROJECT
+            )
+        except Exception:
+            _fallback_project = _OPENCODE_PROJECT or "global"
         out = {
             "Authorization": "Bearer public",
             "Content-Type": "application/json",
-            "User-Agent": ua,
+            "User-Agent": _OPENCODE_OFFICIAL_UA,
+            "x-opencode-client": _OPENCODE_CLIENT_NAME,
+            "x-opencode-project": _fallback_project,
+            "x-opencode-session": session,
+            "x-opencode-session-id": session,
+            "x-session-affinity": session,
+            "x-session-id": session,
         }
-        if _per_ip and _vault_ident is not None:
-            try:
-                for _k, _v in _vault_ident.session_header_items(_conv_session):
-                    out[_k] = _v
-            except Exception:
-                out.update(
-                    {
-                        "x-opencode-session-id": _conv_session,
-                        "x-session-affinity": _conv_session,
-                        "x-session-id": _conv_session,
-                    }
-                )
-        else:
-            out.update(
-                {
-                    "x-opencode-session-id": _conv_session,
-                    "x-session-affinity": _conv_session,
-                    "x-session-id": _conv_session,
-                }
-            )
-    # [installation 2026-10-24] Le client reel envoie aussi l'ancrage local de
-    # l'installation : `x-opencode-directory` (repertoire du projet courant) et
-    # `x-opencode-workspace`, presents dans les binaires 1.18.31, 1.19.3 et
-    # 2.1.4 (analyse des chaines). Absents de notre wire, ils rendaient toutes
-    # les IPs interchangeables sur cet axe. Derives par IP (chemin plausible
-    # DISTINCT, jamais partage). Ajoutes APRES les identifiants pour ne pas
-    # alterer l'ordre mesure des 7 premiers en-tetes.
-    if _per_ip and egress_ip:
-        try:
-            import hashlib as _hl
-
-            _ih = _hl.sha256(str(egress_ip).encode()).hexdigest()[:10]
-            out["x-opencode-directory"] = f"C:\\Users\\dev\\projects\\{_ih}"  # platform-audit: allow en-tête wire, pas un accès disque
-            out["x-opencode-workspace"] = _ih[:8]
-        except Exception:
-            pass
     if _FREE_WIRE_FULL_HEADERS:
-        # Ordre du client 1.18.31 natif : Connection 8e, Accept 9e, Host 10e, AE 11e.
-        # (libcurl replacera Connection en dernier — cf. docstring.)
-        try:
-            from urllib.parse import urlparse as _urlparse
+        from urllib.parse import urlsplit
 
-            _host = _urlparse(endpoint or "").netloc
-        except Exception:
-            _host = ""
-        if _host:
-            out["Connection"] = "keep-alive"
-            out["Accept"] = "*/*"
-            out["Host"] = _host
-            out["Accept-Encoding"] = _OPENCODE_ACCEPT_ENCODING
-    if _wire_style != "legacy":
-        try:
-            from free.impersonation import apply_spec
+        parsed = urlsplit(endpoint or "")
+        out["Connection"] = "keep-alive"
+        out["Accept"] = "*/*"
+        if parsed.netloc:
+            out["Host"] = parsed.netloc
+        out["Accept-Encoding"] = _OPENCODE_ACCEPT_ENCODING
+    try:
+        from free.impersonation import apply_spec
 
-            out = apply_spec(out, str(_conv_session))
-        except Exception:
-            pass
+        out = apply_spec(out, session, spec_version)
+    except Exception:
+        pass
     try:
         from free.console_auth import apply_console_auth
 
@@ -10082,17 +10283,6 @@ def _official_free_headers(
     except Exception:
         pass
     return out
-
-
-# ── [PLAN_STRATEGIE_FREE_MODELS Lot A] Sonde active de servabilité — GATE ────
-#
-# Mécanique pure : config/discovery.py (probe_cfg / shaping / verdict /
-# probe_free_models). Cette gate runtime est DI-ifiée dans
-# ``_cfg_settings._FREE_PROBE_GATE`` (G4 : poussée par l'hôte, jamais importée
-# de l'autre sens) et appelée au boot + chaque cycle par
-# ``_ensure_free_models_sync`` (rendu via asyncio.to_thread → jamais dans le
-# chemin requête client).
-
 
 def _probe_ms_iso() -> str:
     import datetime as _dt
@@ -11019,6 +11209,19 @@ async def _do_free_request_curl_cffi(
                     _ident_version = str(_vlt_fp.get(_egress_ip).version or "")
         except Exception:
             _ident_version = ""
+    # [T322] Le wire est « conforme » si l'identité de station est active et
+    # qu'un profil vérifié a construit les en-têtes/corps. Sinon un 429 ne
+    # prouve rien sur le quota : il sera classé format_429.
+    try:
+        if _station_identity_enabled():
+            _free_format_ok.set(
+                _station_runtime is not None
+                and getattr(_station_runtime, "profile", None) is not None
+            )
+        else:
+            _free_format_ok.set(True)
+    except Exception:
+        pass
     # [023 T220] Tête + corps + admission wire en un seul point (refus local
     # en mode `convert` avant tout egress ; `observe` journalise seulement).
     _head = _free_wire_head(
@@ -11112,6 +11315,7 @@ async def _do_free_request_curl_cffi(
                     else _ep
                 )
         _assert_secure_free_endpoint(_ep, station=station, proxy_url=attempt_proxy)
+        tunnel = _station_evidence.tunnel_identity(station) if attempt_proxy else None
         try:
             resp = await slot.sess.post(
                 _ep,
@@ -11200,9 +11404,15 @@ async def _do_free_request_curl_cffi(
                 # erreur transport (pas de bad-mark : pas un connect-error).
                 last_exc = UpstreamError("free: empty SSE collection", status_code=502)
                 continue
-            return _CurlCffiResponse(_WireJsonResponse(_forced_data))
+            wrapped = _CurlCffiResponse(_WireJsonResponse(_forced_data))
+            if tunnel is not None:
+                wrapped.station_tunnel = (station, tunnel, str(wire_body.get("model") or ""))
+            return wrapped
         await pool.checkin(slot)
-        return _CurlCffiResponse(resp)
+        wrapped = _CurlCffiResponse(resp)
+        if tunnel is not None:
+            wrapped.station_tunnel = (station, tunnel, str(wire_body.get("model") or ""))
+        return wrapped
     # Ici last_exc est toujours posée (boucle ≥1 tour, cf. ci-dessus) ; le
     # garde-None satisfait mypy (`raise Optional` interdit) et convertit le
     # cas théorique vide en RuntimeError explicite plutôt qu'en TypeError.
@@ -11731,24 +11941,17 @@ async def _maybe_proactive_condense(
         # vieux tours au lieu de les résumer.
         free_leg = _proactive_free_leg(model_id)
         free_cap = _free_max_wire_bytes() if free_leg else 0
-        # Un client officiel (system + `read`) traverse le gate sans trim :
-        # le compacter ici changerait son contexte et ferait doublon avec sa
-        # propre compaction. On ne déclenche que pour la copie qui serait
-        # réellement tronquée par `_trim_free_wire_messages`.
-        _signature_ok = False
-        try:
-            if isinstance(body.get("messages"), list):
-                _have_read = any(
-                    _free_tool_name(tool) == "read" for tool in (body.get("tools") or [])
-                    if isinstance(tool, dict)
-                )
-                _signature_ok = bool(_have_read and _has_official_system(body.get("messages")))
-        except Exception:
-            _signature_ok = False
+        # [correctif Muse 2026-12-11] Le client OpenCode (system officiel +
+        # outil `read`) n'est PAS dispensé du trim : `_strict_official_chat_body`
+        # applique `_trim_free_wire_messages` à la copie free finale quelle que
+        # soit l'origine du corps. Mesuré sur Ember : 207 requêtes > 50k tokens,
+        # p99 672k, dont les vieux tours disparaissaient sans résumé. On
+        # compacte donc aussi les corps à signature officielle au-delà du gate,
+        # dès 4 messages (en dessous, il n'y a rien à résumer : le trimmer
+        # suffit).
         free_trigger = bool(
             free_cap > 0
             and len(body_bytes or b"") > free_cap
-            and not _signature_ok
             # Un corps de 2 messages trop gros n'a rien à résumer (gros prompt
             # ou gros tool result courant) : le trimmer le tronque déjà.
             and len(history_messages) >= 4
@@ -13055,6 +13258,12 @@ class _CurlCffiStreamResponse:
         self._ttfb_ms: int | None = None
         self._first_chunk_seen = False
         self._free_ip = ""
+        # [preuve streaming] Contexte (station, identité de tunnel, modèle) :
+        # la première trame SSE porteuse de contenu vaut preuve client 200.
+        # Sans cela, un flux ne prouve jamais la station (client_usable reste
+        # faux), et `_provider_has_free_bucket("nordvpn")` écarte NordVPN.
+        self._evidence_ctx = None
+        self._evidence_recorded = False
         # [reliability P0] Jeton de concurrence (modèle, station/IP) rendu
         # à la fermeture du flux — jamais avant, sinon la rafale revient.
         self._slot_token = None
@@ -13147,6 +13356,35 @@ class _CurlCffiStreamResponse:
         except StopAsyncIteration:
             return None
 
+    def _record_stream_evidence(self, line: str) -> None:
+        """Prouve la station sur la première trame SSE porteuse de contenu.
+
+        200 seul ne suffit pas (principe VII) : ``message_start`` et les deltas
+        de rôle OpenAI ne sont pas du contenu. On attend donc la première
+        trame dont le payload parsé contient un texte, un argument d'outil ou
+        une sortie visible. Idempotent, fail-soft, une seule preuve par flux.
+        """
+        if self._evidence_recorded or self._evidence_ctx is None or not line:
+            return
+        text = line.strip()
+        if not text.startswith("data:"):
+            return
+        payload = text[5:].strip()
+        if not payload or payload == "[DONE]":
+            return
+        try:
+            obj = _json_loads(payload)
+        except Exception:
+            return
+        try:
+            if not _station_evidence.payload_has_content(obj):
+                return
+            station, identity, model = self._evidence_ctx
+            _station_evidence.record(station, identity, str(model))
+            self._evidence_recorded = True
+        except Exception:
+            return
+
     async def aiter_lines(self):
         """Yield SSE lines as str, split manually from raw bytes ([41]).
 
@@ -13165,9 +13403,13 @@ class _CurlCffiStreamResponse:
             buf += chunk
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
-                yield line.rstrip(b"\r").decode("utf-8", errors="replace")
+                decoded = line.rstrip(b"\r").decode("utf-8", errors="replace")
+                self._record_stream_evidence(decoded)
+                yield decoded
         if buf:  # trailing line without final newline
-            yield buf.rstrip(b"\r").decode("utf-8", errors="replace")
+            decoded = buf.rstrip(b"\r").decode("utf-8", errors="replace")
+            self._record_stream_evidence(decoded)
+            yield decoded
 
     async def aiter_bytes(self):
         it = self._resp.aiter_content().__aiter__()
@@ -14005,6 +14247,18 @@ async def _open_free_stream(
                         endpoint or "", _body_conversation_key(body), _egress_ip_s or None
                     )
                     _ident_version = str((_inst_snap or {}).get("version") or "")
+                # [T322] Voir _do_free_request_curl_cffi : un 429 sur un wire
+                # sans profil vérifié est un format_429, pas un quota.
+                try:
+                    if _station_identity_enabled():
+                        _free_format_ok.set(
+                            _station_runtime is not None
+                            and getattr(_station_runtime, "profile", None) is not None
+                        )
+                    else:
+                        _free_format_ok.set(True)
+                except Exception:
+                    pass
                 # [023 T220] Tête + corps + admission wire en un seul point.
                 _head = _free_wire_head(
                     body,
@@ -14114,6 +14368,28 @@ async def _open_free_stream(
                     _t0_ttfb,
                     str(body.get("model") or body.get("original_model") or ""),
                 )
+                # [preuve streaming] Capture l'identité du tunnel AU DÉPART,
+                # comme le chemin non-stream (station_evidence.record vérifie
+                # ensuite que l'identité n'a pas changé). La preuve n'est
+                # écrite qu'à la première trame SSE avec contenu.
+                try:
+                    _ev_identity = (
+                        _station_evidence.tunnel_identity(station)
+                        if station is not None
+                        else None
+                    )
+                    if use_free and _ev_identity is not None:
+                        _ev_model = str(
+                            _free_model_name
+                            or body.get("model")
+                            or body.get("original_model")
+                            or ""
+                        )
+                        if _ev_model:
+                            wrapped._evidence_ctx = (station, _ev_identity, _ev_model)
+                            wrapped.station_tunnel = (station, _ev_identity, _ev_model)
+                except Exception:
+                    pass
                 # IP de l'attempt (pré-rotation) : la qualité et la mesure de
                 # débit doivent rester attachées à l'IP qui a réellement servi.
                 try:
@@ -15860,6 +16136,21 @@ def _mark_free_stations_429(
     # while `body=None` rotated. Same signal -> same decision.
     _body_empty = body is None or (isinstance(body, str) and not body.strip())
     quota_flag = True if _body_empty else _is_free_quota_failure(429, body)
+    # [T322 / constitution XVIII] Un 429 sur une requête dont le wire n'est
+    # pas conforme ne prouve rien sur le quota de l'IP. On ne rotationne pas,
+    # on ne marque pas le bucket : l'IP est brûlée 24 h par note_model_ip.
+    _format_ok = True
+    try:
+        _format_ok = bool(_free_format_ok.get())
+    except Exception:
+        _format_ok = True
+    _format_429 = bool(not _format_ok)
+    if _format_429:
+        quota_flag = False
+        _log(
+            f"  FREE {free_model!r} 429 format/wire — IP brûlée 24 h, "
+            "pas de rotation quota (constitution XVIII)"
+        )
     # [quota-ledger 2026-11-01] `FreeUsageLimitError` = bucket (IP, jour UTC)
     # avec un Retry-After qui pointe vers 00:00 UTC. On le marque dans le
     # ledger ; le cooldown station reste borné par le Retry-After (ou 6 h si
@@ -15918,6 +16209,10 @@ def _mark_free_stations_429(
     # transitoire ; on prend la lecture conservatrice pour le quota.
     if not _err_type and _body_empty and quota_flag:
         _err_type = "FreeUsageLimitError"
+    # [T322] Corps vide + wire non conforme : on ne peut pas prouver le quota,
+    # mais on sait que la requête est fautive → la branche burn doit s'appliquer.
+    if _format_429 and not _err_type:
+        _err_type = "FreeUsageLimitError"
     if pool is not None and hasattr(pool, "note_model_ip"):
         for station in stations:
             if station is None:
@@ -15931,6 +16226,7 @@ def _mark_free_stations_429(
                     body=body,
                     error_type=_err_type,
                     retry_after=_ra_for_ledger,
+                    format_ok=_format_ok,
                 )
             except TypeError:
                 # Doubles/tests à l'ancienne signature.
@@ -16278,8 +16574,17 @@ def _mark_requested_model(model_id: str) -> None:
         pass
 
 
-def _mark_actual_free(free_model: str) -> None:
-    """Pose la jambe free pour les en-têtes de la réponse en cours."""
+def _mark_actual_free(free_model: str, *, response=None, transport_response=None) -> None:
+    """Mark the free response and record attributable non-stream content."""
+    tunnel_stamp = getattr(transport_response if transport_response is not None else response, "station_tunnel", None)
+    if tunnel_stamp is not None and getattr(response, "status_code", None) == 200:
+        station, tunnel, dispatched_model = tunnel_stamp
+        if dispatched_model and dispatched_model == free_model:
+            try:
+                if _station_evidence.has_content(response.json()):
+                    _station_evidence.record(station, tunnel, free_model)
+            except (TypeError, ValueError):
+                pass
     try:
         _current_actual_tier.set("free")
         _current_actual_model.set(str(free_model or ""))
@@ -16334,6 +16639,153 @@ def _mark_actual_stream(use_free: bool, body, resp) -> None:
                 _current_fallback.set("free_to_paid")
     except Exception:
         pass
+
+
+async def _official_cli_free_attempt(body, free_model):
+    """[2026-12-10] Opt-in `free.official_cli` : émettre la requête free via le
+    client officiel à travers une station, pour un format réellement client.
+    Retourne un objet compatible réponse HTTP, ou None (repli voie normale)."""
+    try:
+        from free.official_cli import enabled as _enabled, run as _run
+    except Exception:
+        return None
+    if not _enabled():
+        return None
+    pool = _free_ip_pool
+    stations = list(getattr(pool, "_stations", None) or []) if pool is not None else []
+    if not stations:
+        return None
+    station = None
+    if pool is not None:
+        # Only a station that the model ledger marks usable can prove a 200
+        # with the official client; a 429 station makes the CLI hang until
+        # its timeout instead of answering.
+        try:
+            usable = [
+                item
+                for item in stations
+                if pool.station_usable(item, model=free_model)
+            ]
+        except Exception:
+            usable = []
+        if not usable:
+            # Right after a restart the health probes are still pending and
+            # station_usable is false even though a real 200 is recorded for
+            # this exact IP/model. Trust the ledger proof.
+            try:
+                ledger = pool._get_ledger()
+                for item in stations:
+                    ip = str(getattr(item, "current_ip", "") or "")
+                    if not ip:
+                        continue
+                    ok, _why = ledger.usable(ip, free_model)
+                    if ok:
+                        usable.append(item)
+            except Exception:
+                pass
+        if usable:
+            station = usable[0]
+    if station is None:
+        _log("  [official-cli] aucune station usable pour ce modèle — pas d'essai")
+        return None
+    text = ""
+    try:
+        msgs = list((body or {}).get("messages") or [])
+        for msg in reversed(msgs):
+            if isinstance(msg, dict) and msg.get("role") == "user":
+                c = msg.get("content")
+                text = c if isinstance(c, str) else ""
+                break
+        if not isinstance(body, dict) or body.get("input"):
+            text = text or ""
+    except Exception:
+        text = ""
+    if not text:
+        return None
+    station_id = max(1, int(getattr(station, "_station", 0) or 1))
+    # The official client was proven through the station's HTTP proxy
+    # (8887+n), not its SOCKS port.
+    proxy_port = 8887 + station_id
+    code, out = _run(
+        text,
+        str(free_model),
+        proxy_port,
+        timeout_s=35.0,
+        station=station_id,
+    )
+    if code != 0 or not out.strip():
+        _log(f"  [official-cli] echec rc={code} — repli voie normale")
+        return None
+    class _CliResponse:
+        status_code = 200
+        headers = {"content-type": "application/json"}
+        def __init__(self, text_out, model_out=""):
+            self._t = text_out
+            self._model = str(model_out or "")
+        @property
+        def text(self):
+            return self._t
+        def json(self):
+            import time as _time
+
+            return {
+                "id": "chatcmpl-official-cli",
+                "object": "chat.completion",
+                "created": int(_time.time()),
+                "model": self._model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": self._t},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                },
+            }
+        async def aclose(self):
+            return None
+        async def aiter_bytes(self):
+            import json as _json
+            import time as _time
+
+            payload = {
+                "id": "chatcmpl-official-cli",
+                "object": "chat.completion.chunk",
+                "created": int(_time.time()),
+                "model": self._model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"role": "assistant", "content": self._t},
+                        "finish_reason": None,
+                    }
+                ],
+            }
+            yield ("data: " + _json.dumps(payload) + "\n\n").encode("utf-8")
+            stop_payload = {
+                "id": "chatcmpl-official-cli",
+                "object": "chat.completion.chunk",
+                "created": int(_time.time()),
+                "model": self._model,
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            }
+            yield ("data: " + _json.dumps(stop_payload) + "\n\n").encode("utf-8")
+            yield b"data: [DONE]\n\n"
+    clean_lines = [
+        line
+        for line in out.strip().splitlines()
+        if not line.lstrip().startswith(">") and "build ·" not in line
+    ]
+    import re as _re
+
+    clean_out = _re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(clean_lines)).strip()
+    clean_out = clean_out or _re.sub(r"\x1b\[[0-9;]*m", "", out).strip()
+    _log(f"  [official-cli] reponse emise par le client officiel (station {station_id})")
+    return _CliResponse(clean_out, free_model), str(getattr(station, "current_ip", "") or "")
 
 
 async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=None, req_id=None, is_compaction="auto"):
@@ -16669,7 +17121,13 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
         # Forme « effort » top-level, ou ``reasoning_effort`` posé seulement sur
         # la copie de travail : on lit le corps réellement construit.
         _paid_decision = _resolve_effort(body if isinstance(body, dict) else {}, model_id)
-        if not _paid_decision.wants:
+        if _paid_decision.wants and _paid_decision.level:
+            # [correctif Muse 2026-12-11] Forme Responses native
+            # (`reasoning.effort`) ou `thinking`/`effort` converti : la
+            # décision payante est la référence même sans `reasoning_effort`
+            # top-level. Sans cela, la jambe free ne la recalculait jamais.
+            _paid_effort = _paid_decision.level
+        else:
             _paid_effort = free_body.get("reasoning_effort") if isinstance(free_body, dict) else None
     if _paid_effort is not None:
         # La sonde ne porte QUE la decision payante : `_resolve_effort` donne la
@@ -16680,6 +17138,15 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
         _free_decision = _resolve_effort(_free_effort_body, free_model)
         if _free_decision.wants and _free_decision.level:
             free_body["reasoning_effort"] = _free_decision.level
+            # [correctif Muse 2026-12-11] Corps Responses natif : l'effort vit
+            # dans `reasoning.effort`, pas dans `reasoning_effort`. Sans ce
+            # réalignement, un client Responses gardait son niveau d'origine
+            # (ex. `max` sur Spark, plafond xhigh).
+            _free_reasoning = free_body.get("reasoning")
+            if isinstance(_free_reasoning, dict) and _free_reasoning.get("effort"):
+                _adjusted = dict(_free_reasoning)
+                _adjusted["effort"] = _free_decision.level
+                free_body["reasoning"] = _adjusted
             if _free_decision.level != _paid_effort:
                 _debug(
                     f"  [free] effort: {model_id} → {free_model} : "
@@ -16687,8 +17154,11 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                     f"(plafond du modèle free)"
                 )
         # Plafond free à « désactivé » : le champ ne doit pas partir du tout.
-        elif not _free_decision.wants and "reasoning_effort" in free_body:
+        elif not _free_decision.wants:
             free_body.pop("reasoning_effort", None)
+            _free_reasoning = free_body.get("reasoning")
+            if isinstance(_free_reasoning, dict) and _free_reasoning.get("effort"):
+                free_body.pop("reasoning", None)
 
     # [tool-names ≤64] strip de la clé privée AVANT tout envoi wire : la map
     # est conservée pour le restore-retour, jamais sérialisée à l'upstream.
@@ -16726,6 +17196,7 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
         station_first = _free_exception_fallback_mode() == "station-first"
         # [free_parallel hedge] N-wide race, first wins, winner-only compta, streaming OFF
         resp = resp_headers = None
+        _cli_tried = False
         _hedge_cands = []
         try:
             if (
@@ -16982,6 +17453,35 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                     except Exception:
                         _last_body = ""
                     _last_tunnel_exc = None
+                    # [official-cli 2026-12-12] The reconstructed request is
+                    # refused (429) on IPs where the real official client
+                    # still answers 200: the upstream rate-limits the request
+                    # identity, not the egress IP. Try the opt-in official
+                    # client once, with its real format/session, before the
+                    # normal rotation/fallback path.
+                    if (
+                        not _cli_tried
+                        and protocol == "openai"
+                        and not str(free_model).startswith("jev-")
+                    ):
+                        _cli_tried = True
+                        try:
+                            _cli_result = await _official_cli_free_attempt(
+                                free_body, free_model
+                            )
+                        except Exception:
+                            _cli_result = None
+                        if _cli_result is not None:
+                            _cli_resp, _cli_ip = _cli_result
+                            _log(
+                                "  [official-cli] 429 contourné via le client officiel"
+                            )
+                            return (
+                                _cli_resp,
+                                None,
+                                free_model,
+                                (_cli_ip or free_ip),
+                            )
                     resp = None
                     # [reliability P0] 429 sur plusieurs IP = limite modèle
                     # globale : arrêter d'essayer les stations restantes.
@@ -17289,7 +17789,7 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
             _c3_bytes = _json_dumps(cdata)
             wrapped.content = _c3_bytes
             wrapped.text = _c3_bytes.decode()
-            _mark_actual_free(free_model)
+            _mark_actual_free(free_model, response=wrapped, transport_response=resp)
             return wrapped, resp_headers, free_model, free_ip
         except Exception as e:
             _debug(f"  [free] /responses conversion failed: {e}")
@@ -17313,7 +17813,7 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
             _c3_bytes = _json_dumps(cdata)
             wrapped.content = _c3_bytes
             wrapped.text = _c3_bytes.decode()
-            _mark_actual_free(free_model)
+            _mark_actual_free(free_model, response=wrapped, transport_response=resp)
             return wrapped, resp_headers, free_model, free_ip
         except Exception as e:
             _debug(f"  [free] chat→anthropic conversion failed: {e}")
@@ -17391,7 +17891,7 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
     if resp.status_code == 200:
         _debug(f"  [free] {free_model!r} succeeded ({tokens_in}+{tokens_out} tokens)")
         _log(f"  FREE {free_model!r} OK ({tokens_in}+{tokens_out} tokens, saved paid quota)")
-        _mark_actual_free(free_model)
+        _mark_actual_free(free_model, response=resp)
         return resp, resp_headers, free_model, free_ip
 
     # 429 = vrai quota OU surcharge transitoire amont (cf. is_free_quota_failure) →
@@ -18947,11 +19447,12 @@ def _finalize_stream_tokens(
 ):
     """Reconcile estimated vs actual token counts after stream ends.
 
-    Returns (final_in, final_out, final_cache, log_tag).
+    Returns (final_in, final_out, final_cache, final_cache_write, log_tag).
     """
     final_in = stream_in if stream_in is not None else est_input
     final_out = stream_out
     final_cache = stream_cache
+    final_cache_write = 0
     log_tag = ""
 
     try:
@@ -18987,7 +19488,11 @@ def _finalize_stream_tokens(
         _debug(f"  ✗ _finalize_stream_tokens failed: {type(e).__name__}: {e}")
         _log(f"  WARN: _finalize_stream_tokens failed for {model_id!r}: {type(e).__name__}: {e}")
 
-    return final_in, final_out, final_cache, log_tag
+    # [P0 2026-11-20] T014 — `final_cache_write` était calculé puis jeté :
+    # le tuple ne le contenait pas, donc l'appelant le recalculait (ou
+    # l'omettait), et le client Anthropic recevait `cache_creation_input_tokens`
+    # à 0. Le retourner rend la réconciliation unique et exacte.
+    return final_in, final_out, final_cache, final_cache_write, log_tag
 
 
 # ── Détection « tour agent vide » (suspect_tiny_output, P0) ──────────
@@ -20103,12 +20608,11 @@ async def _finalize_and_close_stream(
     Extracted so both the [DONE] path and the Responses-API
     response.completed path can share the same finalization logic.
     """
-    final_in, final_out, final_cache, log_tag = _finalize_stream_tokens(
+    final_in, final_out, final_cache, final_cache_write, log_tag = _finalize_stream_tokens(
         model_id, stream_in_est, None, stream_out_tokens, 0, actual_usage, _token_usage, _token_lock
     )
     # Usage CLIENT Anthropic : `input_tokens` exclut le cache, que le client
     # additionne séparément. `final_in` reste le total OpenAI pour la DB.
-    final_cache_write = _extract_cache_creation_tokens(actual_usage) if actual_usage else 0
     client_in = anthropic_input_tokens(final_in, final_cache, final_cache_write)
     if not started:
         started = True
@@ -24145,6 +24649,43 @@ def _post_rotation_probe_ok(status, verdict) -> bool:
     return code == 200 and str(verdict or "") == "pass"
 
 
+def _post_rotation_capture_target(capture, *, api_base: str | None = None):
+    """Extrait ``(body, url)`` d'une capture, quel que soit son schéma.
+
+    [T007] Les captures 2.3.0/2.4.1 portent ``body_raw`` (chaîne JSON) et
+    ``endpoint`` (chemin relatif), pas ``body``/``url``. Lire les deux formes
+    évite un ``KeyError`` systématique et un ``return False`` à chaque
+    rotation (3 jours sans rotation réussie mesurés). L'URL est dérivée de
+    l'origine de ``api_base`` + le chemin relatif, jamais concaténée à
+    l'URL complète (qui produisait ``…/chat/completions/v1/chat/completions``).
+    """
+    if not isinstance(capture, dict):
+        raise ValueError("capture is not an object")
+    raw_body = capture.get("body_raw") or capture.get("_body_raw")
+    if raw_body:
+        body = _json_loads(raw_body) if isinstance(raw_body, (str, bytes)) else copy.deepcopy(raw_body)
+    else:
+        body = copy.deepcopy(capture["body"])
+    if not isinstance(body, dict):
+        raise ValueError("capture body is not an object")
+    url = str(capture.get("url") or "")
+    if not url:
+        endpoint_path = str(capture.get("endpoint") or "").strip()
+        if endpoint_path:
+            if endpoint_path.startswith("http"):
+                url = endpoint_path
+            else:
+                base = str(api_base or API_BASE_FREE or "")
+                # `API_BASE_FREE` porte déjà le chemin complet : ne garder que
+                # l'origine avant `/v1/`, puis ajouter le chemin RELATIF de la
+                # capture (sinon `…/chat/completions/v1/chat/completions`).
+                origin = base.split("/v1/", 1)[0] if "/v1/" in base else base
+                url = f"{origin.rstrip('/')}{endpoint_path}"
+    if not url:
+        url = str(api_base or API_BASE_FREE or "")
+    return body, url
+
+
 def _free_post_rotation_probe(endpoint) -> bool:
     """Sonde `post_rotation_probe` : valide le nouvel egress après rotation.
 
@@ -24181,8 +24722,7 @@ def _free_post_rotation_probe(endpoint) -> bool:
     try:
         with open(capture_path, encoding="utf-8") as fh:
             capture = json.load(fh)
-        body = copy.deepcopy(capture["body"])
-        url = str(capture.get("url") or "")
+        body, url = _post_rotation_capture_target(capture)
     except Exception as exc:
         _log(f"  [post-rotation-probe] capture illisible: {exc}")
         return False
@@ -24207,11 +24747,7 @@ def _free_post_rotation_probe(endpoint) -> bool:
         proxy = "socks5h://" + proxy[len("socks5://") :]
     if not proxy:
         return False
-    header_order = (
-        _OPENCODE_HEADER_ORDER_225
-        if str(getattr(profile, "version", "")) == "2.2.5"
-        else _OPENCODE_HEADER_ORDER_119
-    )
+    header_order = _OPENCODE_HEADER_ORDER_225
     try:
         from free.profile_live import IdentityProfileSender
         from free.profile_transport import CurlCffiTransport
@@ -25267,6 +25803,19 @@ async def api_free_health():
     last_selection: dict = {}
     canary: dict = {}
     slot_wait: dict = {}
+    # [T322 / XVIII] IPs en quarantaine 24 h après un 429 de format.
+    format_blocked_ips = 0
+    try:
+        from free import ip_state as _ipst_fmt
+
+        format_blocked_ips = sum(
+            1
+            for _st in _ipst_fmt.store().list()
+            if str(getattr(_st, "state", "")) == "burned"
+            and not _st.reset_elapsed()
+        )
+    except Exception:
+        format_blocked_ips = 0
     try:
         if _free_ip_pool is not None and hasattr(_free_ip_pool, "model_ip_status"):
             model_ip_health = _free_ip_pool.model_ip_status(40)
@@ -25302,6 +25851,7 @@ async def api_free_health():
         "capacity": capacity,
         "station_health": station_health,
         "quota_leases": quota_leases,
+        "format_blocked_ips": format_blocked_ips,
         "quota_ledger": quota_ledger,
         "rotation_planner": rotation_planner,
         "last_selection": last_selection,
@@ -25317,6 +25867,210 @@ async def api_free_health():
             "`capacity` = stations réellement usable + quota, pas un faux 6/6."
         ),
     }
+
+
+# ── Idle managed endpoints : prouver les buckets pour maximiser les points ──
+
+
+def _idle_probe_outcome_status(outcome) -> int:
+    """Statut à reporter au ledger : 200 avec contenu, ou 429 réel.
+
+    Un 200 qui porte une trame d'erreur n'est pas une preuve (principe VII).
+    """
+    status = int(getattr(outcome, "status", 0) or 0)
+    if status == 429:
+        return 429
+    if status != 200:
+        return 0
+    body = str(getattr(outcome, "body", "") or "")
+    if (
+        "Free model request failed" in body
+        or '"type":"error"' in body
+        or "event: error" in body
+    ):
+        return 0
+    return 200
+
+
+async def _probe_unproven_managed_endpoints(
+    *, limit: int = 4, timeout: float = 20.0
+) -> dict:
+    """Sonde les endpoints managés sans preuve ledger du jour.
+
+    Objectif [max-points] : un bucket /64 prouvé 200 devient un point
+    utilisable ; un 429 réel est enregistré honnêtement. Aucun endpoint
+    n'est désactivé ni supprimé. Réutilise la sonde free-gate du catalogue.
+    """
+    pool = _free_ip_pool
+    if pool is None:
+        return {"ok": False, "error": "pool indisponible", "probed": []}
+    try:
+        from free.egress_probes import DEFAULT_PROBE_MODEL, probe_proxy_free_gate
+    except Exception as exc:
+        return {"ok": False, "error": str(exc), "probed": []}
+    ledger = None
+    try:
+        ledger = pool._get_ledger()
+    except Exception:
+        ledger = None
+    if ledger is None:
+        return {"ok": True, "skipped": "ledger_disabled", "probed": []}
+    try:
+        limit = max(1, min(32, int(limit)))
+    except (TypeError, ValueError):
+        limit = 4
+    model = DEFAULT_PROBE_MODEL
+    candidates = []
+    for ep in pool._socks5_enabled_eps():
+        if not bool(getattr(ep, "managed", False)):
+            continue
+        try:
+            raw = pool._ledger_ip(ep)
+        except Exception:
+            raw = ""
+        if not raw or raw == "unknown":
+            continue
+        try:
+            ok, why = ledger.usable(raw, model)
+        except Exception:
+            continue
+        if ok or why != "unproven":
+            continue
+        candidates.append(ep)
+        if len(candidates) >= limit:
+            break
+    retry_after = 1200.0
+    try:
+        retry_after = float(
+            (IP_ROTATION.get("ip_quota") or {}).get("ledger_max_block_s", 1200)
+            or 1200
+        )
+    except (TypeError, ValueError):
+        retry_after = 1200.0
+    results = []
+    for ep in candidates:
+        label = str(getattr(ep, "label", "") or "")
+        egress = str(
+            getattr(ep, "egress_ip", "") or getattr(ep, "current_ip", "") or ""
+        )
+        try:
+            outcome = await probe_proxy_free_gate(
+                str(getattr(ep, "socks5_url", "") or ""),
+                provider=str(getattr(ep, "provider", "") or "warp"),
+                egress_ip=egress,
+                label=f"idle:{label}",
+                model=model,
+                timeout=timeout,
+            )
+        except Exception as exc:
+            results.append(
+                {
+                    "label": label,
+                    "status": 0,
+                    "proof": 0,
+                    "error": str(exc)[:200],
+                }
+            )
+            continue
+        status = _idle_probe_outcome_status(outcome)
+        if status:
+            try:
+                kwargs = {
+                    "ip": egress or None,
+                    "body": getattr(outcome, "body", None) or None,
+                }
+                if status == 429:
+                    kwargs["error_type"] = "FreeUsageLimitError"
+                    kwargs["retry_after"] = retry_after
+                pool.note_model_ip(model, ep, status, **kwargs)
+            except Exception:
+                pass
+        results.append(
+            {
+                "label": label,
+                "status": int(getattr(outcome, "status", 0) or 0),
+                "proof": status,
+                "latency_ms": round(
+                    float(getattr(outcome, "latency_ms", 0) or 0), 1
+                ),
+                "error": str(getattr(outcome, "error", "") or ""),
+            }
+        )
+    return {
+        "ok": True,
+        "model": model,
+        "candidates": len(candidates),
+        "probed": results,
+    }
+
+
+@app.post("/api/free/probe-idle")
+async def api_free_probe_idle(request: Request, limit: int = 4):
+    """Prouve les buckets des endpoints managés inactifs (max de points).
+
+    Route admin bornée : une sonde free-gate par endpoint sans preuve du
+    jour. Aucun endpoint n'est désactivé. Idempotente dans la journée.
+    """
+    _dash = os.getenv("DASHBOARD_TOKEN", "").strip()
+    if _dash:
+        provided = request.headers.get("X-Dashboard-Token", "")
+        if not provided or not hmac.compare_digest(provided, _dash):
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "error": "unauthorized",
+                    "message": "Valid X-Dashboard-Token header required (DASHBOARD_TOKEN env).",
+                },
+            )
+    return await _probe_unproven_managed_endpoints(limit=limit)
+
+
+async def _free_idle_probe_loop() -> None:
+    """Prouve en continu les buckets inactifs pour maximiser les points.
+
+    Au changement de jour UTC, tous les buckets repassent `unproven` : sans
+    cette boucle, les endpoints silencieux resteraient exclus de la
+    sélection (verrou circulaire « aucune preuve → jamais sélectionné »)
+    et /health perdrait des points de capacité réels.
+    """
+    first = True
+    while True:
+        try:
+            interval = float(
+                yaml_get("ip_rotation", "ip_quota.idle_probe_interval_s", 900) or 900
+            )
+        except (TypeError, ValueError):
+            interval = 900.0
+        if interval <= 0:
+            return
+        await asyncio.sleep(60.0 if first else interval)
+        first = False
+        if not bool(yaml_get("ip_rotation", "ip_quota.idle_probe_enabled", True)):
+            continue
+        try:
+            limit = int(
+                yaml_get("ip_rotation", "ip_quota.idle_probe_max_per_cycle", 4) or 4
+            )
+        except (TypeError, ValueError):
+            limit = 4
+        try:
+            result = await _probe_unproven_managed_endpoints(limit=limit)
+            if result.get("probed"):
+                _debug(
+                    "  [idle-probe] %d endpoint(s) sondé(s): %s"
+                    % (
+                        len(result["probed"]),
+                        ", ".join(
+                            f"{row['label']}={row['status']}"
+                            for row in result["probed"]
+                        ),
+                    )
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _debug(f"  [idle-probe] error: {type(exc).__name__}: {exc}")
+            await asyncio.sleep(30.0)
 
 
 def _free_quota_states(limit: int = 200) -> list:
@@ -26471,6 +27225,41 @@ async def chat_completions(request: Request):
 
     original_model = body.get("model", "")
     _mark_requested_model(original_model)
+    # [official-cli 2026-12-12] Fast path for free chat models. The
+    # reconstructed HTTP request is refused with 429 on IPs where the real
+    # official client answers 200 (identity rate-limit, not IP quota). Emit
+    # the request through the opt-in official client and return directly,
+    # before the multi-station HTTP path.
+    try:
+        from free.official_cli import enabled as _oc_enabled
+    except Exception:
+        _oc_enabled = None
+    if _oc_enabled is not None and _oc_enabled():
+        _oc_original = str(original_model or "").strip()
+        _oc_target = None
+        try:
+            _oc_target = _resolve_free_model(_oc_original)
+        except Exception:
+            _oc_target = None
+        if (
+            _oc_original.lower().endswith("-free")
+            and _oc_target
+            and not str(_oc_target).lower().startswith("jev-")
+        ):
+            try:
+                _oc_result = await _official_cli_free_attempt(body, _oc_target)
+            except Exception:
+                _oc_result = None
+            if _oc_result is not None:
+                _oc_resp, _oc_ip = _oc_result
+                _oc_headers = {"X-Free-IP": str(_oc_ip or "")}
+                if bool(body.get("stream")):
+                    return StreamingResponse(
+                        _oc_resp.aiter_bytes(),
+                        media_type="text/event-stream",
+                        headers=_oc_headers,
+                    )
+                return JSONResponse(_oc_resp.json(), headers=_oc_headers)
     tool_names = _extract_tool_names(body)
     request_body = body  # Capture original request before mutation
     _install_client_tool_schemas(body)
@@ -26591,6 +27380,10 @@ async def chat_completions(request: Request):
     effort = (
         (body.get("output_config", {}).get("effort") if isinstance(body.get("output_config"), dict) else None)
         or body.get("effort")
+        # [correctif Muse 2026-12-11] Le client Chat direct nomme le champ
+        # ``reasoning_effort`` : sans lui ici, la base journalisait
+        # ``effort=none`` alors que le client demandait ``max``/``minimal``.
+        or body.get("reasoning_effort")
         or (thinking_raw.get("effort") if isinstance(thinking_raw, dict) else None)
         or "none"
     )
@@ -27764,7 +28557,10 @@ async def chat_completions(request: Request):
                                 # le parseur officiel émet ses ``response-metadata``
                                 # depuis le PREMIER chunk reçu.
                                 chunk = _enrich_chunk(restore_chat_response_tool_names(chunk, _out_tool_map))
-                                for _c in _tool_healer.feed(chunk):
+                                _emitted = _tool_healer.feed(chunk)
+                                if _forwarded_usage(_emitted):
+                                    _usage_emitted = True
+                                for _c in _emitted:
                                     _oai_has_yielded = True
                                     yield f"data: {_json_dumps_str(_c, ensure_ascii=False)}\n\n".encode()
                                 _sync_healer()
@@ -27795,7 +28591,10 @@ async def chat_completions(request: Request):
                                     # [TROU 2 — A8] nom d'outil restauré avant yield.
                                     # [PARITE] + métadonnées id/object/created/model.
                                     chunk = _enrich_chunk(restore_chat_response_tool_names(chunk, _out_tool_map))
-                                    for _c in _tool_healer.feed(chunk):
+                                    _emitted = _tool_healer.feed(chunk)
+                                    if _forwarded_usage(_emitted):
+                                        _usage_emitted = True
+                                    for _c in _emitted:
                                         _oai_has_yielded = True
                                         yield f"data: {_json_dumps_str(_c, ensure_ascii=False)}\n\n".encode()
                                     _sync_healer()
@@ -27831,7 +28630,10 @@ async def chat_completions(request: Request):
                                     emitted_finish = True
                                     _last_stop_reason = str(_fr)
                             if not _chunk_already_yielded:
-                                for _c in _tool_healer.feed(chunk):
+                                _emitted = _tool_healer.feed(chunk)
+                                if _forwarded_usage(_emitted):
+                                    _usage_emitted = True
+                                for _c in _emitted:
                                     _oai_has_yielded = True
                                     # [TROU 2 — A8] On ré-émet le chunk PARSÉ (et non la
                                     # ligne amont brute) : le restore-retour a réécrit
@@ -28170,7 +28972,7 @@ async def chat_completions(request: Request):
                         # Stream ended — finalize tracking
                         # [B1] résout l'estimation différée avant réconciliation
                         est_input = await _ensure_est_input()
-                        final_in, final_out, final_cache, log_tag = _finalize_stream_tokens(
+                        final_in, final_out, final_cache, _final_cache_write, log_tag = _finalize_stream_tokens(
                             _track_model,
                             est_input,
                             None,
@@ -32870,6 +33672,27 @@ class ServerManager:
 # doit contenir le message FATAL figé (contrat test_phase0_contracts.py).
 from ops.lock import acquire_instance_lock as _acquire_instance_lock  # noqa: E402
 
+# [A11] Parse du corps amont hors boucle. [P0 2026-11-20] T001 — definition
+# placee AVANT le bloc `__main__` : en execution `python opencode.py`, le bloc
+# demarre le serveur et la definition situee apres n'est jamais atteinte, d'ou
+# `NameError` sur `/v1/responses` non-stream (502 mesures). La placer juste
+# avant `async def responses` la mettrait entre le decorateur et sa fonction ;
+# la position ici, au niveau module, est sûre.
+async def _resp_json_hors_boucle(resp):
+    """[A11] Parse le corps amont **hors de la boucle d'evenements**.
+
+    Le corps concerne peut etre tout un flux SSE accumule : le parse synchrone gelait la
+    boucle proportionnellement a sa taille (un harnais ASGI a ete fige par cet appel).
+    `asyncio.to_thread` deplace le parse dans un thread de travail ; le resultat et les
+    exceptions sont identiques, seul le gel disparait.
+
+    Le comportement content-type non JSON -> {} est preserve a l'identique.
+    """
+    if not resp.headers.get("content-type", "").startswith("application/json"):
+        return {}
+    return await asyncio.to_thread(resp.json)
+
+
 if __name__ == "__main__":
     import argparse
     import signal
@@ -33010,23 +33833,3 @@ if __name__ == "__main__":
             except Exception:
                 pass
             _db_flush()
-
-
-# [A11] Aide placee en fin de module : l'inserer juste avant `async def responses` la placerait
-# ENTRE le decorateur @app.post("/v1/responses") et sa fonction, qui perdrait alors sa route
-# (mesure : FastAPI renvoyait 422 au lieu de 200). La resolution se faisant a l'appel, l'ordre
-# du module est sans effet.
-async def _resp_json_hors_boucle(resp):
-    """[A11] Parse le corps amont **hors de la boucle d'evenements**.
-
-    Le corps concerne peut etre tout un flux SSE accumule : le parse synchrone gelait la
-    boucle proportionnellement a sa taille (un harnais ASGI a ete fige par cet appel).
-    `asyncio.to_thread` deplace le parse dans un thread de travail ; le resultat et les
-    exceptions sont identiques, seul le gel disparait.
-
-    Le comportement content-type non JSON -> {} est preserve a l'identique.
-    """
-    if not resp.headers.get("content-type", "").startswith("application/json"):
-        return {}
-    return await asyncio.to_thread(resp.json)
-

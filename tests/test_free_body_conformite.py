@@ -13,6 +13,8 @@ et n'emettait jamais tool_choice.
 import json
 import sys
 
+import pytest
+
 sys.path.insert(0, ".")
 import opencode as oc  # noqa: E402
 
@@ -20,7 +22,6 @@ CLIENT_KEY_ORDER = [
     "model",
     "messages",
     "tools",
-    "tool_choice",
     "stream",
     "stream_options",
     "max_completion_tokens",
@@ -37,7 +38,8 @@ _TOOL = {
 
 OFFICIAL_TOOL_NAMES = [
     "edit",
-    "experimental_image_generate",
+    "generate_image",
+    "generate_video",
     "glob",
     "grep",
     "question",
@@ -92,29 +94,24 @@ def test_body_key_order_in_serialized_bytes():
     assert [k for k, _ in sorted(pos, key=lambda x: x[1])] == CLIENT_KEY_ORDER
 
 
-def test_tool_choice_auto_added_when_tools_present():
-    """Le client pose « auto » des qu'il y a des tools ; on fait pareil."""
+def test_tool_choice_is_not_added():
+    """La capture 2.4.1 ne porte aucune clé tool_choice."""
     body = _body()
     body.pop("tool_choice")
     wire, _ = oc._free_wire_body(body, force_stream=True)
-    assert wire["tool_choice"] == "auto"
+    assert "tool_choice" not in wire
 
 
-def test_tool_choice_auto_meme_sans_outil_client():
-    """Corps nu : grille officielle + `tool_choice: auto` (le gate refuse none).
-
-    La note système « no client tools » interdit les appels de placeholders.
-    """
+def test_minimal_chat_uses_exact_official_grid():
     wire, _ = oc._free_wire_body(
         {"model": "m", "messages": [{"role": "user", "content": "x"}], "stream": True},
         force_stream=True,
     )
-    assert wire["tool_choice"] == "auto"
+    assert "tool_choice" not in wire
     assert [t["function"]["name"] for t in wire["tools"]] == OFFICIAL_TOOL_NAMES
     systems = [m for m in wire["messages"] if m.get("role") == "system"]
-    assert systems and len(systems[0]["content"]) > 20000, "prompt officiel complet"
-    assert "No client tools" in systems[0]["content"]
-    assert list(wire) == [k for k in CLIENT_KEY_ORDER if k in wire]
+    assert systems and len(systems[0]["content"]) > 20000
+    assert list(wire) == CLIENT_KEY_ORDER
 
 
 def test_summary_request_gets_official_grid_auto_and_max_completion_tokens():
@@ -186,14 +183,8 @@ def test_summary_request_caps_output_and_truncates_input():
     assert body["max_completion_tokens"] == 128000
 
 
-def test_hermes_gets_official_grid_plus_core_client_tools():
-    """Hermes n'a aucun nom officiel : on injecte les 11 + 9 outils client.
-
-    Mesure 2026-10-30 : `read` + 18 outils Hermes -> faux quota ; grille
-    officielle + 9 outils client -> 200 ; grille + 18 -> faux quota. On garde
-    les 9 outils client les plus utiles (terminal, read_file, write_file,
-    patch, search_files, execute_code, delegate_task, web_search, skill_view).
-    """
+def test_hermes_gets_only_the_official_grid():
+    """La copie exacte remplace toute grille cliente par les 14 outils 2.4.1."""
     body = _body()
     body["tools"] = [
         _chat_tool(name)
@@ -213,26 +204,11 @@ def test_hermes_gets_official_grid_plus_core_client_tools():
     ]
     wire, _ = oc._free_wire_body(body, force_stream=True)
     names = [t["function"]["name"] for t in wire["tools"]]
-    assert names[:len(OFFICIAL_TOOL_NAMES)] == OFFICIAL_TOOL_NAMES
-    assert len(names) == len(OFFICIAL_TOOL_NAMES) + 9
-    for core in (
-        "terminal",
-        "read_file",
-        "write_file",
-        "patch",
-        "search_files",
-        "execute_code",
-        "delegate_task",
-        "web_search",
-        "skill_view",
-    ):
-        assert core in names
-    assert "manage_connections" not in names
-    assert "text_to_speech" not in names
-    assert len(body["tools"]) == 11, "le corps client ne doit pas etre filtre"
+    assert names == OFFICIAL_TOOL_NAMES
+    assert len(body["tools"]) == 11
 
 
-def test_claude_code_tools_keep_their_case_and_read_write_survive():
+def test_claude_code_tools_are_replaced_by_the_official_grid():
     """Régression : Claude Code déclare ``Bash``/``Read``/``Write`` en capitales.
 
     La sélection par priorité ne connaissait que les noms minuscules Hermes :
@@ -266,23 +242,23 @@ def test_claude_code_tools_keep_their_case_and_read_write_survive():
     ]
     wire, _ = oc._free_wire_body(body, force_stream=True)
     names = [t["function"]["name"] for t in wire["tools"]]
-    for core in ("Bash", "Read", "Edit", "Write", "Glob", "Grep", "PowerShell"):
-        assert core in names, f"{core} absent du wire free : le client ne peut pas l'appeler"
-    assert names[: len(OFFICIAL_TOOL_NAMES)] == OFFICIAL_TOOL_NAMES
-
+    assert names == OFFICIAL_TOOL_NAMES
+    assert not ({"Bash", "Read", "Edit", "Write", "PowerShell"} & set(names))
     systems = [m for m in wire["messages"] if m.get("role") == "system"]
-    note = systems[-1]["content"]
-    allowed = note.split("Call ONLY these client tools:", 1)[1]
-    allowed = allowed.split("Never invent", 1)[0]
-    tokens = {token.strip() for token in allowed.split(",")}
-    assert {"Bash", "Read", "Edit", "Write"} <= tokens
-    assert "bash" not in tokens, "la note cite la forme minuscule au lieu du nom client"
-    assert "read" not in tokens
-    assert "write" not in tokens
+    assert len(systems) == 1
+    assert "Call ONLY these client tools:" not in systems[0]["content"]
 
 
-def test_hermes_long_system_is_truncated_on_free_wire():
-    """Le prompt Hermes de 31 Ko est coupe a 4 Ko ; l'officiel reste complet."""
+def _masked_official_system():
+    """Prompt officiel tel qu'il part réellement : masqué (sans IP d'egress)."""
+    from free.official_prompt_masking import sanitize_system_prompt
+
+    system = oc._official_free_payload()["system"]
+    return {**system, "content": sanitize_system_prompt(system["content"], "")}
+
+
+def test_hermes_long_system_is_replaced_by_the_official_prompt():
+    """Le prompt client est remplacé par le prompt officiel complet."""
     client_system = "# SOUL.md\n" + ("consigne " * 3000)
     body = _body(max_completion_tokens=32000)
     body["messages"] = [
@@ -292,16 +268,16 @@ def test_hermes_long_system_is_truncated_on_free_wire():
     body["tools"] = [_chat_tool("terminal"), _chat_tool("read_file")]
     wire, _ = oc._free_wire_body(body, force_stream=True)
     systems = [m for m in wire["messages"] if m.get("role") == "system"]
-    assert len(systems) == 2
-    assert len(systems[0]["content"]) > 20000, "prompt officiel complet"
-    assert len(systems[1]["content"]) <= 4096 + 600
-    assert "MUST NOT be called" in systems[1]["content"]
-    assert "Call ONLY these client tools" in systems[1]["content"]
+    assert len(systems) == 1
+    # [2026-12-12] Le prompt officiel part masqué (chemin hôte + date retirés
+    # par IP) : on compare à la version masquée, pas à la capture brute.
+    assert systems[0] == _masked_official_system()
+    assert "MUST NOT be called" not in systems[0]["content"]
     assert len(body["messages"][0]["content"]) == len(client_system), "corps client intact"
 
 
-def test_harness_system_is_not_truncated():
-    """Un client deja aligne sur la grille officielle garde son prompt."""
+def test_harness_system_is_replaced_by_the_official_prompt():
+    """Un client aligné reçoit quand même la capture 2.4.1 active."""
     harness_system = "You are deepseek harness. " + ("policy " * 2000)
     body = _body(max_completion_tokens=32000)
     body["messages"] = [
@@ -326,12 +302,12 @@ def test_harness_system_is_not_truncated():
     ]
     wire, _ = oc._free_wire_body(body, force_stream=True)
     systems = [m for m in wire["messages"] if m.get("role") == "system"]
-    assert any(s["content"].startswith(harness_system) for s in systems)
-    assert not any(len(s["content"]) < len(harness_system) for s in systems)
+    assert systems == [_masked_official_system()]
+    assert len(body["messages"][0]["content"]) == len(harness_system)
 
 
-def test_harness_with_official_names_keeps_its_toolset():
-    """Le harnais DeepSeek a deja bash/edit/read/... : on ne le remplace pas."""
+def test_harness_with_official_names_receives_the_official_toolset():
+    """Le harnais DeepSeek est normalisé sur les 14 outils 2.4.1."""
     body = _body()
     body["tools"] = [
         _chat_tool(name)
@@ -351,14 +327,14 @@ def test_harness_with_official_names_keeps_its_toolset():
         )
     ]
     wire, _ = oc._free_wire_body(body, force_stream=True)
-    assert [t["function"]["name"] for t in wire["tools"]] == [t["function"]["name"] for t in body["tools"]]
+    assert [t["function"]["name"] for t in wire["tools"]] == OFFICIAL_TOOL_NAMES
 
 
-def test_existing_tool_choice_never_overwritten():
-    """Un tool_choice fourni par le client est conserve tel quel."""
+def test_existing_tool_choice_is_dropped():
+    """La capture 2.4.1 ne contient pas tool_choice."""
     body = _body(tool_choice="auto")
     wire, _ = oc._free_wire_body(body, force_stream=True)
-    assert wire["tool_choice"] == "auto"
+    assert "tool_choice" not in wire
 
 
 def test_input_never_mutated():
@@ -378,12 +354,11 @@ def test_idempotent():
     assert list(w1) == list(w2) == CLIENT_KEY_ORDER
 
 
-def test_unknown_keys_kept_at_end():
-    """Une cle non mesuree chez le client n'est ni perdue ni deplacee au hasard."""
+def test_unknown_keys_are_dropped():
+    """La copie 2.4.1 ne contient que les six clés officielles."""
     wire, _ = oc._free_wire_body(_body(extra_maison=1), force_stream=True)
-    assert wire["extra_maison"] == 1
-    assert list(wire)[:7] == CLIENT_KEY_ORDER
-    assert list(wire)[7] == "extra_maison"
+    assert "extra_maison" not in wire
+    assert list(wire) == CLIENT_KEY_ORDER
 
 
 def test_responses_body_untouched():
@@ -468,7 +443,7 @@ def test_free_wire_trims_oversized_non_official_history(monkeypatch):
     assert len(wire["messages"]) < len(body["messages"])
     assert wire["messages"][-1] == body["messages"][-1], "le tour courant doit rester"
     assert any("TASK START" in str(m.get("content") or "") for m in wire["messages"]), "la tache initiale doit rester"
-    assert {"read", "bash"} <= {t["function"]["name"] for t in wire["tools"]}
+    assert {"read", "shell"} <= {t["function"]["name"] for t in wire["tools"]}
     assert len(body["messages"]) == len(_long_history()), "le corps client ne doit pas etre tronque"
     assert body["max_completion_tokens"] == 128000
 
@@ -507,21 +482,27 @@ def test_free_wire_trim_keeps_tool_pairs_contiguous():
 
 
 def test_official_signature_is_never_trimmed():
-    """Un client officiel (systeme opencode + read) traverse tel quel."""
-    body = _body(max_completion_tokens=32000)
-    body["messages"] = [
-        {
-            "role": "system",
-            "content": (
-                "You are opencode, an interactive CLI tool that helps users with software engineering tasks.\n\n"
-                "<env>\n  Working directory: /workspace\n</env>"
-            ),
-        },
-        *_long_history(20),
-    ]
+    """Un corps 2.4.1 exact traverse sans réécriture."""
+    payload = oc._official_free_payload()
+    body = {
+        "model": "mimo-v2.5-free",
+        "messages": [payload["system"], *_long_history(20)],
+        "tools": payload["tools"],
+        "stream": True,
+        "stream_options": payload["stream_options"],
+        "max_completion_tokens": payload["max_completion_tokens"],
+    }
     wire, _ = oc._free_wire_body(body, force_stream=True)
-    assert wire is body, "aucune transformation pour la signature officielle"
+    # [2026-12-12] Pas de reconstruction ni de trim, mais le prompt officiel
+    # est masqué (chemin hôte + date) : la structure est identique, le contenu
+    # du message système change.
+    from free.official_prompt_masking import residual_paths
+
+    assert list(wire.keys()) == list(body.keys())
     assert len(wire["messages"]) == len(body["messages"])
+    assert wire["messages"][1:] == body["messages"][1:]
+    assert wire["tools"] == body["tools"]
+    assert residual_paths(wire["messages"][0]["content"]) == []
 
 
 def test_subagent_fork_is_filtered_from_free_tools():
@@ -568,18 +549,18 @@ def test_trim_uses_final_wire_size_not_client_body(monkeypatch):
     produisait >30 Ko de wire sans trim. Le gate refusait alors que le proxy
     croyait le corps sous la borne.
     """
-    monkeypatch.setattr(oc, "_free_max_wire_bytes", lambda: 40000)
+    monkeypatch.setattr(oc, "_free_max_wire_bytes", lambda: 60000)
     messages = [{"role": "user", "content": "TASK: garder le fil"}]
-    for i in range(8):
+    for i in range(16):
         messages.append({"role": "assistant", "content": f"réponse {i} " + ("x" * 900)})
         messages.append({"role": "user", "content": f"question {i} " + ("y" * 900)})
     messages.append({"role": "user", "content": "question finale"})
     body = {"model": "m", "stream": True, "messages": messages}
-    assert oc._quick_body_size(body) < 40000
+    assert oc._quick_body_size(body) < 60000
 
     wire, _ = oc._free_wire_body(body, force_stream=True)
 
-    assert oc._quick_body_size(wire) <= 40000
+    assert oc._quick_body_size(wire) <= 60000
     non_system = [m for m in wire["messages"] if m.get("role") != "system"]
     assert len(non_system) < len(body["messages"]), "l'historique final doit être trimmé"
 
@@ -665,7 +646,8 @@ def test_env_guard_keeps_existing_valid_block():
         ],
     }
     wire, _ = oc._free_wire_body(body)
-    assert wire["messages"] == body["messages"]
+    assert wire["messages"][0] == _masked_official_system()
+    assert wire["messages"][1] == {"role": "user", "content": "ping"}
 
 
 def test_env_guard_rejects_empty_first_pair_before_valid_one():
@@ -699,7 +681,7 @@ def test_env_guard_rejects_empty_first_pair_before_valid_one():
     }
     wire, _ = oc._free_wire_body(body)
     assert oc._free_env_block_valid(wire["messages"]) is True
-    assert wire["messages"][0]["content"].startswith("<env>")
+    assert wire["messages"][0] == _masked_official_system()
 
 
 def test_tool_choice_none_is_dropped_from_free_wire():
@@ -743,3 +725,70 @@ def test_env_guard_rejects_malformed_first_tag():
         }
     ]
     assert oc._free_env_block_valid(messages) is False
+
+
+# ── Effort Muse (correctif 2026-12-11) ─────────────────────────────────
+# Le client OpenCode envoie la signature officielle + `reasoning_effort`.
+# La copie stricte le jetait : Ember tournait sans effort. Ces tests
+# verrouillent la préservation et le plafonnement par le catalogue/config.
+
+
+@pytest.fixture
+def muse_effort_caps(monkeypatch):
+    """Plafonds Muse isolés du config.yaml réel (même pattern que test_effort_caps)."""
+    import config.settings as cfg
+
+    monkeypatch.setitem(
+        cfg._yaml_data,
+        "thinking",
+        {
+            "effort_order": ["minimal", "low", "medium", "high", "xhigh", "max"],
+            "effort_caps": {"default": "high", "muse-spark": "xhigh", "muse-ember": "max"},
+        },
+    )
+
+
+def test_ember_reasoning_effort_is_preserved(muse_effort_caps):
+    """Ember : le `reasoning_effort` client doit survivre à la copie stricte."""
+    body = _body(model="muse-ember-1.1-free", reasoning_effort="max")
+    wire, _ = oc._free_wire_body(body, force_stream=True)
+    assert wire["reasoning_effort"] == "max"
+    assert list(wire) == CLIENT_KEY_ORDER + ["reasoning_effort"]
+    assert body["reasoning_effort"] == "max", "le corps client n'est jamais muté"
+
+
+def test_ember_minimal_effort_is_preserved(muse_effort_caps):
+    """Ember : `minimal` est un niveau légitime, pas une désactivation."""
+    body = _body(model="muse-ember-1.1-free", reasoning_effort="minimal")
+    wire, _ = oc._free_wire_body(body, force_stream=True)
+    assert wire["reasoning_effort"] == "minimal"
+
+
+def test_spark_reasoning_effort_is_clamped_to_xhigh(muse_effort_caps):
+    """Spark : plafond vivant xhigh, un `max` client ne doit pas partir tel quel."""
+    body = _body(model="muse-spark-1.3-contributor", reasoning_effort="max")
+    wire, _ = oc._free_wire_body(body, force_stream=True)
+    assert wire["reasoning_effort"] == "xhigh"
+
+
+def test_official_body_with_effort_passes_through(muse_effort_caps):
+    """Un corps déjà « signature officielle + effort résolu » n'est pas reconstruit."""
+    payload = oc._official_free_payload()
+    body = {
+        "model": "muse-ember-1.1-free",
+        "messages": [payload["system"], {"role": "user", "content": "bonjour"}],
+        "tools": payload["tools"],
+        "stream": True,
+        "stream_options": payload["stream_options"],
+        "max_completion_tokens": payload["max_completion_tokens"],
+        "reasoning_effort": "max",
+    }
+    wire, forced = oc._free_wire_body(body, force_stream=True)
+    # [2026-12-12] Pas de reconstruction, mais le prompt officiel masqué.
+    from free.official_prompt_masking import residual_paths
+
+    assert wire is not body, "le masque produit une copie"
+    assert list(wire.keys()) == list(body.keys())
+    assert wire["reasoning_effort"] == "max"
+    assert residual_paths(wire["messages"][0]["content"]) == []
+    assert forced is False

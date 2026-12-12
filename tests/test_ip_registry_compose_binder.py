@@ -439,6 +439,27 @@ def test_override_path_is_per_station(tmp_path):
     assert p2.name.endswith("-2.yml")
 
 
+async def test_assign_and_drift_use_the_same_versioned_control_overlay(tmp_path):
+    runner = FakeRunner()
+    versioned = tmp_path / "deploy" / "compose" / "compose-control-plane-2.yml"
+    versioned.parent.mkdir(parents=True)
+    versioned.write_text(
+        "services:\n  vpn-gluetun-2:\n    image: gluetun-016:local\n"
+        "    environment:\n      DNS_LADDER: plain\n",
+        encoding="utf-8",
+    )
+    binder = ComposeHostnameBinder(tmp_path, settle_s=0, runner=runner)
+    assert (await binder.assign(2, "example.invalid")).ok
+    command, _ = runner.calls[0]
+    assert command.count("-f") == 3
+    assert str(versioned) in command
+    assert binder._desired_env(2, "DNS_LADDER") == "plain"
+    # A stale local copy cannot override the versioned configuration.
+    legacy = tmp_path / "logs" / versioned.name
+    legacy.write_text("      DNS_LADDER: dot\n", encoding="utf-8")
+    assert binder._desired_env(2, "DNS_LADDER") == "plain"
+
+
 async def test_assign_layers_existing_extra_compose_files(tmp_path):
     runner = FakeRunner()
     extra = tmp_path / "logs" / "compose-control-plane-2.yml"

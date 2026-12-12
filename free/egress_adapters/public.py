@@ -47,6 +47,28 @@ class CandidateProbe:
     retry_after_s: float = 0.0
     body: str = ""
     error: str = ""
+    #: [P1 2026-11-20] T141 — le worker de probe n'a pas pu mesurer ce
+    #: candidat (Docker absent, démarrage refusé). Aucune preuve d'échec :
+    #: ne jamais le marquer mort.
+    worker_failed: bool = False
+
+
+def _free_gate_content_ok(body: str) -> bool:
+    """[T020] Un 200 n'est une preuve que s'il porte du contenu exploitable.
+
+    Un corps vide (tunnel tronqué) ou une trame d'erreur SSE ne doit jamais
+    promouvoir un proxy `usable` : c'est le même standard que le chemin client
+    (« SSE vide → proxy suivant »). Pur, donc testable sans réseau.
+    """
+    text = str(body or "")
+    stripped = text.strip()
+    if not stripped or stripped in ("[DONE]", "data: [DONE]"):
+        return False
+    if '"error"' in text and ('event: error' in text or '"type": "error"' in text):
+        return False
+    if text.startswith("data: ") and '"error"' in text:
+        return False
+    return True
 
 
 async def probe_public_candidates(
@@ -142,6 +164,19 @@ async def probe_public_candidates(
                 free_status = int(getattr(response, "status_code", 0) or 0)
                 headers = dict(getattr(response, "headers", None) or {})
                 body = str(getattr(response, "text", "") or "")[:2_000]
+                # [P0 2026-11-20] Valider le CONTENU, pas seulement le code
+                # HTTP. Un `200` sans contenu ou une trame `event: error`
+                # passait pour une preuve, alors que le chemin client fait
+                # déjà cette vérification (« SSE vide → proxy suivant »).
+                # Principe VII : un 200 ne compte que si le flux a produit du
+                # contenu et n'a pas émis de trame d'erreur.
+                if free_status == 200 and not _free_gate_content_ok(body):
+                    error = (
+                        "empty content"
+                        if not str(body or "").strip()
+                        else "error frame"
+                    )
+                    free_status = 0
                 if free_status == 429:
                     from free.egress_validation import parse_retry_after
 
@@ -462,10 +497,22 @@ class PublicEgressAdapter:
                 continue
             scheme = option.kind if option.kind in ("http", "https", "socks5", "socks5h") else "https"
             host = f"[{option.host}]" if ":" in option.host else option.host
+            # [T021] La revalidation doit porter les mêmes credentials que la
+            # découverte, sinon elle mesure un 407 et déclasse un proxy sain.
+            _userinfo = ""
+            if option.username:
+                import urllib.parse as _urlparse
+
+                _userinfo = (
+                    _urlparse.quote(str(option.username), safe="")
+                    + ":"
+                    + _urlparse.quote(str(option.password or ""), safe="")
+                    + "@"
+                )
             active_endpoints.add((str(option.host), int(option.port)))
             active_rows.append(
                 {
-                    "url": f"{scheme}://{host}:{int(option.port)}",
+                    "url": f"{scheme}://{_userinfo}{host}:{int(option.port)}",
                     "scheme": scheme,
                     "host": str(option.host),
                     "port": int(option.port),
@@ -546,19 +593,71 @@ class PublicEgressAdapter:
         best: dict[str, tuple[dict[str, Any], CandidateProbe]] = {}
         for candidate in candidates:
             outcome = probed.get(str(candidate["url"]))
-            if outcome is None or not outcome.egress_ip:
+            # [P0 2026-11-20] Distinguer « jamais sondé » de « sondé et mort ».
+            # Un candidat dont la sonde n'a pas abouti (cycle partiel, budget
+            # épuisé, worker indisponible) était marqué `dead` pour 7 jours
+            # SANS AUCUNE preuve de test : 26 474 options sur 30 647 (86,4 %)
+            # étaient `dead` avec `egress_ip` vide. Sans mesure, on ne déclare
+            # pas l'indisponibilité (principe I) : le candidat reste
+            # `candidate`/`reachable` et sera retenté au cycle suivant.
+            if outcome is None or outcome.worker_failed:
                 option = new_option(
                     provider=self.provider,
                     kind=str(candidate.get("scheme") or "https"),
                     host=str(candidate.get("host") or ""),
                     port=int(candidate.get("port") or 0),
+                    # [T021] credentials du candidat, sans quoi tout proxy
+                    # authentifié est promu puis échoue en 407 à l'usage.
+                    username=str(candidate.get("username") or ""),
+                    password=str(candidate.get("password") or ""),
+                    source_ids=(str(candidate.get("source_id") or ""),),
+                    now=time.time(),
+                )
+                message = (
+                    "no probe"
+                    if outcome is None
+                    else (outcome.error or "worker de probe indisponible")
+                )
+                if outcome is not None and outcome.worker_failed and message not in result.errors:
+                    result.errors.append(message)
+                # `reachable` est le seul statut non terminal du catalogue :
+                # il ne rend pas le candidat sélectionnable (`is_selectable`
+                # exige une IP/bloc) mais évite de le condamner 7 jours sans
+                # mesure. Un `result=candidate` retomberait sur `dead`.
+                store.apply(
+                    option,
+                    Observation(
+                        phase=ObservationPhase.LIVENESS,
+                        status=0,
+                        result=str(OptionStatus.REACHABLE),
+                        observed_at=time.time(),
+                        message=message,
+                        run_id=run_id,
+                    ),
+                    policy,
+                    run_id=run_id,
+                )
+                result.unprobed += 1
+                continue
+            if not outcome.egress_ip:
+                # Sonde ABOUTIE mais sans IP d'egress : là, il y a une preuve
+                # d'échec (timeout, refus, réponse inexploitable).
+                option = new_option(
+                    provider=self.provider,
+                    kind=str(candidate.get("scheme") or "https"),
+                    host=str(candidate.get("host") or ""),
+                    port=int(candidate.get("port") or 0),
+                    # [T021] credentials du candidat, sans quoi tout proxy
+                    # authentifié est promu puis échoue en 407 à l'usage.
+                    username=str(candidate.get("username") or ""),
+                    password=str(candidate.get("password") or ""),
                     source_ids=(str(candidate.get("source_id") or ""),),
                     now=time.time(),
                 )
                 self._record(
                     store,
                     option,
-                    CandidateProbe(url=str(candidate["url"]), error=(outcome.error if outcome else "no probe")),
+                    CandidateProbe(url=str(candidate["url"]), error=(outcome.error or "no egress")),
                     policy,
                     run_id,
                     phase=ObservationPhase.LIVENESS,
@@ -576,6 +675,8 @@ class PublicEgressAdapter:
                 host=str(candidate.get("host") or ""),
                 port=int(candidate.get("port") or 0),
                 egress_ip=outcome.egress_ip,
+                username=str(candidate.get("username") or ""),
+                password=str(candidate.get("password") or ""),
                 source_ids=(str(candidate.get("source_id") or ""),),
                 now=time.time(),
             )

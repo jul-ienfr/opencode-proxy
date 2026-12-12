@@ -4,11 +4,10 @@ Chaque IP d'egress (station VPN ou direct) obtient sa propre identité complète
 de client officiel, comme une installation OpenCode distincte sur une machine
 distincte :
 
-* version client (UA) : le wire free est aligné sur le client officiel 2.2.5
-  (`free/impersonation.json`), et le profil TLS 1.19.5 (Bun 1.4.4, JA3
-  `1523504b...`) est le seul identique au 2.2.5 mesuré. La rotation de
-  versions est donc gelée sur 1.19.5 tant que chaque version n'a pas son
-  profil complet (corps + titre + en-têtes).
+* version client (UA) : le wire free est aligné sur le client officiel 2.4.1
+  (`free/impersonation.json`), et le profil TLS Bun 1.4.4 (JA3
+  `1523504b...`) correspond à la capture courante. La rotation est donc
+  alignée sur 2.4.1.
 * identifiants : `x-opencode-client` (cli/desktop), `x-opencode-project`
   (dérivé par IP), `ses_` global + par conversation, `msg_` par envoi.
 
@@ -47,30 +46,11 @@ def _identities_dir() -> str:
     return os.path.join(ROOT, "logs", "identities")
 
 
-# Versions client MESURÉES sur la gateway (captures mitm 2026-11-01).
-# Chaque version porte sa face réseau exacte : UA + suffixe Bun + présence
-# de `x-opencode-session-id`. Le corps est 10 tools pour 1.18.31–1.19.3,
-# 11 pour 1.19.5, 13 pour 2.2.5.
-_JA3_BUN_113 = (
-    "771,4865-4866-4867-49195-49199-49196-49200-52393-52392-49161-49171"
-    "-49162-49172-156-157-47-53,0-23-65281-10-11-35-16-5-13-18-51-45-43-21,"
-    "29-23-24,0"
-)
+# Deux dernières versions officielles prises en charge.
 _JA3_BUN_114 = (
     "771,4865-4866-4867-49195-49199-49196-49200-52393-52392-49161-49171"
     "-49162-49172-156-157-47-53,0-23-65281-10-11-35-16-5-13-18-51-45-43,"
     "4588-29-23-24,0"
-)
-_SIGALGS_BUN_113 = (
-    "ecdsa_secp256r1_sha256",
-    "rsa_pss_rsae_sha256",
-    "rsa_pkcs1_sha256",
-    "ecdsa_secp384r1_sha384",
-    "rsa_pss_rsae_sha384",
-    "rsa_pkcs1_sha384",
-    "rsa_pss_rsae_sha512",
-    "rsa_pkcs1_sha512",
-    "rsa_pkcs1_sha1",
 )
 _SIGALGS_BUN_114 = (
     "ecdsa_secp256r1_sha256",
@@ -86,43 +66,16 @@ _SIGALGS_BUN_114 = (
     "rsa_pkcs1_sha1",
 )
 VERSION_SPECS: dict[str, dict] = {
-    "1.18.31": {
-        "bun": "runtime/bun/1.3.14",
-        "session_id": False,
-        "verified": True,
-        "ja3": _JA3_BUN_113,
-        "ja3_md5": "d871d02cecbde59abbf8f4806134addf",
-        "sigalgs": _SIGALGS_BUN_113,
-        "tls_grease": False,
-    },
-    "1.18.35": {
-        "bun": "runtime/bun/1.3.14",
-        "session_id": False,
-        "verified": False,
-        "ja3": _JA3_BUN_113,
-        "ja3_md5": "d871d02cecbde59abbf8f4806134addf",
-        "sigalgs": _SIGALGS_BUN_113,
-        "tls_grease": False,
-    },
-    "1.19.0": {
-        "bun": "runtime/bun/1.3.14",
+    "2.4.1": {
+        "bun": "runtime/bun/1.4.4",
         "session_id": True,
         "verified": True,
-        "ja3": _JA3_BUN_113,
-        "ja3_md5": "d871d02cecbde59abbf8f4806134addf",
-        "sigalgs": _SIGALGS_BUN_113,
+        "ja3": _JA3_BUN_114,
+        "ja3_md5": "1523504b38f0fae0d881d4b6554aac1b",
+        "sigalgs": _SIGALGS_BUN_114,
         "tls_grease": False,
     },
-    "1.19.3": {
-        "bun": "runtime/bun/1.3.14",
-        "session_id": True,
-        "verified": True,
-        "ja3": _JA3_BUN_113,
-        "ja3_md5": "d871d02cecbde59abbf8f4806134addf",
-        "sigalgs": _SIGALGS_BUN_113,
-        "tls_grease": False,
-    },
-    "1.19.5": {
+    "2.3.0": {
         "bun": "runtime/bun/1.4.4",
         "session_id": True,
         "verified": True,
@@ -133,22 +86,15 @@ VERSION_SPECS: dict[str, dict] = {
     },
 }
 KNOWN_CLIENT_VERSIONS = tuple(VERSION_SPECS)
-_BUN_SUFFIX = "runtime/bun/1.3.14"
+_BUN_SUFFIX = "runtime/bun/1.4.4"
 _BUN_BY_VERSION = {v: spec["bun"] for v, spec in VERSION_SPECS.items()}
-#: Ordre de rotation des installations (versions vérifiées).
+#: Rotation limitée aux deux dernières versions officielles.
 #:
-#: [2026-11-06] Gel volontaire sur 1.19.5 : c'est le seul profil TLS
-#: (Bun 1.4.4, JA3 1523504b...) identique au client 2.2.5 dont le proxy
-#: rejoue l'UA/le corps. Rotationner 1.18.31/1.19.3 avec l'overlay 2.2.5
-#: produisait un tuple impossible (UA 2.2.5 + TLS Bun 1.3.14). La diversité
-#: par IP reste assurée par project/session/msg ; les profils versionnés
-#: complets reviendront quand chaque version aura son corps et son titre.
-ROTATION_VERSIONS = ("1.19.5",)
+#: La diversité par IP est aussi assurée par project/session/msg.
+ROTATION_VERSIONS = ("2.4.1", "2.3.0")
 SUPPORTED_CLIENTS = ("desktop", "cli", "app")
-#: Seul `desktop` a été observé sur le wire réel (`opencode run` 1.18.31,
-#: 1.19.0, 1.19.3, 1.19.5). `cli`/`app` sont dans l'enum du binaire mais
-#: n'ont pas de capture live : profils explicites uniquement.
-VERIFIED_CLIENTS = ("desktop",)
+#: Les deux captures 2.4.1 / 2.3.0 sont des clients CLI.
+VERIFIED_CLIENTS = ("cli",)
 # ai-sdk bundle diffère par endpoint (mesuré) : 4.0.23 chat / 4.0.40 responses.
 _AI_CHAT = "ai-sdk/provider-utils/4.0.23"
 _AI_RESP = "ai-sdk/provider-utils/4.0.40"
@@ -169,11 +115,7 @@ def _stable_int(*parts: str) -> int:
 
 
 def version_for(ip: str) -> str:
-    """Version OpenCode stable pour cette IP (pool complet mesuré).
-
-    Le pool couvre 1.18.31, 1.19.0, 1.19.3 et 1.19.5 ; le choix reste
-    déterministe par IP pour qu'une installation garde son profil.
-    """
+    """Version OpenCode stable pour cette IP parmi les deux dernières."""
     if not ip:
         return ROTATION_VERSIONS[0]
     return ROTATION_VERSIONS[_stable_int("ver", ip) % len(ROTATION_VERSIONS)]
@@ -193,20 +135,19 @@ def _version_for_gen(ip: str, generation: int) -> str:
 def client_name_for(ip: str, forced: str = "") -> str:
     """Nom de client pour cette IP.
 
-    `desktop` est la SEULE valeur observée live sur `opencode run`
-    (1.18.31/1.19.0/1.19.3/1.19.5). `cli`/`app` restent disponibles via un
-    profil explicite (générateur) mais ne sont pas le défaut du vault.
+    `cli` correspond aux captures 2.4.1 / 2.3.0. Les autres valeurs restent
+    disponibles pour un profil explicite.
     """
     if forced in KNOWN_CLIENT_NAMES:
         return forced
-    return "desktop"
+    return "cli"
 
 
 def _client_for_gen(ip: str, generation: int, forced: str = "") -> str:
-    """Variante salée par génération (rotation sans IP) — desktop par défaut."""
+    """Variante salée par génération (rotation sans IP) — CLI par défaut."""
     if forced in KNOWN_CLIENT_NAMES:
         return forced
-    return "desktop"
+    return "cli"
 
 
 def project_for(ip: str, base: str, generation: int = 0) -> str:
@@ -214,6 +155,12 @@ def project_for(ip: str, base: str, generation: int = 0) -> str:
     ont des checkouts distincts. ``generation > 0`` donne un **nouveau**
     project à la même IP — sinon une rotation d'identité réutilisait le
     project et le provider pouvait relier les deux installations.
+
+    [2026-12-12] ``global`` n'est JAMAIS une valeur d'en-tête : c'est une
+    graine de dérivation. L'ancien code renvoyait le littéral ``global`` quand
+    la base était vide ou valait ``global`` — six identités du vault
+    partageaient alors le même project, et le provider pouvait les relier.
+    Désormais, dès qu'une IP est connue, le project est dérivé (40 hex).
     """
     base = (base or "").strip()
     try:
@@ -221,7 +168,9 @@ def project_for(ip: str, base: str, generation: int = 0) -> str:
     except Exception:
         gen = 0
     if not base or base == "global":
-        if gen <= 0:
+        # Sans IP, aucune dérivation possible : valeur historique conservée
+        # (sondes locales uniquement, jamais une IP d'egress).
+        if not ip:
             return "global"
         return hashlib.sha256(f"global|{ip}|gen{gen}".encode()).hexdigest()[:40]
     if not ip:
@@ -353,20 +302,23 @@ class IpIdentity:
             stored_ver = str(data.get("version") or "")
             stored_cli = str(data.get("client") or "")
             migrated = False
-            if stored_ver in KNOWN_CLIENT_VERSIONS:
+            if stored_ver:
                 if stored_ver in ROTATION_VERSIONS:
                     self.version = stored_ver
                 else:
-                    # [2026-11-06] Gel 2.2.5/TLS 1.19.5 : un ancien fichier
-                    # figé sur 1.18.31/1.19.0/1.19.3 produirait un tuple
-                    # UA 2.2.5 + TLS Bun 1.3.14. On migre vers la version
-                    # canonique gelée, puis on re-persiste.
                     self.version = version_for(self.ip)
                     migrated = True
             if stored_cli in KNOWN_CLIENT_NAMES:
                 self.client = stored_cli
             if isinstance(data.get("project"), str) and data["project"]:
                 self.project = str(data["project"])
+            # [2026-12-12] Migration « global » : six identités du vault
+            # partageaient le littéral ``global`` (base vide au moment de leur
+            # création). Un project partagé est une corrélation directe entre
+            # IP : on re-dérive depuis l'IP et on re-persiste.
+            if self.project == "global":
+                self.project = project_for(self.ip, "global", self.generation)
+                migrated = True
             # Migration : dérivation canonique différente du figé → adopter.
             try:
                 canon_ver = version_for(self.ip)
@@ -471,31 +423,23 @@ class IpIdentity:
         return f"opencode/{self.version} {ai} {bun}"
 
     def official_provider_headers(self, endpoint: str = "", conversation_key: str | None = None) -> dict:
-        """Headers EXACTS du provider `opencode` pour cette installation.
-
-        Capture mitm 2026-11-01 (1.18.31 / 1.19.0 / 1.19.3 / 1.19.5) :
-        Authorization, Content-Type, UA, x-opencode-client, x-opencode-project,
-        x-opencode-request, x-opencode-session, [x-opencode-session-id].
-        `x-opencode-session-id` n'existe qu'à partir de 1.19.0.
-        Aucun x-session-affinity / x-session-id / directory / workspace.
-        """
+        """Headers exacts du provider `opencode` pour cette installation."""
         ses = self.session_for(conversation_key)
-        msg = self.new_msg()
         out = {
             "Authorization": "Bearer public",
             "Content-Type": "application/json",
             "User-Agent": self.ua(endpoint),
-            "x-opencode-client": self.client or "desktop",
+            "x-opencode-client": self.client or "cli",
             "x-opencode-project": self.project or "global",
-            "x-opencode-request": msg,
             "x-opencode-session": ses,
+            "x-opencode-session-id": ses,
+            "x-session-affinity": ses,
+            "x-session-id": ses,
         }
-        if VERSION_SPECS.get(self.version, {}).get("session_id", True):
-            out["x-opencode-session-id"] = ses
         try:
             from free.impersonation import apply_spec
 
-            out = apply_spec(out, ses)
+            out = apply_spec(out, ses, self.version)
         except Exception:
             pass
         try:
@@ -507,20 +451,9 @@ class IpIdentity:
         return out
 
     def session_header_items(self, ses: str) -> list[tuple[str, str]]:
-        """Headers d'identité de session pour CETTE version client (ordre wire).
-
-        * 1.18.31 → quartet provider `opencode` sans `x-opencode-session-id`
-          (capture live 2026-11-01) ;
-        * 1.19.3 → trio historique `x-opencode-session-id` + duo (chemin
-          custom-provider, conservé pour compatibilité) ;
-        * 1.19.5 → quartet provider `opencode` + `x-opencode-session-id`
-          (capture live 2026-11-01).
-        """
-        if self.version == "1.18.31":
-            return [("x-opencode-session", ses)]
-        if self.version == "1.19.5":
-            return [("x-opencode-session", ses), ("x-opencode-session-id", ses)]
+        """Quartet de session des deux versions officielles."""
         return [
+            ("x-opencode-session", ses),
             ("x-opencode-session-id", ses),
             ("x-session-affinity", ses),
             ("x-session-id", ses),
@@ -671,15 +604,12 @@ class IdentityVault:
                     remembered = 0
                 gen = max(base_gen, remembered) + 1
                 self._gen[key] = gen
-                # [2026-11-01] Nouvelle installation = profil exact alterné
-                # parmi les versions vérifiées (1.19.5 → 1.19.3 → 1.18.31 →
-                # 1.19.0), client `desktop` (seule valeur observée live).
-                # Chaque génération change aussi le project/ses_/msg_.
+                # Nouvelle installation = profil exact alterné parmi les deux
+                # dernières versions officielles, client CLI.
                 version = self._forced_version or ROTATION_VERSIONS[(gen - 1) % len(ROTATION_VERSIONS)]
-                client = self._forced_client or "desktop"
-                # A rotation MUST change the face. With the 2.2.5 pool the
-                # first generation happened to land on the same version as the
-                # IP's canonical profile; bump to the next verified version.
+                client = self._forced_client or "cli"
+                # Une rotation doit changer la face ; on décale la version si
+                # la génération retombe sur le profil canonique de l'IP.
                 old_version = str(getattr(old, "version", "") or "")
                 if (
                     not self._forced_version

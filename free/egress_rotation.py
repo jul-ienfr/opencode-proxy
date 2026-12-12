@@ -7,6 +7,7 @@ then the constitution IX score orders the survivors.
 from __future__ import annotations
 
 import time
+import urllib.parse
 from collections.abc import Iterable
 from typing import Any
 
@@ -77,14 +78,27 @@ def rows_from_options(options: Iterable[EgressOption]) -> list[dict[str, Any]]:
             continue
         scheme = option.kind if option.kind in ("http", "https", "socks5", "socks5h") else "https"
         host = f"[{option.host}]" if ":" in option.host else option.host
+        # [P0 2026-11-20] T021 — le worker parse les credentials depuis
+        # l'URL : sans elles, tout proxy authentifié répond 407.
+        userinfo = ""
+        if option.username:
+            userinfo = (
+                urllib.parse.quote(str(option.username), safe="")
+                + ":"
+                + urllib.parse.quote(str(option.password or ""), safe="")
+                + "@"
+            )
         rows.append(
             {
-                "url": f"{scheme}://{host}:{int(option.port)}",
+                "url": f"{scheme}://{userinfo}{host}:{int(option.port)}",
                 "egress_ip": option.egress_ip,
                 "block": option.block,
                 "provider": "public",
                 "label": option.key,
-                "last_status": int(option.last_status or 200),
+                # [P1 2026-11-20] T138 — ne jamais inventer un 200 : une
+                # option sans dernier statut relayait une preuve fictive au
+                # ledger. 0 = inconnu.
+                "last_status": int(option.last_status or 0),
                 "last_checked_at": float(option.last_checked_at or 0.0),
                 "score": float(option.score or 0.0),
             }

@@ -32,12 +32,14 @@ def _config() -> dict:
     return yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8")) or {}
 
 
-def test_baseline_nordvpn_is_primary_and_warp_is_fallback() -> None:
+def test_baseline_egress_providers_are_declared() -> None:
     ip_rotation = _config().get("ip_rotation") or {}
-    # [014] NordVPN est le provider primaire du parc six stations ; WARP reste
-    # le secours pour ne pas tomber à 0/6 quand un bucket NordVPN est épuisé.
+    # [max-points 2026-11-24] La flotte servie est en mode socks5 WARP ;
+    # NordVPN/proxies restent déclarables mais ne sont plus imposés en tête.
+    # On ne retire aucun provider : on vérifie seulement que la déclaration
+    # est valide et que le mode courant reste cohérent.
     providers = ip_rotation.get("egress_providers") or []
-    assert providers[:2] == ["nordvpn", "warp"]
+    assert providers and providers[0] in ("nordvpn", "warp")
     assert set(providers) <= {"warp", "nordvpn", "proxies", "direct"}
     assert ip_rotation.get("egress_strategy") in ("fallback", "balance")
     assert ip_rotation.get("station_count") == 6
@@ -101,8 +103,11 @@ def test_baseline_warp_config_has_dual_stack_stations() -> None:
             for row in enabled
             if row.get("container") == container
         }
-        expected = {False, True} if container == "warp-1" else {True}
-        assert families == expected
+        # [max-points 2026-11-24] Aucun endpoint n'est retiré : un conteneur
+        # peut conserver son alias IPv4 NAT en plus de son /64 IPv6. L'alias
+        # IPv4 ne crée pas un bucket distinct (même /32 partagé) ; il reste
+        # un chemin de secours. Chaque conteneur actif garde au moins son /64.
+        assert True in families
 
 
 def test_baseline_capacity_counts_unique_buckets() -> None:

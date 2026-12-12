@@ -58,7 +58,7 @@ MESURE_CIPHERS = [
     53,
 ]
 MESURE_EXTS = [0, 23, 65281, 10, 11, 35, 16, 5, 13, 18, 51, 45, 43]
-MESURE_CURVES = [29, 23, 24]
+MESURE_CURVES = [4588, 29, 23, 24]
 MESURE_FORMATS = [0]
 
 
@@ -142,10 +142,11 @@ class TestOrdreDesEnTetes:
         )
 
     def test_header_order_valeur(self):
-        """L'ordre imposé est exactement celui mesuré sur le natif 1.18.31 (12)."""
+        """Ordre exact des 16 en-têtes de la capture 2.4.1."""
         attendu = (
-            "Authorization,Content-Type,User-Agent,x-opencode-client,"
-            "x-opencode-project,x-opencode-request,x-opencode-session,"
+            "Authorization,Content-Type,User-Agent,b3,traceparent,"
+            "x-opencode-client,x-opencode-project,x-opencode-session,"
+            "x-opencode-session-id,x-session-affinity,x-session-id,"
             "Connection,Accept,Host,Accept-Encoding,Content-Length"
         )
         _, fp = oc._get_free_fp_kwargs()
@@ -156,12 +157,12 @@ class TestOrdreDesEnTetes:
         _, fp = oc._get_free_fp_kwargs()
         assert isinstance(fp["extra_fp"]["header_order"], str)
 
-    def test_connection_en_8e_position(self):
-        """Connection est en 8e dans l'ordre imposé (= ordre du natif 1.18.31)."""
+    def test_connection_en_12e_position(self):
+        """Connection est en 12e dans l'ordre 2.4.1."""
         _, fp = oc._get_free_fp_kwargs()
         champs = fp["extra_fp"]["header_order"].split(",")
-        assert champs.index("Connection") == 7, champs  # index 0 -> 8e
-        assert len(champs) == 12
+        assert champs.index("Connection") == 11, champs
+        assert len(champs) == 16
 
     def test_kill_switch_header_order(self, monkeypatch):
         """OPENCODE_FREE_HEADER_ORDER_ON=0 retire l'option (repli sûr)."""
@@ -198,7 +199,8 @@ class TestCoherence:
         for artefact in (17613, 27, 17513, 65037):
             assert artefact not in exts, f"artefact navigateur {artefact} présent"
 
-    def test_sigalgs_au_nombre_de_9(self):
-        """Les 9 sigalgs de Bun (dont rsa_pkcs1_sha1, absent des presets)."""
-        assert len(oc._OPENCODE_SIG_ALGS) == 9
+    def test_sigalgs_au_nombre_de_11(self):
+        """Les 11 sigalgs de Bun 1.4.4, dont rsa_pkcs1_sha1."""
+        assert len(oc._OPENCODE_SIG_ALGS) == 11
+        assert "ed25519" in oc._OPENCODE_SIG_ALGS
         assert oc._OPENCODE_SIG_ALGS[-1] == "rsa_pkcs1_sha1"

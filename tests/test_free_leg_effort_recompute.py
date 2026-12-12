@@ -319,7 +319,60 @@ async def test_free_model_with_higher_cap_never_raises_the_level(free_env, monke
     )
 
 
-# ── 4. Garde anti-complicité : le vrai ``_try_free_model_first`` est exercé ──
+# ── 4. E2E Ember : le `reasoning_effort` client atteint l'amont free ──
+def test_e2e_ember_keeps_client_reasoning_effort(free_env, monkeypatch):
+    """Un client qui parle à Ember avec ``reasoning_effort: max`` doit être
+    relayé avec ce champ : avant le correctif, ``_strict_official_chat_body``
+    reconstruisait un corps à clés fixes et le jetait (effort zéro mesuré)."""
+    from fastapi.testclient import TestClient
+
+    seam = _Seam()
+    monkeypatch.setattr(oc, "_do_free_request_curl_cffi", seam)
+    monkeypatch.setattr(oc, "_get_auth_headers", lambda *a, **k: {"Authorization": "Bearer test"})
+    monkeypatch.setattr(oc, "_has_usable_paid_key", lambda: True)
+
+    payload = {
+        "model": "muse-ember-1.1-free",
+        "messages": [{"role": "user", "content": "salut"}],
+        "reasoning_effort": "max",
+        "max_tokens": 4096,
+    }
+    resp = TestClient(oc.app).post("/v1/chat/completions", json=payload)
+    assert resp.status_code == 200, resp.text[:500]
+
+    wire = seam.wire
+    assert wire.get("model") == "muse-ember-1.1-free", f"modèle free non ciblé : {wire.get('model')!r}"
+    assert wire.get("reasoning_effort") == "max", (
+        "l'amont Ember a reçu "
+        f"{wire.get('reasoning_effort')!r} : la copie stricte officielle a jeté le champ "
+        "envoyé par le client"
+    )
+
+
+# ── 5. Forme Responses native : `reasoning.effort` recalculé pour le free ──
+@pytest.mark.asyncio
+async def test_free_leg_realigns_native_responses_reasoning(free_env, monkeypatch):
+    """Un client Responses (`reasoning.effort`) ne doit pas garder le niveau du
+    modèle payant sur la jambe free : le champ Responses est réaligné."""
+    monkeypatch.setattr(oc, "FREE_MODEL_MAP", {PAID_CHAT: FREE_CHAT})
+    seam = _Seam()
+    monkeypatch.setattr(oc, "_do_free_request_curl_cffi", seam)
+
+    body = {
+        "model": PAID_CHAT,
+        "input": [{"role": "user", "content": [{"type": "input_text", "text": "salut"}]}],
+        "reasoning": {"summary": "detailed", "effort": "max"},
+    }
+    await oc._try_free_model_first(dict(body), {}, "openai", PAID_CHAT)
+    assert seam.wire.get("model") == FREE_CHAT
+    reasoning = seam.wire.get("reasoning") or {}
+    assert reasoning.get("effort") == "high", (
+        "le corps Responses free garde l'effort du modèle payant : "
+        f"{reasoning.get('effort')!r} au lieu de high"
+    )
+
+
+# ── 6. Garde anti-complicité : le vrai ``_try_free_model_first`` est exercé ──
 def test_free_leg_is_the_real_function():
     """Si la suite remplace la jambe free par un stub global, les tests 2/3 ne prouvent rien."""
     import inspect

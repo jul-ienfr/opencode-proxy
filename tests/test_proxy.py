@@ -601,9 +601,12 @@ class TestRouteFor:
     """Test model route matching."""
 
     def test_direct_model_match(self):
-        route = _route_for("kimi-k2.6")
+        # [2026-12-11] `kimi-k2.6` a été retiré de `models` ; on ancre ce test
+        # sur un modèle réellement déclaré (le contrat testé est le matching
+        # direct, pas l'identité du modèle).
+        route = _route_for("glm-5.3")
         assert route is not None
-        assert route["model"] == "kimi-k2.6"
+        assert route["model"] == "glm-5.3"
 
     def test_alias_match_opus(self):
         route = _route_for("claude-opus-4-20250514")
@@ -630,9 +633,9 @@ class TestRouteFor:
         assert route is None
 
     def test_case_insensitive(self):
-        route = _route_for("KIMI-K2.6")
+        route = _route_for("GLM-5.3")
         assert route is not None
-        assert route["model"] == "kimi-k2.6"
+        assert route["model"] == "glm-5.3"
 
 
 # ── Integration: Full Round-Trip ────────────────────────────────
@@ -977,7 +980,8 @@ class TestChatToResponsesRequest:
         [
             ("glm-5-air", "max", "high"),
             ("glm-5-air", "xhigh", "high"),
-            ("muse-spark-1.3-contributor", "max", "max"),
+            # [2026-12-11] Catalogue vivant : Spark plafonne à xhigh, pas max.
+            ("muse-spark-1.3-contributor", "max", "xhigh"),
             ("muse-spark-1.3-contributor", "xhigh", "xhigh"),
             ("deepseek-v4-flash", "max", "max"),
             ("mimo-v2.5", "max", "max"),

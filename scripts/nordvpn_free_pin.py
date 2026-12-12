@@ -67,7 +67,7 @@ def _probe(ip: str) -> tuple[int, str, str]:
         f"nord-{ip}",
         base_project="global",
         forced_client="desktop",
-        forced_version="1.19.5",
+        forced_version="2.4.1",
         generation=1,
         persist=False,
     )
@@ -80,7 +80,7 @@ def _probe(ip: str) -> tuple[int, str, str]:
             "Accept-Encoding": "gzip, deflate, br, zstd",
         }
     )
-    imp, fp = oc._get_free_fp_kwargs("1.19.5")
+    imp, fp = oc._get_free_fp_kwargs("2.4.1")
     try:
         resp = curl_requests.post(
             ENDPOINT,

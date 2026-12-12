@@ -110,15 +110,24 @@ def normalize_proxy(value: str, *, default_scheme: str = "http") -> dict[str, An
         return None
     netloc = f"[{host}]" if ":" in host else host
     url = f"{scheme}://{netloc}:{port}"
+    # [P0 2026-11-20] T021 — exposer les credentials SÉPARÉMENT, pas
+    # seulement dans l'URL : les appelants construisent l'option avec
+    # host/port et perdraient l'authentification (407 systématique).
+    user = ""
+    password = ""
     if parsed.username:
-        user = urllib.parse.quote(parsed.username, safe="")
-        password = urllib.parse.quote(parsed.password or "", safe="")
-        url = f"{scheme}://{user}:{password}@{netloc}:{port}"
+        user = urllib.parse.unquote(parsed.username)
+        password = urllib.parse.unquote(parsed.password or "")
+        _quoted_user = urllib.parse.quote(user, safe="")
+        _quoted_password = urllib.parse.quote(password, safe="")
+        url = f"{scheme}://{_quoted_user}:{_quoted_password}@{netloc}:{port}"
     return {
         "url": url,
         "scheme": scheme,
         "host": host,
         "port": port,
+        "username": user,
+        "password": password,
         "ipv6": ":" in host,
     }
 

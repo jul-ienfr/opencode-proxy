@@ -258,6 +258,11 @@ class GluetunControlClient:
         options: dict[str, Any] = {
             "wait": bool(wait),
             "dry_run": bool(dry_run),
+            # One independent egress source is proof enough for a bind; the
+            # caller then probes the free model itself. The fork's default
+            # quorum rolled back healthy WireGuard switches ("egress is not
+            # verified") on the first cold handshake, wasting candidates.
+            "verify": {"quorum": 1, "min_sources": 1},
         }
         wait_timeout = self._wait_timeout(timeout_s, self._switch_timeout_s)
         if wait and not dry_run:
@@ -287,6 +292,66 @@ class GluetunControlClient:
         if wait and not dry_run:
             job = self._await_job(job, wait_timeout)
         return job
+
+    def set_status(self, status: str) -> None:
+        """Start/stop the VPN loop in place (legacy ``PUT /v1/vpn/status``).
+
+        The control API refuses a switch while its loop is crashed
+        (``failed_degraded``); stopping and starting the loop recovers it
+        inside the same container, without any Docker recreate.
+        """
+        value = str(status or "").strip().lower()
+        if value not in ("running", "stopped"):
+            raise ValueError("status must be running or stopped")
+        self._request(
+            "PUT",
+            "/v1/vpn/status",
+            body={"status": value},
+            timeout=self._timeout_s,
+        )
+
+    def set_settings(self, settings: dict[str, Any]) -> str:
+        """Apply VPN settings in place (``PUT /v1/vpn/settings``).
+
+        The fork answers with a plain outcome string (``running``), not JSON,
+        so this path deliberately bypasses ``_request``'s JSON decoding. This
+        is the hot transport/hostname switch: the VPN loop reconnects with the
+        new type, protocol and hostname inside the same container, with no
+        Docker recreate and no container restart.
+        """
+        if not isinstance(settings, dict) or not settings:
+            raise ValueError("settings must be a non-empty dict")
+        url = self._url("/v1/vpn/settings")
+        headers = self._headers()
+        headers["Content-Type"] = "application/json"
+        content = json.dumps(
+            settings, separators=(",", ":"), sort_keys=True
+        ).encode("utf-8")
+        try:
+            response = self._http.request(
+                "PUT",
+                url,
+                content=content,
+                headers=headers,
+                timeout=self._timeout_s,
+            )
+        except httpx.TimeoutException as exc:
+            raise ControlPlaneTimeout(
+                f"PUT /v1/vpn/settings timed out after {self._timeout_s:.0f}s"
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise ControlPlaneUnavailable(
+                "PUT /v1/vpn/settings connection failed: "
+                f"{type(exc).__name__}"
+            ) from exc
+        if response.status_code >= 400:
+            raise self._error_for(response, "PUT", "/v1/vpn/settings")
+        return response.text
+
+    def public_ip(self) -> str:
+        """Current egress IP reported by the fork (empty while reconnecting)."""
+        payload = self._request("GET", "/v1/publicip/ip")
+        return str(payload.get("public_ip") or "").strip()
 
     def rotate(
         self,

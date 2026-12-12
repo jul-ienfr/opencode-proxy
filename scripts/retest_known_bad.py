@@ -2,7 +2,7 @@
 """Retest ciblé d'hostnames datacenter déjà classés 429.
 
 Pour chaque hostname : rebind d'une station, lecture de l'egress réel, puis
-UNE requête avec la capture mintée 2.2.5 (session neuve par requête). Le but
+UNE requête avec la capture mintée 2.4.1 (session neuve par requête). Le but
 est de distinguer un 429 de format (session) d'un 429 de quota IP.
 
 Exemple :

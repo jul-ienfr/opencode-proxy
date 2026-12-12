@@ -1,0 +1,206 @@
+"""Probe a station with the official OpenCode CLI instead of a replayed capture.
+
+The synthetic probe replays the 2.4.1 desktop wire. The user's rule is that a
+request which is not exactly the official client's can burn an egress IP for
+24 h, so the only safe prober is the official client itself: its wire cannot
+drift from upstream's expectations. This adapter runs
+``_research/oc-1.19.3/bin/opencode.exe`` through the station's HTTP proxy and
+maps the outcome to a :class:`ProbeResult`.
+
+One CLI run = one request. No synthetic body is sent, ever.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from ..domain import ProbeResult
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def seconds_to_utc_midnight() -> float:
+    """Daily free quota resets at 00:00 UTC; the CLI prints no Retry-After."""
+
+    now = datetime.now(UTC)
+    nxt = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(60.0, (nxt - now).total_seconds())
+
+
+def classify_cli_output_line(line: str) -> str:
+    """``limit``, ``ok`` or empty, from one line of official CLI output."""
+
+    clean = _ANSI.sub("", str(line or ""))
+    low = clean.lower()
+    if "free usage limit" in low or "usage limit reached" in low:
+        return "limit"
+    return "ok" if clean.strip() == "OK" else ""
+
+ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_CLI = ROOT / "_research" / "oc-1.19.3" / "bin" / "opencode.exe"
+DEFAULT_HOME = ROOT / "logs" / "oc-cli-home"
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
+class UnavailableProbe:
+    """No probe at all: better no verdict than a synthetic request on a fresh IP."""
+
+    fingerprint = "unavailable"
+
+    async def probe(self, station: int, model: str) -> ProbeResult:
+        return ProbeResult(
+            status=0,
+            tested_at=time.time(),
+            error="probe-engine-unavailable",
+        )
+
+
+class CliStationProbe:
+    """``probe(station, model)`` backed by the real official CLI."""
+
+    fingerprint = "cli-1.19.3"
+
+    def __init__(
+        self,
+        *,
+        cli: str | Path | None = None,
+        home: str | Path | None = None,
+        timeout_s: float = 150.0,
+        prompt: str = "Reply with exactly: OK",
+    ) -> None:
+        self._cli = Path(cli) if cli else DEFAULT_CLI
+        self._home = Path(home) if home else DEFAULT_HOME
+        self._timeout_s = max(20.0, float(timeout_s or 150.0))
+        self._prompt = prompt
+
+    @property
+    def available(self) -> bool:
+        return self._cli.is_file() and (self._home / ".local" / "share" / "opencode").is_dir()
+
+    def _env(self, station: int) -> dict[str, str]:
+        env = dict(os.environ)
+        env["HOME"] = str(self._home)
+        env["USERPROFILE"] = str(self._home)
+        proxy = f"http://127.0.0.1:{8887 + int(station)}"
+        env["HTTPS_PROXY"] = proxy
+        env["HTTP_PROXY"] = proxy
+        env.pop("NO_PROXY", None)
+        env.pop("no_proxy", None)
+        env["OPENCODE_DISABLE_AUTOUPDATE"] = "1"
+        return env
+
+    @staticmethod
+    def _model_id(model: str) -> str:
+        text = str(model or "").strip()
+        if not text:
+            return ""
+        return text if "/" in text else f"opencode/{text}"
+
+    async def probe(self, station: int, model: str) -> ProbeResult:
+        tested_at = time.time()
+        model_id = self._model_id(model)
+        if not model_id:
+            return ProbeResult(status=0, tested_at=tested_at, error="empty-model")
+        if not self.available:
+            return ProbeResult(status=0, tested_at=tested_at, error="cli-unavailable")
+        started = time.monotonic()
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                str(self._cli),
+                "run",
+                "--model",
+                model_id,
+                self._prompt,
+                "--print-logs",
+                "--log-level",
+                "ERROR",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                env=self._env(station),
+                cwd=str(self._home),
+                creationflags=_NO_WINDOW,
+            )
+        except Exception as exc:  # noqa: BLE001 - the probe must not crash a chain
+            return ProbeResult(
+                status=0,
+                tested_at=tested_at,
+                latency_ms=(time.monotonic() - started) * 1000.0,
+                error=f"{type(exc).__name__}: {exc}"[:200],
+            )
+
+        # The CLI keeps the session open after a refusal, so read its output
+        # as it comes: a limit is visible in ~2 s, a content answer in a few
+        # seconds. Kill it as soon as the verdict is known.
+        deadline = time.monotonic() + self._timeout_s
+        chunks: list[str] = []
+        verdict = ""
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                raw = await asyncio.wait_for(proc.stdout.readline(), timeout=remaining)
+            except asyncio.TimeoutError:
+                break
+            if not raw:
+                break
+            line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+            chunks.append(line)
+            verdict = classify_cli_output_line(line)
+            if verdict:
+                break
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=5.0)
+        except Exception:  # noqa: BLE001 - reap best effort
+            pass
+        if not verdict and proc.returncode == 0 and chunks:
+            # The client finished cleanly: the gate answered, even when the
+            # model did not print exactly "OK" (punctuation, extra words).
+            verdict = "ok"
+
+        output = "".join(chunks)
+        latency_ms = (time.monotonic() - started) * 1000.0
+        if verdict == "limit":
+            return ProbeResult(
+                status=429,
+                tested_at=tested_at,
+                retry_after_s=seconds_to_utc_midnight(),
+                latency_ms=latency_ms,
+                valid=True,
+                validation="cli-limit",
+                request_fingerprint=self.fingerprint,
+                quota_scope="daily",
+            )
+        if verdict == "ok":
+            return ProbeResult(
+                status=200,
+                tested_at=tested_at,
+                latency_ms=latency_ms,
+                valid=True,
+                validation="cli-content",
+                request_fingerprint=self.fingerprint,
+            )
+        if not chunks:
+            return ProbeResult(
+                status=0,
+                tested_at=tested_at,
+                latency_ms=latency_ms,
+                error="cli-timeout",
+            )
+        tail = " ".join(output.split())[-200:]
+        return ProbeResult(
+            status=0,
+            tested_at=tested_at,
+            latency_ms=latency_ms,
+            error=f"cli-exit-{proc.returncode}: {tail}",
+        )

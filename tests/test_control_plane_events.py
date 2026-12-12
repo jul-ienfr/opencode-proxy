@@ -219,3 +219,20 @@ def test_mapping_failure_rolls_back_the_cursor(tmp_path):
     assert load_control_cursor(STATION, db_path=db_path) == 0
     assert rows(db_path, "SELECT station, seq FROM control_events") == []
     assert rows(db_path, "SELECT id FROM observations") == []
+
+
+def test_schema_ddl_runs_outside_ingestion_transaction(tmp_path, monkeypatch):
+    """[T024] Le DDL ne doit pas être exécuté dans `BEGIN IMMEDIATE`."""
+    import free.ip_registry.registry_db as rdb
+
+    db = make_db(tmp_path)
+    seen: dict[str, bool] = {}
+    original = rdb._ensure_control_schema
+
+    def spy(conn):
+        seen["in_transaction"] = bool(conn.in_transaction)
+        return original(conn)
+
+    monkeypatch.setattr(rdb, "_ensure_control_schema", spy)
+    rdb.ingest_control_events(STATION, [], db_path=db)
+    assert seen["in_transaction"] is False

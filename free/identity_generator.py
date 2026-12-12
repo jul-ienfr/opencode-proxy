@@ -3,22 +3,20 @@
 Chaque profil est une installation officielle complète, alignée sur les
 captures mitm du 2026-11-01 :
 
-* versions : 1.18.31, 1.19.0, 1.19.3, 1.19.5 (1.18.35 inférée) ;
-* client : desktop (vérifié), cli/app (enum binaire, non capturés live) ;
+* versions : 2.4.1 active, anciennes versions disponibles en explicite ;
+* client : desktop/cli (vérifiés), app (enum binaire) ;
 * identité : project / session `ses_` / message `msg_` / UA / Bun ;
-* headers exacts du provider `opencode` (aucun x-session-affinity,
-  directory ou workspace) ;
-* corps officiel 2.2.5 (13 outils) par défaut ; les corps 1.18.31/1.19.3 (10)
-  et 1.19.5 (11) sont capturés séparément.
+* headers exacts de la capture 2.4.1, ordre inclus ;
+* corps officiel 2.4.1 (14 outils) par défaut.
 
 Le proxy utilise la même primitive (`IpIdentity.official_provider_headers`)
 via `_official_free_headers` : un profil généré ici est donc rejouable
 tel quel sur le wire.
 
 Usage :
-    python -m free.identity_generator --versions 1.18.31,1.19.3,1.19.5 \
-        --clients desktop --count 5
-    python -m free.identity_generator --version 1.19.5 --include-body
+    python -m free.identity_generator --versions 2.4.1 \
+        --clients desktop,cli --count 5
+    python -m free.identity_generator --version 2.3.0 --include-body
 """
 
 from __future__ import annotations
@@ -42,8 +40,12 @@ OFFICIAL_PAYLOAD = os.path.join(ROOT, "free", "official_payload.json")
 DEFAULT_ENDPOINT = "https://opencode.ai/inference/openai/v1/chat/completions"
 
 
-def _official_body() -> dict:
+def _official_body(version: str = "2.4.1") -> dict:
     try:
+        if str(version) == "2.3.0":
+            path = os.path.join(ROOT, "free", "captures", "2.3.0.json")
+            with open(path, encoding="utf-8") as f:
+                return json.loads((json.load(f) or {}).get("body_raw") or "{}")
         with open(OFFICIAL_PAYLOAD, encoding="utf-8") as f:
             return (json.load(f) or {}).get("body") or {}
     except Exception:
@@ -67,8 +69,8 @@ def _transport_headers(endpoint: str) -> dict:
 
 
 def generate_profile(
-    version: str = "1.19.5",
-    client: str = "desktop",
+    version: str = "2.4.1",
+    client: str = "cli",
     ip: str | None = None,
     project_base: str = "global",
     generation: int = 1,
@@ -95,8 +97,11 @@ def generate_profile(
     )
     headers = ident.official_provider_headers(endpoint, None)
     headers.update(_transport_headers(endpoint))
+    from free.impersonation import apply_spec
 
-    body = _official_body()
+    headers = apply_spec(headers, ident.ses_global, version)
+
+    body = _official_body(version)
     tools = body.get("tools") or []
     system = ""
     for msg in body.get("messages") or []:
@@ -145,8 +150,8 @@ def generate_many(
     include_body: bool = False,
 ) -> list[dict]:
     """Génère ``count`` profils en alternant versions et clients."""
-    versions = list(versions or ["1.19.5", "1.19.3", "1.18.31", "1.19.0"])
-    clients = list(clients or ["desktop"])
+    versions = list(versions or ["2.4.1", "2.3.0"])
+    clients = list(clients or ["cli"])
     for v in versions:
         if v not in VERSION_SPECS:
             raise ValueError(f"version inconnue: {v!r}")
@@ -175,9 +180,9 @@ def _csv(value: str) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Générateur de profils d'impersonation OpenCode free")
-    parser.add_argument("--version", default="1.19.5", help="version unique (défaut 1.19.5)")
-    parser.add_argument("--versions", default="", help="liste CSV (ex: 1.18.31,1.19.3,1.19.5)")
-    parser.add_argument("--client", default="desktop", help="client unique (desktop/cli/app)")
+    parser.add_argument("--version", default="2.4.1", help="version unique (défaut 2.4.1)")
+    parser.add_argument("--versions", default="", help="liste CSV (ex: 2.4.1,2.3.0)")
+    parser.add_argument("--client", default="cli", help="client unique (desktop/cli/app)")
     parser.add_argument("--clients", default="", help="liste CSV (ex: desktop,cli)")
     parser.add_argument("--count", type=int, default=1)
     parser.add_argument("--ip", default="")

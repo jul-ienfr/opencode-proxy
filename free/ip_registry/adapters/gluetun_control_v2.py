@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
@@ -70,6 +71,8 @@ class GluetunControlV2Binder:
         transport_policy: str | list[str] | None = None,
         legacy: object | None = None,
         on_fallback: Callable[[str], None] | None = None,
+        hot_wait_s: float = 45.0,
+        hot_poll_s: float = 1.0,
         to_thread: Callable[..., Awaitable[object]] = asyncio.to_thread,
     ) -> None:
         self._client = client
@@ -80,6 +83,8 @@ class GluetunControlV2Binder:
         self._transport_policy = transport_policy
         self._legacy = legacy
         self._on_fallback = on_fallback
+        self._hot_wait_s = max(1.0, float(hot_wait_s))
+        self._hot_poll_s = max(0.05, float(hot_poll_s))
         self._to_thread = to_thread
 
     async def assign(
@@ -90,11 +95,53 @@ class GluetunControlV2Binder:
         *,
         expected_egress_ip: str | None = None,
         idempotency_key: str | None = None,
+        vpn_type: str | None = None,
+        openvpn_protocol: str | None = None,
         **_: object,
     ) -> BindResult:
         hostname = str(hostname or "").strip()
         if not hostname:
             return BindResult(False, hostname, error="empty-hostname")
+
+        # Hot path: the chain already resolved the transport per candidate.
+        # Apply type + protocol + hostname through the fork's in-place
+        # settings endpoint. This changes the VPN loop without recreating nor
+        # restarting the container, and it is the only path that can cross
+        # OpenVPN <-> WireGuard while the fork executor still remembers the
+        # startup VPN type.
+        hot_type = str(vpn_type or "").strip().lower()
+        if hot_type in ("auto", "wireguard", "openvpn"):
+            if hot_type == "auto":
+                hot_type = "wireguard"
+            body = self._hot_settings_body(hostname, hot_type, openvpn_protocol)
+            try:
+                egress = await self._to_thread(
+                    self._hot_settings_bind, hostname, body
+                )
+            except Exception as exc:  # noqa: BLE001 - a hot bind failure is a candidate refusal
+                return BindResult(
+                    False,
+                    hostname,
+                    error=f"hot-settings:{type(exc).__name__}:{exc}",
+                )
+            expected = str(expected_egress_ip or "").strip()
+            if expected and egress and egress != expected:
+                return BindResult(
+                    False,
+                    hostname,
+                    egress_ip=egress,
+                    error="egress-mismatch",
+                    mismatch=True,
+                )
+            if not egress:
+                return BindResult(False, hostname, error="no-egress")
+            try:
+                from free.hot_settings import save as _save_hot
+
+                _save_hot(self._station, hot_type, hostname, openvpn_protocol)
+            except Exception:
+                pass
+            return BindResult(True, hostname, egress_ip=egress)
 
         target = TunnelTarget(
             hostname=hostname,
@@ -114,7 +161,110 @@ class GluetunControlV2Binder:
             return await self._wait_active(exc, hostname)
         except ControlPlaneError as exc:
             return await self._fallback_or_error(exc, station, hostname, country)
-        return self._bind_result(job, hostname)
+        result = self._bind_result(job, hostname)
+        if not result.ok and "failed_degraded" in str(result.error or ""):
+            # The fork refuses every switch while its VPN loop is crashed.
+            # Stop/start that loop in place, then retry the same hostname.
+            if await self._recover_loop():
+                self._trace("recover-loop")
+                try:
+                    job = await self._to_thread(
+                        self._client.switch,
+                        target,
+                        Constraints(),
+                        idempotency_key=self._key("switch-retry", station, hostname),
+                        wait=True,
+                        transport_policy=self._transport_policy,
+                    )
+                    result = self._bind_result(job, hostname)
+                except (ActiveJob, ControlPlaneError):
+                    pass
+        if (
+            not result.ok
+            and str(result.error or "").startswith("control-rolled_back")
+            and self._legacy is not None
+        ):
+            # The fork rolled the switch back because its own egress verifier
+            # did not answer in time. The Python chain owns the final proof:
+            # apply the hostname with the legacy in-place settings call (no
+            # verify, no Docker recreate) and let the model probe decide.
+            self._trace("rolled_back-egress")
+            legacy_assign = getattr(self._legacy, "assign", None)
+            if legacy_assign is not None:
+                legacy_result = await legacy_assign(
+                    station,
+                    hostname,
+                    country=country,
+                )
+                if legacy_result.ok:
+                    return legacy_result
+                legacy_error = str(legacy_result.error or "")
+                if legacy_error.startswith(
+                    ("control-no-egress", "control-unavailable")
+                ):
+                    # Do NOT let the hybrid turn this into a Compose recreate:
+                    # a catalog scan must stay in place. The station probe
+                    # decides, and the chain moves to the next hostname.
+                    return BindResult(False, hostname, error="no-egress")
+                return legacy_result
+        return result
+
+    @staticmethod
+    def _hot_settings_body(
+        hostname: str, vpn_type: str, openvpn_protocol: str | None
+    ) -> dict[str, object]:
+        """Body for the in-place settings PUT (type + protocol + hostname)."""
+        selection: dict[str, object] = {
+            "vpn": vpn_type,
+            "hostnames": [hostname],
+        }
+        # A pinned hostname must not keep the previous server's endpoint IP:
+        # the fork's server selection intersects the hostname with that IP and
+        # answers "target IP address not found" when the hostname moved.
+        if vpn_type == "wireguard":
+            selection["wireguard"] = {
+                "endpoint_ip": "0.0.0.0",
+                "endpoint_port": 0,
+                "public_key": "",
+            }
+        else:
+            protocol = str(openvpn_protocol or "udp").strip().lower()
+            if protocol not in ("udp", "tcp"):
+                protocol = "udp"
+            selection["openvpn"] = {
+                "protocol": protocol,
+                "endpoint_ip": "0.0.0.0",
+                "custom_port": 0,
+            }
+        return {"type": vpn_type, "provider": {"server_selection": selection}}
+
+    def _hot_settings_bind(
+        self, hostname: str, body: dict[str, object]
+    ) -> str:
+        """Apply settings in place and wait for a fresh egress IP."""
+        before = ""
+        try:
+            before = self._client.public_ip()
+        except Exception:
+            before = ""
+        self._trace(
+            f"hot-settings {body.get('type')} {hostname}"
+        )
+        self._client.set_settings(body)
+        deadline = time.monotonic() + self._hot_wait_s
+        last = ""
+        while time.monotonic() < deadline:
+            time.sleep(self._hot_poll_s)
+            try:
+                ip = self._client.public_ip()
+            except Exception:
+                continue
+            if not ip:
+                continue
+            last = ip
+            if ip != before:
+                return ip
+        return last if last and last != before else ""
 
     async def _wait_active(self, error: ActiveJob, hostname: str) -> BindResult:
         busy = f"control-busy:{error.active_job_id or 'unknown'}"
@@ -136,6 +286,37 @@ class GluetunControlV2Binder:
         hostname: str,
         country: str | None,
     ) -> BindResult:
+        # [P0 2026-11-30] Le fork répond « settings left unchanged » quand les
+        # réglages demandés sont DÉJÀ actifs. Ce n'est pas un échec : c'est un
+        # no-op réussi. Le traiter comme une erreur faisait passer la chaîne au
+        # host suivant et perdait un candidat valide (boucle observée sur les
+        # stations 2/4/5). Le probe modèle décide ensuite.
+        if "settings left unchanged" in str(error).lower():
+            return BindResult(True, hostname)
+        # [P0 2026-11-30] « already stopping » : le loop VPN du fork est en
+        # cours d'arrêt (switch/recover précédent). Ce n'est pas un candidat
+        # invalide : attendre qu'il se stabilise puis réessayer le MÊME
+        # hostname, au lieu de brûler le candidat suivant.
+        if "already stopping" in str(error).lower():
+            for _ in range(3):
+                await asyncio.sleep(2.0)
+                try:
+                    job = await self._to_thread(
+                        self._client.switch,
+                        TunnelTarget(hostname=hostname),
+                        Constraints(),
+                        idempotency_key=self._key(
+                            "switch-retry-stopping", station, hostname
+                        ),
+                        wait=True,
+                        transport_policy=self._transport_policy,
+                    )
+                except ActiveJob as exc:
+                    return await self._wait_active(exc, hostname)
+                except ControlPlaneError:
+                    continue
+                return self._bind_result(job, hostname)
+            return BindResult(False, hostname, error="control-busy:already-stopping")
         # A broken station often cannot resolve a new hostname because its
         # DNS is down. The fork cannot fix that from inside the dead tunnel;
         # recreating the container lets the runtime ladder resolve through the
@@ -174,6 +355,17 @@ class GluetunControlV2Binder:
         except ControlPlaneError:
             return ""
         return str(getattr(state, "active_job_id", "") or "").strip()
+
+    async def _recover_loop(self) -> bool:
+        set_status = getattr(self._client, "set_status", None)
+        if set_status is None:
+            return False
+        try:
+            await self._to_thread(set_status, "stopped")
+            await self._to_thread(set_status, "running")
+            return True
+        except (ControlPlaneError, ValueError):
+            return False
 
     def _trace(self, reason: str) -> None:
         if self._on_fallback is None:

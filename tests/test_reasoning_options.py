@@ -345,15 +345,16 @@ def test_resolve_effort_leaves_a_disabled_request_disabled(isolated_thinking):
 # ─────────────── garde structurelle sur la config réelle ───────────────
 
 
-def test_real_config_flag_is_off():
-    """Le fichier versionné doit livrer la vague **désarmée**.
+def test_real_config_flag_is_armed_after_live_verification():
+    """Bascule explicite du 2026-12-11, après vérification du catalogue vivant.
 
-    Si cette assertion tombe, quelqu'un a armé le clamp sans passer par la
-    vérif live : tout modèle couvert par la table change de comportement.
+    Le catalogue reste l'arbitre quand il connaît le modèle ; la table locale
+    ne sert plus que de filet pour les modèles qu'il ignore. Une désactivation
+    doit être aussi explicite que cette bascule.
     """
-    assert ro.allow_list_enabled() is False, (
-        "thinking.allow_list_enabled est à true dans config.yaml — "
-        "la bascule doit se faire en vérif live, pas dans un commit"
+    assert ro.allow_list_enabled() is True, (
+        "thinking.allow_list_enabled doit rester armé après la vérif live du "
+        "2026-12-11 (catalogue stable, plafonds Ember/Spark confirmés)"
     )
 
 

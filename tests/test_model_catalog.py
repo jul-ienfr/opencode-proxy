@@ -93,7 +93,9 @@ def test_models_entries_and_config():
         assert free["api"] == "chat"
         assert free["endpoint"] == st.API_BASE_FREE
         assert {"text", "image", "pdf"} <= set(free["capabilities"]["input"])
-        chat = st.get_model_config("kimi-k2.6")
+        # [2026-12-11] `kimi-k2.6` a été retiré de `models` ; le contrat testé
+        # est la résolution d'un modèle chat déclaré, pas son identité.
+        chat = st.get_model_config("glm-5.3")
         assert chat["api"] == "chat"
         assert chat["endpoint"] == st.API_BASE_OPENAI
     finally:

@@ -1,6 +1,6 @@
 # Constitution — opencode-proxy-one
 
-**Version** : 1.2.1 | **Ratifiée** : 2026-11-04 | **Dernière modification** : 2026-11-10
+**Version** : 1.3.2 | **Ratifiée** : 2026-11-04 | **Dernière modification** : 2026-12-09
 
 Périmètre : la jambe gratuite (`opencode` free), les stations VPN, le registre
 des serveurs/IP, l'allocateur, la rotation et le catalogue d'egress. Le reste du
@@ -16,6 +16,11 @@ horodatées. Un chiffre affiché sans échantillons bruts associés est un bug, 
 une métrique. Les fenêtres de calcul sont 1 h, 24 h, 7 j et 30 j, et le verdict
 `ok` / `degraded` / `breached` suit les seuils de la spec. `connected` n'est
 jamais synonyme de `client_usable`.
+
+Le mot **`usable`** est réservé à une **preuve 200** (requête cliente réelle ou
+sonde free-gate validée sur l'IP) : un tunnel up sans preuve est `routable` /
+`transport_usable`, jamais `usable`. Tout compteur, badge ou API qui affiche
+`usable` sans preuve associée est un bug (principe VII).
 
 ### II. Trois ressources, trois cycles de vie
 
@@ -237,6 +242,42 @@ livraison qui en viole une est refusée, même si la fonctionnalité marche.
   `option-map`, config et documentation. Un écart doc/config est un bug.
 - La dette est suivie ; 0 P0 ouverte aux gates.
 
+### XVIII. Un 429 de format bloque l'IP 24 h, il ne consomme pas son quota
+
+Tout `429` n'est pas un quota. Deux causes doivent rester distinctes :
+
+- **`quota_429`** : le fournisseur refuse parce que le quota de l'IP est épuisé ;
+  il fournit un `Retry-After` / `reset_at` → barrière du principe IV.
+- **`format_429`** : le fournisseur refuse parce que la **requête** est
+  non conforme — session `ses_` invalide ou expirée, `x-opencode-project`,
+  UA, TLS, corps ou en-tête interdits. La requête est fautive ; l'IP ne l'est
+  pas.
+
+Un `format_429` ne doit **jamais** être enregistré comme quota consommé, ni
+déclencher une rotation qui brûle une IP saine. L'IP qui a reçu ce 429 est
+**bloquée 24 h** (`format_blocked_until = now + 86 400 s`) : elle n'est ni
+sélectionnée, ni sondée, ni proposée à la rotation pendant cette fenêtre.
+Le blocage est rattaché à **l'IP**, pas à la station, au modèle ni au compte.
+
+Une fois l'IP grillée par un format non conforme, **elle reste en 429
+pendant les 24 h complètes**, même si l'on réessaie ensuite avec le bon
+format : le fournisseur ne lève pas la pénalité parce que la requête suivante
+est correcte. Réutiliser cette IP avant l'expiration pour « vérifier » le
+correctif est donc sans objet — le 429 qui revient ne prouve rien sur le
+format, seulement que la fenêtre court encore. Toute validation d'un
+correctif de format se fait sur une **IP neuve, jamais grillée**, jamais sur
+l'IP sanctionnée. Si toutes les sorties connues sont grillées, le verdict
+honnête est l'attente de la fin de la fenêtre (ou l'expiration `reset_at`),
+pas un retest martelé.
+
+Il ne se lève que par l'expiration des 24 h, ou par une décision explicite de
+l'opérateur, tracée avec sa cause. Une preuve `200` sur la même IP ne peut
+exister qu'après l'expiration : elle la suit, elle ne la précède pas.
+
+La cause est journalisée séparément de `quota_429` et exposée
+(`/api/free-health`, `/metrics`) pour que l'opérateur puisse distinguer un
+problème de format d'un épuisement de quota.
+
 ## Contraintes techniques
 
 - Python 3.12+, SQLite WAL, Docker Compose, image Gluetun épinglée par
@@ -282,7 +323,8 @@ La constitution prime sur les plans, les runbooks et la configuration. Tout
 écart doit être justifié dans la revue, daté, et référencé dans la spec. Un
 amendement est une entrée datée avec incrément de version ; il ne peut pas
 affaiblir les principes I, IV, V, VII, X (free-only), XIV (modularité), **XV
-(multiplateforme), XVI (exécution silencieuse) et XVII (gates de qualité)** sans
-décision explicite de l'opérateur.
+(multiplateforme), XVI (exécution silencieuse), XVII (gates de qualité) et
+XVIII (quarantaine d'une IP après un 429 de format)** sans décision explicite
+de l'opérateur.
 
-**Version** : 1.2.1 | **Ratifiée** : 2026-11-04 | **Dernière modification** : 2026-11-10
+**Version** : 1.3.2 | **Ratifiée** : 2026-11-04 | **Dernière modification** : 2026-12-09

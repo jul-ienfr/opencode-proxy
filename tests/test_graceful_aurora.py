@@ -13,6 +13,7 @@ pinent aussi le comportement historique quand pertinent.
 """
 
 import asyncio
+import json
 import subprocess
 
 import pytest
@@ -203,7 +204,67 @@ class TestServerIssueGrace:
 # ── LOT B : _wait_healthy tolérant ─────────────────────────────────
 
 
+async def test_manager_observes_container_transport_without_changing_policy(tmp_path, monkeypatch):
+    manager = cvm.VPNManager(_gcfg(tmp_path), station=2, shared=None)
+    manager._stack_effective = "openvpn"
+    manager._ovpn_protocol_effective = "tcp"
+    payload = [{
+        "State": {"Running": True, "StartedAt": "boot-1"},
+        "Config": {"Env": ["VPN_TYPE=wireguard", "OPENVPN_PROTOCOL=tcp"]},
+    }]
+    monkeypatch.setattr(manager, "_docker_run", lambda args, timeout: subprocess.CompletedProcess(
+        args, 0, stdout=json.dumps(payload), stderr=""
+    ))
+    manager._detect_external_container_change(await manager._docker_inspect())
+    assert manager._container_transport == "wireguard"
+    assert manager._stack_effective == "openvpn"
+    assert manager._ovpn_protocol_effective == "tcp"
+    payload[0]["Config"]["Env"][0] = "VPN_TYPE="
+    manager._detect_external_container_change(await manager._docker_inspect())
+    assert manager._container_transport is None
+
+
+async def test_manager_recreate_keeps_station_control_plane(tmp_path, monkeypatch):
+    manager = GraceFake(_gcfg(tmp_path), tmp_path, station=2)
+    base = tmp_path / "docker-compose.yml"
+    overlay = tmp_path / "deploy" / "compose" / "compose-control-plane-2.yml"
+    overlay.parent.mkdir(parents=True)
+    overlay.touch()
+    commands = []
+
+    def docker_run(args, timeout, env=None):
+        commands.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(manager, "_compose_file_path", lambda: str(base))
+    monkeypatch.setattr(manager, "_compose_env", lambda: {})
+    monkeypatch.setattr(manager, "_docker_run", docker_run)
+    await manager._compose_up_impl(force_recreate=True)
+    assert commands == [[
+        "compose", "-f", str(base), "-f", str(overlay),
+        "up", "-d", "--no-deps", "--force-recreate", "vpn-gluetun-2",
+    ]]
+
+
 class TestWaitHealthyTolerant:
+    async def test_control_ip_does_not_clear_socks_recovery(self, tmp_path, monkeypatch):
+        mgr = GraceFake(_gcfg(tmp_path, control_api_key="k"), tmp_path)
+        mgr.socks_ok = False
+
+        async def control_fallback():
+            return mgr.ctl_ip
+
+        monkeypatch.setattr(mgr, "get_public_ip", control_fallback)
+        assert await mgr._wait_healthy(timeout=5)
+        try:
+            assert mgr._egress_socks_pending is True
+            # Leave time for catch-up to make its first attempt while SOCKS is down.
+            await asyncio.sleep(0.02)
+            assert mgr._egress_socks_pending is True
+            assert not mgr._socks_catchup_task.done()
+        finally:
+            _cancel(mgr._socks_catchup_task)
+
     async def test_tunnel_up_socks_down_succeeds_with_flag(self, tmp_path):
         """tunnel UP + SOCKS KO → succès + egress_socks_pending + catch-up."""
         mgr = GraceFake(_gcfg(tmp_path, control_api_key="k", country_rotation=False), tmp_path)

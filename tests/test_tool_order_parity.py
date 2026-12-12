@@ -156,10 +156,8 @@ def test_free_wire_shims_are_sorted_with_the_rest():
         "tools": [_tool("zzz"), _tool("aaa")],
     }
     wire, _forced = oc._free_wire_body(body)
-    # [audit 2026-10-30] La copie officielle (10 outils, ordre officiel) est
-    # envoy?e devant les outils client ; le client garde son ordre.
     assert _names(wire["tools"]) == [
-        "edit", "experimental_image_generate", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "execute", "zzz", "aaa"
+        "edit", "generate_image", "generate_video", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "execute"
     ]
     # Le corps d'origine n'est jamais muté (idempotence des retries/hedges).
     assert _names(body["tools"]) == ["zzz", "aaa"]
@@ -175,7 +173,7 @@ def test_free_wire_is_idempotent_once_sorted():
     first, _ = oc._free_wire_body(body)
     second, _ = oc._free_wire_body(first)
     assert _names(second["tools"]) == _names(first["tools"]) == [
-        "edit", "experimental_image_generate", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "execute", "zzz", "aaa"
+        "edit", "generate_image", "generate_video", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "execute"
     ]
 
 

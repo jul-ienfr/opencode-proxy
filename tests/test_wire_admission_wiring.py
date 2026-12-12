@@ -76,7 +76,9 @@ def _patch_wire_head(monkeypatch, mode, admission):
     monkeypatch.setattr(opencode, "_official_free_headers", lambda *a, **k: {})
     monkeypatch.setattr(opencode, "_get_free_fp_kwargs", lambda *a, **k: ("", "fp"))
     monkeypatch.setattr(
-        opencode, "_free_wire_body", lambda body, force_stream=False, egress_ip=None: ({"model": "x"}, False)
+        opencode,
+        "_free_wire_body",
+        lambda body, force_stream=False, egress_ip=None, version=None: ({"model": "x"}, False),
     )
     monkeypatch.setattr(opencode, "_note_current_wire_fp", lambda wire: "wire-fp")
     monkeypatch.setattr(opencode, "_set_free_path_map", lambda *a, **k: None)

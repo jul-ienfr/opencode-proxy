@@ -484,6 +484,66 @@ class IPStateStore:
             evidence_ref=evidence_ref, now=ts,
         )
 
+    def note_format_burn(
+        self,
+        provider: str,
+        ip: str,
+        *,
+        reason: str = "format 429: request rejected",
+        evidence_ref: str = "",
+        now: float | None = None,
+    ) -> IPState | None:
+        """[T322 / constitution XVIII] Brûle une IP 24 h après un 429 de format.
+
+        Contrairement à ``note_quota`` (SPENT jusqu'au ``reset_at`` fournisseur),
+        un 429 de format n'est **pas** un quota consommé : l'IP est mise en
+        quarantaine pour ``BURN_SECONDS`` (24 h), sans toucher à son quota. La
+        quarantaine est forcée même depuis un état terminal (SPENT/BURNED), car
+        c'est une protection supérieure : ``reset_elapsed`` prend le max de
+        ``burned_at + 24 h`` et du ``reset_at`` existant.
+        """
+        prov = str(provider or "").strip()
+        ip_s = str(ip or "").strip()
+        if not prov or not ip_s:
+            return None
+        ts = time.time() if now is None else now
+        with self._lock, self._conn() as conn:
+            current = conn.execute(
+                "SELECT wire_fp, proven_at, serving_at, reset_at, probe_count, bucket_key "
+                "FROM egress_ip_state WHERE provider=? AND ip=?",
+                (prov, ip_s),
+            ).fetchone()
+            if current is None:
+                conn.execute(
+                    "INSERT INTO egress_ip_state(provider, ip, bucket_key, state, "
+                    "wire_fp, proven_at, serving_at, reset_at, burned_at, reason, "
+                    "evidence_ref, probe_count, updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        prov, ip_s, "", BURNED, "", None, None, None,
+                        ts, reason, evidence_ref, 0, ts,
+                    ),
+                )
+            else:
+                conn.execute(
+                    "UPDATE egress_ip_state SET state=?, burned_at=?, reason=?, "
+                    "evidence_ref=?, updated_at=? WHERE provider=? AND ip=?",
+                    (BURNED, ts, reason, evidence_ref, ts, prov, ip_s),
+                )
+            conn.execute(
+                "INSERT INTO egress_ip_state_events(created_at, kind, provider, ip, "
+                "bucket_key, reason) VALUES (?,?,?,?,?,?)",
+                (
+                    ts,
+                    "format_burn",
+                    prov,
+                    ip_s,
+                    str(current[5] or "") if current is not None else "",
+                    reason,
+                ),
+            )
+        return self.get(prov, ip_s)
+
     def note_probe(self, provider: str, ip: str, *, now: float | None = None) -> int:
         ts = time.time() if now is None else now
         with self._lock, self._connect() as conn:

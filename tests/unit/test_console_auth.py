@@ -15,6 +15,7 @@ def _clear(monkeypatch):
         "OPENCODE_CONSOLE_ORG",
         "OPENCODE_CONSOLE_UA",
         "OPENCODE_ALLOW_CONSOLE_CREDENTIAL",
+        "OPENCODE_CONSOLE_SINGLE_IP",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -29,6 +30,7 @@ def test_disabled_by_default_keeps_the_anonymous_headers(monkeypatch):
 def test_enabled_without_a_token_keeps_the_anonymous_headers(monkeypatch):
     _clear(monkeypatch)
     monkeypatch.setenv("OPENCODE_ALLOW_CONSOLE_CREDENTIAL", "1")
+    monkeypatch.setenv("OPENCODE_CONSOLE_SINGLE_IP", "1")
     headers = {"Authorization": "Bearer public"}
     console_auth.apply_console_auth(headers)
     assert headers["Authorization"] == "Bearer public"
@@ -37,6 +39,9 @@ def test_enabled_without_a_token_keeps_the_anonymous_headers(monkeypatch):
 def test_enabled_with_a_token_overwrites_auth_org_and_ua(monkeypatch):
     _clear(monkeypatch)
     monkeypatch.setenv("OPENCODE_ALLOW_CONSOLE_CREDENTIAL", "yes")
+    # [2026-12-12] Double activation : un credential console lie toutes les IP
+    # d'egress, il exige un acquittement mono-IP explicite.
+    monkeypatch.setenv("OPENCODE_CONSOLE_SINGLE_IP", "yes")
     monkeypatch.setenv("OPENCODE_CONSOLE_TOKEN", "secret-token")
     monkeypatch.setenv("OPENCODE_CONSOLE_ORG", "org-1")
     monkeypatch.setenv("OPENCODE_CONSOLE_UA", "custom-ua")

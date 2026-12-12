@@ -62,21 +62,22 @@ def _identity(label: str = "warp-1") -> StationIdentity:
     return StationIdentity(label, SECRET)
 
 
-def _profile(version: str = "2.2.5", client: str = "cli") -> VerifiedProfile:
-    if version == "2.2.5":
-        user_agent = "opencode/latest/2.2.5/cli"
-    else:
-        user_agent = f"opencode/{version} ai-sdk/provider-utils/4.0.23 runtime/bun/1.4.4"
+def _profile(version: str = "2.4.1", client: str = "cli") -> VerifiedProfile:
     return VerifiedProfile(
         profile_id=f"oc-{version}-{client}",
         version=version,
         client=client,
         tls_family="bun-1.4.4",
-        user_agent=user_agent,
-        body_capture="free/captures/2.2.5.json",
+        user_agent=f"opencode/latest/{version}/cli",
+        body_capture=f"free/captures/{version}.json",
         body_sha256="a" * 64,
-        tools_count=13 if version == "2.2.5" else 11,
-        session_headers=["x-opencode-session", "x-opencode-session-id"],
+        tools_count=13 if version == "2.3.0" else 14,
+        session_headers=[
+            "x-opencode-session",
+            "x-opencode-session-id",
+            "x-session-affinity",
+            "x-session-id",
+        ],
     )
 
 
@@ -136,7 +137,7 @@ def test_headers_are_station_scoped_and_225_has_tracing():
     h2 = second.headers(_profile(), conversation_key="conv-a")
     assert h1["x-opencode-project"] != h2["x-opencode-project"]
     assert h1["x-opencode-session"] != h2["x-opencode-session"]
-    assert h1["x-opencode-request"] != h2["x-opencode-request"]
+    assert "x-opencode-request" not in h1
     assert h1["b3"].startswith(first.trace + "-")
     assert h1["traceparent"].startswith("00-" + first.trace + "-")
     assert h1["x-session-affinity"] == h1["x-opencode-session"]
@@ -144,35 +145,25 @@ def test_headers_are_station_scoped_and_225_has_tracing():
     assert h1["x-opencode-session-id"] == h1["x-opencode-session"]
 
 
-def test_headers_1195_do_not_emit_225_tracing():
+def test_headers_241_use_the_active_wire():
     identity = _identity()
-    headers = identity.headers(_profile("1.19.5", "desktop"), conversation_key="conv-a")
+    headers = identity.headers(_profile("2.4.1"), conversation_key="conv-a")
+    assert headers["User-Agent"] == "opencode/latest/2.4.1/cli"
+    assert headers["x-opencode-client"] == "cli"
     assert "x-opencode-session-id" in headers
-    assert "b3" not in headers
-    assert "traceparent" not in headers
-    assert "x-session-affinity" not in headers
-    assert "x-session-id" not in headers
+    assert "b3" in headers
+    assert "traceparent" in headers
+    assert headers["x-session-affinity"] == headers["x-opencode-session"]
+    assert headers["x-session-id"] == headers["x-opencode-session"]
 
 
-def test_headers_1193_use_legacy_session_set():
+def test_headers_230_use_the_previous_wire():
     identity = _identity()
-    headers = identity.headers(_profile("1.19.3", "desktop"), conversation_key="conv-a")
-    assert "x-opencode-session-id" in headers
-    assert headers["x-session-affinity"] == headers["x-opencode-session-id"]
-    assert headers["x-session-id"] == headers["x-opencode-session-id"]
-    assert "x-opencode-client" not in headers
-    assert "x-opencode-project" not in headers
-    assert "x-opencode-request" not in headers
-    assert "x-opencode-session" not in headers
-
-
-def test_headers_11831_use_affinity_only():
-    identity = _identity()
-    headers = identity.headers(_profile("1.18.31", "desktop"), conversation_key="conv-a")
-    assert "x-opencode-session-id" not in headers
-    assert headers["x-session-affinity"] == headers["x-session-id"]
-    assert "x-opencode-client" not in headers
-    assert "x-opencode-project" not in headers
+    headers = identity.headers(_profile("2.3.0"), conversation_key="conv-a")
+    assert headers["User-Agent"] == "opencode/latest/2.3.0/cli"
+    assert headers["x-opencode-client"] == "cli"
+    assert headers["x-session-affinity"] == headers["x-opencode-session"]
+    assert headers["x-session-id"] == headers["x-opencode-session"]
     assert "x-opencode-request" not in headers
 
 

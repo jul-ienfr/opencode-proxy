@@ -61,7 +61,13 @@ def build_verification_request(
         endpoint=endpoint,
         include_transport=True,
     )
-    body = template_official_body(base_body, identity)
+    from free.runtime_identity import _active_capture_body, _build_capture_body
+
+    capture = _active_capture_body(profile.version)
+    if capture is not None:
+        body = _build_capture_body(base_body, capture, identity, mask_paths=False)
+    else:
+        body = template_official_body(base_body, identity)
     return VerificationRequest(endpoint=endpoint, headers=headers, body=body)
 
 

@@ -29,6 +29,7 @@ from test_e2e_protocol_matrix import (  # noqa: E402
     EP_CHAT,
     PAID_CHAT,
     FakeResponse,
+    _free_matrix_pairs,  # noqa: F401  (fixture autouse : injecte glm-5 dans MODELS)
     _post,
     _sse_events,
     chat_completion,

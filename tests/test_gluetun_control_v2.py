@@ -589,3 +589,201 @@ def test_capabilities_flags_are_exposed():
     assert capabilities.supports("switch") is True
     assert capabilities.supports("transport_ladder") is False
     assert capabilities.limits["max_candidates"] == 20
+
+
+async def test_binder_treats_settings_left_unchanged_as_noop_success():
+    """Un PUT identique n'est pas un échec : le probe modèle décide."""
+    from free.ip_registry.adapters.gluetun_control_v2 import (
+        GluetunControlV2Binder,
+    )
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={
+                "error": {
+                    "code": "settings_left_unchanged",
+                    "message": "settings left unchanged",
+                }
+            },
+        )
+
+    client, _ = make_client(handler, retry_max_attempts=1)
+    binder = GluetunControlV2Binder(
+        client, station=2, cycle_id="cycle-9", to_thread=_inline_to_thread
+    )
+    result = await binder.assign(2, "lv76.nordvpn.com")
+    assert result.ok
+    assert result.error is None
+
+
+async def test_binder_waits_and_retries_after_already_stopping(monkeypatch):
+    """[P0] « already stopping » = loop en cours d'arrêt : réessayer le même host."""
+    from free.ip_registry.adapters.gluetun_control_v2 import (
+        GluetunControlV2Binder,
+    )
+
+    class _StoppingClient:
+        def __init__(self):
+            self.calls = 0
+
+        def switch(self, target, constraints, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise ControlPlaneUnavailable(
+                    "vpn loop is already stopping", code="stopping"
+                )
+            return SwitchJob.from_json(job_json())
+
+    async def _no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(
+        "free.ip_registry.adapters.gluetun_control_v2.asyncio.sleep", _no_sleep
+    )
+    client = _StoppingClient()
+    binder = GluetunControlV2Binder(
+        client, station=2, cycle_id="cycle-9", to_thread=_inline_to_thread
+    )
+    result = await binder.assign(2, "lv76.nordvpn.com")
+    assert result.ok
+    assert client.calls == 2
+
+
+def test_set_settings_puts_plain_outcome_without_json_decoding():
+    sent: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "PUT"
+        assert request.url.path == "/v1/vpn/settings"
+        assert request.headers["X-API-Key"] == "unit-secret"
+        sent.update(json.loads(request.content))
+        return httpx.Response(200, text="running")
+
+    client, _ = make_client(handler)
+    outcome = client.set_settings(
+        {"type": "wireguard", "provider": {"server_selection": {"vpn": "wireguard"}}}
+    )
+
+    assert outcome == "running"
+    assert sent["type"] == "wireguard"
+
+
+def test_public_ip_reads_the_fork_endpoint():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.path == "/v1/publicip/ip"
+        return httpx.Response(200, json={"public_ip": "203.0.113.9"})
+
+    client, _ = make_client(handler)
+    assert client.public_ip() == "203.0.113.9"
+
+
+class _HotClient:
+    """Fake client: records the hot settings body and returns an egress IP."""
+
+    def __init__(self, ip: str = "203.0.113.9") -> None:
+        self.ip = ip
+        self.body: dict | None = None
+        self._polls = 0
+
+    def set_settings(self, settings: dict) -> str:
+        self.body = settings
+        return "running"
+
+    def public_ip(self) -> str:
+        self._polls += 1
+        return "" if self._polls == 1 else self.ip
+
+
+async def test_binder_hot_settings_switches_openvpn_tcp_without_a_job():
+    from free.ip_registry.adapters.gluetun_control_v2 import (
+        GluetunControlV2Binder,
+    )
+
+    client = _HotClient()
+    binder = GluetunControlV2Binder(
+        client,
+        station=3,
+        cycle_id="cycle-hot",
+        hot_wait_s=1.0,
+        hot_poll_s=0.01,
+        to_thread=_inline_to_thread,
+    )
+
+    result = await binder.assign(
+        3, "de1.nordvpn.com", vpn_type="openvpn", openvpn_protocol="tcp"
+    )
+
+    assert result.ok
+    assert result.egress_ip == "203.0.113.9"
+    assert client.body == {
+        "type": "openvpn",
+        "provider": {
+            "server_selection": {
+                "vpn": "openvpn",
+                "hostnames": ["de1.nordvpn.com"],
+                "openvpn": {
+                    "protocol": "tcp",
+                    "endpoint_ip": "0.0.0.0",
+                    "custom_port": 0,
+                },
+            }
+        },
+    }
+
+
+async def test_binder_hot_settings_switches_wireguard_without_a_job():
+    from free.ip_registry.adapters.gluetun_control_v2 import (
+        GluetunControlV2Binder,
+    )
+
+    client = _HotClient()
+    binder = GluetunControlV2Binder(
+        client,
+        station=3,
+        cycle_id="cycle-hot",
+        hot_wait_s=1.0,
+        hot_poll_s=0.01,
+        to_thread=_inline_to_thread,
+    )
+
+    result = await binder.assign(3, "nl9.nordvpn.com", vpn_type="wireguard")
+
+    assert result.ok
+    assert result.egress_ip == "203.0.113.9"
+    assert client.body == {
+        "type": "wireguard",
+        "provider": {
+            "server_selection": {
+                "vpn": "wireguard",
+                "hostnames": ["nl9.nordvpn.com"],
+                "wireguard": {
+                    "endpoint_ip": "0.0.0.0",
+                    "endpoint_port": 0,
+                    "public_key": "",
+                },
+            }
+        },
+    }
+
+
+async def test_binder_hot_settings_reports_no_egress_when_ip_stays_empty():
+    from free.ip_registry.adapters.gluetun_control_v2 import (
+        GluetunControlV2Binder,
+    )
+
+    client = _HotClient(ip="")
+    binder = GluetunControlV2Binder(
+        client,
+        station=3,
+        cycle_id="cycle-hot",
+        hot_wait_s=0.05,
+        hot_poll_s=0.01,
+        to_thread=_inline_to_thread,
+    )
+
+    result = await binder.assign(3, "nl9.nordvpn.com", vpn_type="wireguard")
+
+    assert not result.ok
+    assert result.error == "no-egress"

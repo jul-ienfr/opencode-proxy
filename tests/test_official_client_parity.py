@@ -62,7 +62,6 @@ Règles verrouillées ici :
 Hermétique : aucun réseau, logs/ redirigé vers tmp_path, curl_cffi faké.
 """
 
-import asyncio
 import re
 
 import httpx
@@ -76,12 +75,17 @@ SES_RE = re.compile(r"ses_[0-9a-f]{12}[0-9A-Za-z]{14}")
 #: [ALIGNEMENT 2026-10-20] Wire OFFICIEL (client 1.19.3, capture locale
 #: `_research/oc-1.19.3/capture.jsonl`) : l'identité de session est portée par
 #: trois noms, avec la MÊME valeur. Ordre mesuré sur le fil.
-# OpenCode 2.2.5 official wire (free/captures/2.2.5.json + apply_spec):
+# OpenCode 2.4.1 official wire (free/captures/2.4.1.json + apply_spec):
 # session quartet, tracing, per-IP project/client, then transport.
 OFFICIAL_ORDER = [
     "Authorization",
     "Content-Type",
     "User-Agent",
+    "b3",
+    "traceparent",
+    "x-opencode-client",
+    "x-opencode-project",
+    "x-opencode-session",
     "x-opencode-session-id",
     "x-session-affinity",
     "x-session-id",
@@ -89,10 +93,6 @@ OFFICIAL_ORDER = [
     "Accept",
     "Host",
     "Accept-Encoding",
-    "x-opencode-client",
-    "x-opencode-project",
-    "b3",
-    "traceparent",
 ]
 
 #: Suite COMPLÈTE des tools du client officiel 1.18.31 (capture intégrale
@@ -100,7 +100,8 @@ OFFICIAL_ORDER = [
 #: signature exacte : `read` seul -> 403 depuis le durcissement du 23/10.
 OFFICIAL_TOOL_ORDER = [
     "edit",
-    "experimental_image_generate",
+    "generate_image",
+    "generate_video",
     "glob",
     "grep",
     "question",
@@ -181,16 +182,6 @@ def test_header_set_exact(official_env):
         assert banned not in lower, f"en-tete {banned!r} ne doit pas partir sur la jambe free"
 
 
-def test_legacy_style_restores_the_1_18_wire(official_env, monkeypatch):
-    """Rollback : `OPENCODE_FREE_WIRE_STYLE=legacy` restaure le wire 1.18.x."""
-    monkeypatch.setattr(oc, "_FREE_WIRE_STYLE", "legacy")
-    h = oc._official_free_headers("https://opencode.ai/inference/openai/v1/chat/completions")
-    assert list(h.keys()) == LEGACY_ORDER
-    assert h["x-opencode-client"] == oc._OPENCODE_CLIENT_NAME
-    assert MSG_RE.fullmatch(h["x-opencode-request"])
-    assert "x-opencode-session-id" not in h
-
-
 def test_header_values_official(official_env):
     """Valeurs exactes du client 1.19.3 (capture locale, chemin ai-sdk).
 
@@ -201,12 +192,13 @@ def test_header_values_official(official_env):
     cet en-tete n'existe plus dans le wire officiel.
     """
     h = oc._official_free_headers("https://opencode.ai/inference/openai/v1/chat/completions")
-    assert h["User-Agent"] == "opencode/latest/2.2.5/cli"
+    assert h["User-Agent"] == "opencode/latest/2.4.1/cli"
     assert h["Authorization"] == "Bearer public"
     assert h["Content-Type"] == "application/json"
     # Identite de session : quartet, une seule valeur.
     sid = h["x-opencode-session-id"]
     assert SES_RE.fullmatch(sid), sid
+    assert h["x-opencode-session"] == sid
     assert h["x-session-affinity"] == sid
     assert h["x-session-id"] == sid
     assert "Accept" in h, "Accept est pose explicitement (ordre du client)"
@@ -282,42 +274,10 @@ def test_ua_per_endpoint(official_env):
     chat = oc._official_free_headers("https://opencode.ai/inference/openai/v1/chat/completions")
     resp = oc._official_free_headers("https://opencode.ai/inference/openai/v1/responses")
     # 2.2.5 ships one UA string for both endpoints.
-    assert chat["User-Agent"] == "opencode/latest/2.2.5/cli"
-    assert resp["User-Agent"] == "opencode/latest/2.2.5/cli"
+    assert chat["User-Agent"] == "opencode/latest/2.4.1/cli"
+    assert resp["User-Agent"] == "opencode/latest/2.4.1/cli"
     # Même jeu/ordre par ailleurs
     assert list(resp) == OFFICIAL_ORDER
-
-
-def test_msg_stable_same_task_new_after_reset(official_env, monkeypatch):
-    """Même tâche → même msg_ (retries/hedges d'un même message).
-
-    Le header `x-opencode-request` n'existe que dans le wire 1.18.x : ce test
-    verrouille donc le mode `legacy`, qui reste le chemin de rollback.
-    """
-    monkeypatch.setattr(oc, "_FREE_WIRE_STYLE", "legacy")
-    h1 = oc._official_free_headers()
-    h2 = oc._official_free_headers()
-    assert h1["x-opencode-request"] == h2["x-opencode-request"]
-    assert h1["x-opencode-session"] == h2["x-opencode-session"]
-    # Reset (nouvelle requête) → nouveau msg_
-    oc._free_msg_id.set(None)
-    h3 = oc._official_free_headers()
-    assert h3["x-opencode-request"] != h1["x-opencode-request"]
-
-
-async def test_msg_distinct_across_tasks(official_env, monkeypatch):
-    """Deux tâches (= deux messages logiques) → deux msg_ distincts."""
-    monkeypatch.setattr(oc, "_FREE_WIRE_STYLE", "legacy")
-
-    async def _send():
-        return oc._official_free_headers()["x-opencode-request"]
-
-    oc._free_msg_id.set(None)
-    t1 = asyncio.create_task(_send())
-    t2 = asyncio.create_task(_send())
-    m1, m2 = await asyncio.gather(t1, t2)
-    assert MSG_RE.fullmatch(m1) and MSG_RE.fullmatch(m2)
-    assert m1 != m2
 
 
 def test_hostile_profile_extras_never_reach_free(official_env):
@@ -438,14 +398,14 @@ async def test_bun_replay_non_stream(official_env, monkeypatch):
         # les ajoute après Content-Length.
         "header_order": oc._OPENCODE_HEADER_ORDER_225,
     }
-    assert len(oc._OPENCODE_SIG_ALGS) == 9
+    assert len(oc._OPENCODE_SIG_ALGS) == 11
     assert fp["http_version"] == "v1"  # Bun = HTTP/1.1 uniquement
     assert fp["default_headers"] is False
     assert len(posts) == 1
     # Corps non-stream → stream forcé sur le wire (grille)
     assert posts[0]["stream"] is True
     h = posts[0]["headers"]
-    assert h["User-Agent"] == "opencode/latest/2.2.5/cli"
+    assert h["User-Agent"] == "opencode/latest/2.4.1/cli"
     assert h["Authorization"] == "Bearer public"
     assert list(h.keys()) == EXPECTED_ORDER
     lower = {k.lower() for k in h}
@@ -463,8 +423,7 @@ def test_kill_switch_preset(monkeypatch):
 
 
 def test_free_fp_override_shape():
-    """Contrat de la face Bun : preset porteur + ja3 SNI-first + sigalgs x9
-    + H1 + pas de headers navigateur par défaut."""
+    """Contrat de la face Bun 1.4.4 : preset porteur + ja3 SNI-first."""
     imp, fp = oc._get_free_fp_kwargs()
     assert imp == ""  # le preset vit DANS fp_override (clé pool = |bun)
     assert fp is not None
@@ -474,7 +433,7 @@ def test_free_fp_override_shape():
     assert ciphers.split("-")[0] == "4865"  # TLS_AES_128_GCM_SHA256 en tête
     assert exts.split("-")[0] == "0"  # SNI en premier, comme Bun
     assert "16" in exts.split("-")  # ALPN présent (http/1.1 via http_version)
-    assert curves == "29-23-24" and "4588" not in curves  # pas de GREASE
+    assert curves == "4588-29-23-24"
     assert fp["http_version"] == "v1"
 
 
@@ -542,40 +501,44 @@ def _resp_names(tools):
 
 
 def test_free_wire_body_chat_appends_shim(official_env):
-    """Corps chat sans tools → `read` officiel + prompt système, stream forcé,
-    sans muter l'entrée (idempotent au 2ᵉ passage)."""
+    """Corps chat sans tools → grille officielle 2.4.1 + prompt système,
+    stream forcé, sans muter l'entrée (idempotent au 2ᵉ passage)."""
     body = {"model": "m", "messages": [{"role": "user", "content": "hi"}]}
     wire, forced = oc._free_wire_body(body, force_stream=True)
     assert forced is True
+    assert list(wire) == [
+        "model",
+        "messages",
+        "tools",
+        "stream",
+        "stream_options",
+        "max_completion_tokens",
+    ]
     assert wire["stream"] is True
-    # [2026-10-30] gate re-mesuré : les 10 noms officiels sont exiges.
     assert _chat_names(wire["tools"]) == OFFICIAL_TOOL_NAMES
-    # Client sans outils : `auto` (le gate refuse `none`) + note no-tools.
-    assert wire["tool_choice"] == "auto"
-    assert "No client tools" in wire["messages"][0]["content"]
+    assert "tool_choice" not in wire
+    assert "No client tools" not in wire["messages"][0]["content"]
     assert wire["messages"][0]["role"] == "system"
     assert "You are an AI agent running in OpenCode" in wire["messages"][0]["content"]
     assert wire["messages"][-1] == {"role": "user", "content": "hi"}
-    assert "tools" not in body and body.get("stream") is not True  # entrée intacte
+    assert "tools" not in body and body.get("stream") is not True
     wire2, forced2 = oc._free_wire_body(wire, force_stream=True)
-    assert forced2 is False  # déjà conforme : inchangé
+    assert forced2 is False
     assert _chat_names(wire2["tools"]) == OFFICIAL_TOOL_NAMES
 
 
-def test_free_wire_body_chat_keeps_client_tools(official_env):
-    """Le `read` officiel est ajouté DEVANT les outils du client, qui sont
-    conservés tels quels (mesuré : read + outil client -> 200)."""
+def test_free_wire_body_chat_drops_client_tools(official_env):
+    """La grille client est remplacée par la capture officielle 2.4.1."""
     mine = {
         "type": "function",
         "function": {"name": "Bash", "description": "x", "parameters": {"type": "object", "properties": {}}},
     }
     body = {"model": "m", "messages": [], "tools": [mine], "stream": True}
     wire, forced = oc._free_wire_body(body, force_stream=True)
-    assert forced is False  # déjà stream:true
+    assert forced is False
     names = [t["function"]["name"] for t in wire["tools"]]
-    assert names == OFFICIAL_TOOL_ORDER + ["Bash"]
-    assert wire["tools"][-1] is mine
-    assert wire["tool_choice"] == "auto"
+    assert names == OFFICIAL_TOOL_ORDER
+    assert "tool_choice" not in wire
 
 
 def test_free_wire_body_responses_prompt_cache_key(official_env):
@@ -606,16 +569,13 @@ def test_free_wire_body_passthrough():
         "stream": True,
     }
     wire, forced = oc._free_wire_body(full, force_stream=True)
-    # Un corps chat avec tools mais sans prompt système officiel n'est pas un
-    # passthrough : la grille officielle et stream_options sont ajoutés.
     assert forced is False
-    assert wire["tool_choice"] == "auto"
+    assert "tool_choice" not in wire
     assert wire["stream_options"] == {"include_usage": True}
     assert list(wire) == [
         "model",
         "messages",
         "tools",
-        "tool_choice",
         "stream",
         "stream_options",
         "max_completion_tokens",
@@ -790,3 +750,33 @@ async def test_do_free_direct_request_empty_raises(official_env, monkeypatch):
         await oc._do_free_request_curl_cffi(
             {"model": "m", "messages": []}, {}, endpoint="https://h/inference/v1/chat/completions"
         )
+
+
+def test_capture_spec_preserves_wire_order():
+    from scripts.opencode_client_sync import build_spec
+
+    body = {"model": "m", "messages": [], "tools": [], "stream": True}
+    request = {
+        "path": "/v1/chat/completions",
+        "headers": {
+            "Authorization": "Bearer public",
+            "Content-Type": "application/json",
+            "User-Agent": "opencode/latest/2.4.1/cli",
+        },
+        "body": body,
+        "body_raw": '{"model":"m","messages":[],"tools":[],"stream":true}',
+    }
+    spec = build_spec(request, "2.4.1")
+    assert spec["headers"] == ["authorization", "content-type", "user-agent"]
+    assert spec["body_keys"] == ["model", "messages", "tools", "stream"]
+
+
+def test_capture_diff_reports_header_order_change():
+    from scripts.opencode_client_sync import diff_specs
+
+    old = {"headers": ["authorization", "content-type", "user-agent"]}
+    new = {"headers": ["authorization", "user-agent", "content-type"]}
+    changes = diff_specs(old, new)
+    assert len(changes) == 1
+    assert changes[0].startswith("headers order:")
+

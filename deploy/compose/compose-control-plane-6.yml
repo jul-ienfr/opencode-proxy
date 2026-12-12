@@ -8,19 +8,36 @@ services:
       CONTROL_PLANE_ENABLED: "true"
       CONTROL_STATE_DIR: /gluetun/control-state
       CONTROL_STATE_MODE: env
-      HEALTH_TARGET_ADDRESSES: 1.1.1.1:443,1.0.0.1:443
-      CONTROL_EGRESS_SOURCES: http:cloudflare,http:ipify,http:ifconfig,http:icanhazip,publicip:internal
+      CONTROL_EGRESS_SOURCES: http:cloudflare,http:ipify,publicip:internal
       CONTROL_EGRESS_SOURCE_TIMEOUT_MS: "5000"
-      # A switch tears the tunnel down; long source backoff would outlive the
-      # reconnect and make the post-switch verification fail on stale backoff.
-      CONTROL_EGRESS_SOURCE_BACKOFF_MS: "1000"
-      CONTROL_EGRESS_SOURCE_BACKOFF_MAX_MS: "5000"
-      # Bound DNS ladder cooldowns so a switch cannot leave the station
-      # fail-closed for minutes when its first queries race the handshake.
       TRANSPORT_ATTEMPT_TIMEOUT_S: "100"
-      TRANSPORT_ATTEMPT_TIMEOUT_TCP_S: "100"
-      TRANSPORT_MAX_ATTEMPTS: "1"
-      TRANSPORT_MAX_CYCLES: "1"
-      DNS_LADDER: doh,plain,dot
-      DNS_HEALTH_COOLDOWN_MS: "2000"
-      DNS_HEALTH_COOLDOWN_MAX_MS: "15000"
+      TRANSPORT_MAX_ATTEMPTS: "2"
+      TRANSPORT_MAX_CYCLES: "2"
+      WIREGUARD_IMPLEMENTATION: userspace
+      SERVER_VALIDATION_ALLOW_UNKNOWN: "on"
+      HEALTH_VPN_DURATION_INITIAL: "600s"
+      HEALTH_SMALL_CHECK_TYPE: "icmp"
+      HEALTH_ICMP_TARGET_IPS: "1.1.1.1,8.8.8.8"
+      DNS_UPSTREAM_RESOLVER_TYPE: "dot"
+
+      # [2026-12-11] Chaîne DNS de secours : DoH multi-fournisseurs, puis DoT
+      # multi-fournisseurs, puis DNS plain multi-adresses. Un fournisseur muet
+      # est mis en quarantaine et le suivant est essayé ; si tout l'échelle
+      # échoue, DNS_FAIL_CLOSED=false retombe sur le résolveur amont au lieu
+      # de couper le tunnel. HEALTH_RESTART_VPN=off : un échec DNS ne
+      # redémarre plus le VPN en boucle.
+      DNS_LADDER: "doh,dot,plain"
+      DNS_TIER_PROVIDERS_DOT: "cloudflare,google,quad9,opendns"
+      DNS_TIER_PROVIDERS_DOH: "cloudflare,google,quad9,opendns"
+      DNS_TIER_ADDRESSES_PLAIN: "103.86.96.100:53,103.86.99.100:53,1.1.1.1:53,1.0.0.1:53,8.8.8.8:53,8.8.4.4:53,9.9.9.9:53,149.112.112.112:53,208.67.222.222:53,208.67.220.220:53"
+      DNS_UPSTREAM_RESOLVERS: "cloudflare,google,quad9,opendns"
+      DNS_UPSTREAM_PLAIN_ADDRESSES: "103.86.96.100:53,103.86.99.100:53,1.1.1.1:53,1.0.0.1:53,8.8.8.8:53,8.8.4.4:53,9.9.9.9:53,149.112.112.112:53,208.67.222.222:53,208.67.220.220:53"
+      DNS_FAIL_CLOSED: "false"
+      HEALTH_RESTART_VPN: "off"
+      WIREGUARD_MTU: "1280"
+      DNS_TIER_TIMEOUT_MS: "2000"
+      DNS_TIER_ATTEMPTS: "1"
+      DNS_HEALTH_FAILURES: "3"
+      DNS_HEALTH_SUCCESSES: "2"
+      DNS_HEALTH_COOLDOWN_MS: "5000"
+      DNS_HEALTH_COOLDOWN_MAX_MS: "60000"

@@ -4,7 +4,6 @@ Protocol mapping — OpenAI→Anthropic, requête/ réponse Anthropic, signature
 Découpe de app.protocol.mapping (T213).
 """
 
-import copy
 import hashlib
 import json
 import re
@@ -19,17 +18,30 @@ from typing import Any
 # proxy 5-10x plus lent sans aucun signal.
 import orjson as _orjson  # type: ignore
 
-from config import CACHE_MIN_PROMPT_SIZE, yaml_get
 
 # [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).
 # ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même
 # réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),
 # aucun risque de cycle ``config/*``.
 from config.effort_policy import resolve_effort as _resolve_effort
-from config.limits import clamp_output_token_limit as _clamp_output_token_limit
 from dashboard.display import debug as _debug
-from dashboard.display import log as _log
 
+from .mapping_io import (
+    _apply_anthropic_effort,
+    _extract_text,
+    _normalize_tool_schema,
+    _set_output_token_limit,
+    _tool_id_or_stable,
+    _usage_int,
+    anthropic_usage_from_openai,
+)
+from .mapping_relay import _relay_anthropic_optional_fields
+from .mapping_tools import (
+    _PARITY_DISABLED,
+    filter_empty_anthropic_messages,
+    restore_tool_name,
+    scrub_claude_tool_id,
+)
 from .tool_aliases import adapt_tool_call, dropped_tool_call_text, tool_call_supported
 
 _cfg_settings: Any

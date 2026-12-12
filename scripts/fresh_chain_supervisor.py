@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Supervise the fresh-IP chains for every station.
 
 Each broken station gets its own chain (shared catalog, exclusive hostname
@@ -42,8 +42,60 @@ from free.ip_registry.adapters.egress import host_public_ip  # noqa: E402
 from free.ip_registry.config import load_registry_config  # noqa: E402
 from free.qualification.supervisor_bridge import qualification_tick  # noqa: E402
 from free.repair_queue import RepairQueue  # noqa: E402
+from scripts.warm_pool_gate import (  # noqa: E402,F401
+    WARM_POOL_MIN_DEFAULT,
+    _consume_warm_pool_before_qualification,
+    _qualification_due,
+    _warm_pool_min,
+    _warm_pool_pick,
+)
 
 INTERVAL_S = 20.0
+# Give the proxy listener time to bind during container startup, not on every poll.
+SOCKS_STARTUP_GRACE_S = 120.0
+NETWORK_REPAIR_COOLDOWN_S = 900.0
+# Keep sampling the catalog even when fresh IPs already 429 or when every
+# configured probe bucket is exhausted on the current IP: the upstream quota
+# is per egress IP, so another NordVPN host is a fresh bucket and only a real
+# 200 proves whether it works. Waiting for a reset parks all six stations on
+# burned IPs while hundreds of untested hosts sit idle. The scan stays
+# in-place (control-plane switch, no Docker recreate) and paced by the chain
+# failure cooldown plus _CHAIN_REPAIR_GRACE_S, so it cannot storm AUTH.
+QUOTA_SCAN_INTERVAL_S = 60.0
+
+
+def _quota_scan_eligible(
+    sid: int,
+    *,
+    quota_wait: set[int] | None,
+    scanning: set[int],
+    settling: set[int],
+    auth_stopped: set[int],
+    running: dict[int, bool],
+    quota_scan_at: dict[int, float],
+    now: float,
+) -> bool:
+    """True when a quota-blocked station may sample the next catalog host.
+
+    The upstream refusal is scoped to the station current egress IP (or
+    fresh IPs already refused); another NordVPN host is a fresh bucket, so a
+    429 or reset must never park the station while untested hosts remain. The
+    only holds are a live chain, a settling tunnel, an AUTH stop, an
+    in-flight proactive refresh, or the scan cadence itself.
+    """
+
+    return bool(
+        quota_wait is not None
+        and sid in quota_wait
+        and sid not in scanning
+        and sid not in settling
+        and sid not in auth_stopped
+        and not running.get(sid)
+        and float(now) - float(quota_scan_at.get(sid, 0.0) or 0.0)
+        >= QUOTA_SCAN_INTERVAL_S
+    )
+
+
 PROXY_API = "http://127.0.0.1:4000"
 _HEALTH_PROBE_INFLIGHT = False
 HEALTH_GRACE_S = 600.0
@@ -435,6 +487,7 @@ def _start_chain(
     max_candidates: int = 20,
     models: str = "",
     transport: str = "wireguard",
+    in_place_only: bool = False,
 ) -> None:
     _kill_station_chains(station)
     log_path = ROOT / "logs" / f"fresh_chain_{station}.log"
@@ -461,6 +514,14 @@ def _start_chain(
         command.extend(["--transport", transport])
     if models:
         command.extend(["--models", models])
+    if in_place_only:
+        command.append("--in-place-only")
+        # [2026-12-11] Le mode legacy contournait le job de switch du fork
+        # (`POST /v1/vpn/switch`) : simple PUT de réglages, sans redémarrage
+        # vérifié du tunnel. Résultat mesuré : le tunnel ne revenait pas, le
+        # DNS pointait encore vers eth0 (bloqué par le pare-feu) et chaque
+        # candidat était rejeté en boucle. On garde l'interdiction de recréer
+        # le conteneur, mais la bascule passe par le control plane du fork.
     proc = subprocess.Popen(
         command,
         cwd=str(ROOT),
@@ -634,7 +695,10 @@ def _manager_repair_enabled() -> bool:
     10-minute one.
     """
 
-    repair = _live_ip_rotation().get("station_repair")
+    live = _live_ip_rotation()
+    if str(live.get("repair_owner") or "").strip().lower() == "supervisor":
+        return False
+    repair = live.get("station_repair")
     if isinstance(repair, dict) and "enabled" in repair:
         return bool(repair.get("enabled"))
     try:
@@ -646,35 +710,43 @@ def _manager_repair_enabled() -> bool:
 def _preferred_transport(
     station: dict, configured: str, fallback: str = "wireguard"
 ) -> str:
-    """Use WireGuard when OpenVPN is stuck in AUTH throttling.
+    """Choisit la boucle de transports d'une station à réparer.
 
-    AUTH_FAILED is a credential/rate limit on the OpenVPN path; rebinding the
-    same hostname over WireGuard avoids it without touching the request layer.
+    [2026-11-30] Une station doit pouvoir utiliser **WireGuard ET OpenVPN**.
+    Dès qu'un transport est en échec avéré (AUTH_FAILED, tunnel mort,
+    `control-no-egress`), on repart en ``auto`` : la chaîne essaie l'ordre
+    configuré (WireGuard → OpenVPN UDP → OpenVPN TCP) au lieu de rester
+    bloquée sur le transport fautif. Le forçage d'un transport unique reste
+    possible via ``_TRANSPORT_OVERRIDE``.
     """
 
     configured = str(configured or "wireguard").strip() or "wireguard"
     fallback = str(fallback or "").strip()
     if configured == "auto":
-        # [contrat test_station_allocator_supervisor] `auto` garde la boucle
-        # tri-stack même sur une station auth-throttled. Le forçage WireGuard
-        # se fait au niveau du spawn/claim (`--transport wireguard`), pas ici.
         return "auto"
-    if not fallback or configured == fallback:
-        return configured
-    if not configured.startswith("openvpn"):
-        return configured
-    # The manager may already have flipped this station to WireGuard (manual
-    # or automatic AUTH recovery). Rebuilding it as OpenVPN would undo that
-    # and fail with no-egress, so the live effective stack wins.
     vpn = station.get("vpn") if isinstance(station.get("vpn"), dict) else {}
     effective = str(
         vpn.get("stack_effective") or vpn.get("assigned_stack") or ""
     ).strip().lower()
-    if effective == "wireguard":
-        return fallback
     health = station.get("health") if isinstance(station.get("health"), dict) else {}
     text = f"{health.get('cause') or ''} {health.get('last_error') or ''}".lower()
-    if "auth" in text or "credential" in text:
+    egress_state = str(
+        station.get("egress_state") or vpn.get("egress_state") or ""
+    ).strip().lower()
+    # OpenVPN auth/credential failure: walk all transports, WireGuard first.
+    if configured.startswith("openvpn") and ("auth" in text or "credential" in text):
+        return "auto"
+    # WireGuard tunnel/egress failure: OpenVPN must get a chance too.
+    if configured == "wireguard" and (
+        "tunnel" in text
+        or "egress" in text
+        or "no-egress" in text
+        or egress_state in ("tunnel_down", "tunnel_up_socks_down")
+    ):
+        return "auto"
+    if effective == "wireguard" and fallback:
+        # Le manager a déjà basculé la station en WireGuard : ne pas la
+        # reconstruire en OpenVPN, cela déferait la récupération en cours.
         return fallback
     return configured
 
@@ -1010,7 +1082,7 @@ def _remove_extra_stations() -> None:
             continue
 
 
-def _docker_health(container: str) -> str:
+def _docker_health(container: str) -> tuple[str, float | None]:
     try:
         proc = subprocess.run(
             [
@@ -1018,7 +1090,7 @@ def _docker_health(container: str) -> str:
                 "inspect",
                 "--format",
                 "{{if .State.Health}}{{.State.Health.Status}}"
-                "{{else}}none{{end}}",
+                "{{else}}none{{end}} {{.State.StartedAt}}",
                 container,
             ],
             capture_output=True,
@@ -1026,11 +1098,16 @@ def _docker_health(container: str) -> str:
             timeout=5,
             creationflags=_NO_WINDOW,
         )
-    except Exception:
-        return "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown", None
     if proc.returncode != 0:
-        return "unknown"
-    return str(proc.stdout or "").strip() or "unknown"
+        return "unknown", None
+    health, _, started_at = proc.stdout.strip().partition(" ")
+    try:
+        started = datetime.fromisoformat(started_at)
+        return health, started.timestamp() if started.tzinfo else None
+    except (ValueError, OverflowError, OSError):
+        return health or "unknown", None
 
 
 def _socks_port_open(station: dict) -> bool:
@@ -1051,27 +1128,92 @@ def _socks_port_open(station: dict) -> bool:
         return False
 
 
-def _station_settling(station: dict) -> bool:
-    """True while the container or its SOCKS listener is still coming up.
-
-    A station that is ``starting`` (or whose proxy port refuses connections)
-    cannot answer a probe yet; rotating it only destroys a tunnel that is still
-    settling. It is not an incident and must not be repaired.
-    """
-
+def _station_settling(station: dict, *, now: float | None = None) -> bool:
+    """Defer ordinary recovery only during this container's startup window."""
     container = _station_container(station)
     if not container:
         return False
-    health_state = _docker_health(container)
-    if health_state == "starting":
-        # Still installing routes: a probe here is noise, not a verdict.
+    health_state, started_at = _docker_health(container)
+    if health_state not in ("starting", "healthy") or started_at is None:
+        return False
+    age = (time.time() if now is None else now) - started_at
+    if not 0 <= age < SOCKS_STARTUP_GRACE_S:
+        return False
+    return health_state == "starting" or not _socks_port_open(station)
+
+
+def _repair_requested(station: dict) -> bool:
+    vpn = station.get("vpn")
+    return not isinstance(vpn, dict) or (
+        vpn.get("enabled") is not False and vpn.get("desired_connected") is not False
+    )
+
+
+def _network_repair_needed(station: dict) -> bool:
+    """Only a positive data-plane failure merits an in-place VPN restart."""
+    if not _repair_requested(station) or station.get("routable") or station.get("client_usable"):
+        return False
+    vpn = station.get("vpn") if isinstance(station.get("vpn"), dict) else {}
+    health = station.get("health") if isinstance(station.get("health"), dict) else {}
+    if health.get("state") == "settling" or vpn.get("auth_failed") or _station_hopeless(station):
+        return False
+    for key in ("auth_cool_remaining_s", "auth_park_remaining_s"):
+        try:
+            if float(vpn.get(key) or 0.0) > 0:
+                return False
+        except (TypeError, ValueError):
+            return False
+    # Docker StartedAt, not a stale "starting" label, bounds the grace.
+    egress = station.get("egress_state") or vpn.get("egress_state")
+    return egress in ("tunnel_down", "tunnel_up_socks_down")
+
+
+def _repair_in_place(
+    stations: dict[int, dict], scope: list[int], held: set[int], running: dict[int, bool],
+    last_attempts: dict[int, float], *, now: float,
+) -> None:
+    sid = _network_repair_candidate(stations, scope, held, running, last_attempts, now=now)
+    if sid is None:
+        return
+    ok = _docker_action("restart", _station_container(stations[sid]))
+    last_attempts[sid] = time.time()
+    log(f"station {sid} in-place network restart: {'ok' if ok else 'failed'}")
+    event("network_restart", station=sid, ok=ok)
+
+
+def _network_repair_candidate(
+    stations: dict[int, dict], scope: list[int], settling: set[int],
+    running: dict[int, bool], last_attempts: dict[int, float], *, now: float,
+) -> int | None:
+    """Pick at most one station, giving an untried station priority."""
+    candidates = (
+        sid for sid in scope
+        if sid in stations
+        and sid not in settling
+        and not running.get(sid)
+        and now - last_attempts.get(sid, float("-inf")) >= NETWORK_REPAIR_COOLDOWN_S
+        and _network_repair_needed(stations[sid])
+        and _station_container(stations[sid])
+    )
+    return min(
+        candidates,
+        key=lambda sid: (last_attempts.get(sid, float("-inf")), sid),
+        default=None,
+    )
+
+
+def _quota_wait_for_model(station: dict, free_health: dict, model: str = "") -> bool:
+    """A known exhausted bucket is a wait, never a reason to rebind."""
+    reported_model = str(station.get("model") or "")
+    reasons = (station.get("non_routable_reason"), station.get("client_usable_reason"))
+    if "quota=daily-bucket-exhausted" in reasons and (
+        not model or not reported_model or model == reported_model
+    ):
         return True
-    if health_state == "healthy":
-        return not _socks_port_open(station)
-    # ``unhealthy`` is a hard failure: the tunnel or proxy is down and only a
-    # repair can bring it back. Treating it as settling left every station
-    # unrepaired with no chain running.
-    return False
+    target_model = model or reported_model
+    return _ledger_ip_exhausted(
+        free_health, station.get("current_ip") or "", [target_model] if target_model else None
+    )
 
 
 def _needs_chain(station: dict) -> bool:
@@ -1127,15 +1269,11 @@ def _needs_chain(station: dict) -> bool:
             return False
     if not str(station.get("current_ip") or "").strip():
         return True
-    if (
-        station.get("station_usable") or station.get("model_usable")
-    ) and _station_has_model_proof(station):
+    station_usable = station.get("station_usable", station.get("model_usable"))
+    if station_usable and _station_has_model_proof(station):
         return False
-    # [2026-11-03] Operator policy: an unusable station is an unusable IP.
-    # Change it, whatever the reason or the tunnel state. The only exception
-    # (auth/credentials) is handled by the parked branch above; no IP change
-    # can fix it. This removes the old "proven IP" protection that kept
-    # stations connected on a dead daily bucket for hours.
+    # The caller separately excludes quota waits and gives a confirmed network
+    # failure its in-place restart before launching a chain.
     return True
 
 
@@ -1267,7 +1405,6 @@ def _best_resume_station(
 
 
 _LAST_RESERVE_COUNT = -1
-
 
 def _refresh_warm_pool(
     stations: dict[int, dict], now: float, *, host_ip: str = ""
@@ -1626,6 +1763,44 @@ def _ledger_reset_at(free_health: dict) -> float:
     return min(candidates) if candidates else 0.0
 
 
+def _fresh_ip_quota_blocked(
+    free_health: dict, *, now: float | None = None
+) -> tuple[bool, float]:
+    """True when fresh egress IPs are already 429 until a far reset.
+
+    Each rotation records the fresh IP's quota verdict in the ledger. When
+    those bets only produce another 429 whose reset is hours away, the
+    refusal is not per-IP and spending more candidates cannot create quota.
+    """
+    ts = time.time() if now is None else float(now)
+    ledger = (free_health or {}).get("quota_ledger") or {}
+    resets: list[float] = []
+    try:
+        earliest = float(ledger.get("earliest_reset_at") or 0.0)
+    except (TypeError, ValueError):
+        earliest = 0.0
+    if earliest > ts:
+        resets.append(earliest)
+    recent: list[float] = []
+    for bucket in ledger.get("buckets") or []:
+        if not isinstance(bucket, dict) or not bucket.get("exhausted"):
+            continue
+        try:
+            reset = float(bucket.get("reset_at") or 0.0)
+            last_seen = float(bucket.get("last_seen") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if reset <= ts:
+            continue
+        resets.append(reset)
+        if last_seen >= ts - 600.0:
+            recent.append(reset)
+    # A fresh 429 restarts the refusal window: the newest reset is the truth,
+    # not the earliest one still pending from an older probe.
+    reset = max(recent or resets) if (recent or resets) else 0.0
+    return reset > ts + 600.0, reset
+
+
 def _station_primary_available(
     station: dict, free_health: dict, model: str
 ) -> bool:
@@ -1742,6 +1917,24 @@ def _proven_quota_station(station: dict, proven_ips: set[str]) -> bool:
     return str(station.get("vpn_status") or "") in ("connected", "degraded")
 
 
+def _quota_scan_must_skip(
+    station: dict, winner: dict | None, proven_ips: set[str]
+) -> bool:
+    """A station that serves must never be rebound by the quota scan.
+
+    User rule (2026-12-11): once an IP is usable, it stays on the station that
+    proved it. The quota scan used to re-add a serving station to ``broken``
+    after the winner-protection filter and rebind it in place, which threw away
+    a proven bucket as soon as one probe model returned 429.
+    """
+
+    if not bool(station.get("model_usable")):
+        return False
+    if _winner_protected(station, winner):
+        return True
+    return _proven_quota_station(station, proven_ips)
+
+
 def _ip_shared_with_other(stations: dict[int, dict], sid: int, ip: str) -> bool:
     """True when another station currently owns the same egress IP."""
 
@@ -1823,12 +2016,7 @@ def _winner_cooldown_applies(
 def _station_exhausted(
     station: dict, free_health: dict, probe_models: list[str]
 ) -> bool:
-    """True when every configured probe bucket is dead on the current IP.
-
-    One draining model is normal and must not rotate the IP.  All probe buckets
-    non-selectable means the egress itself is burned, so a fresh hostname is
-    required even though the tunnel is technically up.
-    """
+    """True when all configured model probes must wait on the current IP."""
 
     try:
         sid = int(station.get("station") or 0)
@@ -1919,28 +2107,34 @@ def _kill_station_chains(station: int) -> None:
 
 def _stop_chain(
     station: int, transport: str = "wireguard", *, reason: str = "station settled"
-) -> None:
+) -> bool:
+    """Release the slot only after the chain has actually exited."""
     path, pid = _lock_state(station, transport)
     if not pid or not _pid_alive(pid, "fresh_chain.py"):
-        return
+        return True
     try:
         if os.name == "nt":
             subprocess.run(
-                ["taskkill", "/PID", str(pid), "/F"],
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
                 capture_output=True,
                 timeout=60,
                 creationflags=_NO_WINDOW,
             )
         else:
             os.kill(pid, 15)
-        log(f"station {station} chain stopped ({reason})")
-        event("chain_stopped", station=station, pid=pid)
     except Exception as exc:
         log(f"station {station} chain stop failed: {type(exc).__name__}: {exc}")
-    try:
-        path.unlink()
-    except Exception:
-        pass
+        return False
+    if _pid_alive(pid, "fresh_chain.py"):
+        return False
+    log(f"station {station} chain stopped ({reason})")
+    event("chain_stopped", station=station, pid=pid)
+    if _lock_state(station, transport)[1] == pid:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    return True
 
 
 def _set_env(key: str, value: str) -> None:
@@ -2059,8 +2253,9 @@ def _supervise() -> None:
     pinned_winner: dict[int, str] = {}
     winner_at: dict[int, float] = {}
     protected_logged: set[int] = set()
-    refresh_at: dict[int, float] = {}
-    refresh_pending: set[int] = set()
+    last_network_attempt: dict[int, float] = {}
+    quota_scan_at: dict[int, float] = {}
+    quota_scan_pending: set[int] = set()
     last_failed_at: dict[int, float] = {}
     healthy_since: dict[int, float] = {}
     previous_running: dict[int, bool] = {}
@@ -2077,6 +2272,10 @@ def _supervise() -> None:
     last_auth_log = 0.0
     last_chain_started_at = 0.0
     last_code_reload_at: dict[int, float] = {}
+    refresh_at: dict[int, float] = {}
+    refresh_pending: set[int] = set()
+    quota_block_logged_until = 0.0
+    held_logged: dict[int, tuple] = {}
     auth_backoff_until: dict[int, float] = {}
     auth_backoff_s: dict[int, float] = {}
     auth_seen: dict[int, int] = {}
@@ -2225,15 +2424,15 @@ def _supervise() -> None:
                 WINNER_PROTECT_S,
                 float(alloc.get("winner_protect_s", WINNER_PROTECT_S) or WINNER_PROTECT_S),
             )
-            refresh_enabled = bool(alloc.get("refresh_when_exhausted", True))
-            refresh_cooldown = max(
-                15.0, float(alloc.get("refresh_cooldown_s", 900) or 900)
-            )
             winner_grace = max(
                 0.0, float(alloc.get("winner_grace_s", 20) or 20)
             )
             failure_cooldown = max(
                 0.0, float(alloc.get("failure_cooldown_s", 300) or 300)
+            )
+            refresh_enabled = bool(alloc.get("refresh_when_exhausted", True))
+            refresh_cooldown = max(
+                15.0, float(alloc.get("refresh_cooldown_s", 900) or 900)
             )
             g_window = max(
                 30.0, float(alloc.get("global_429_window_s", 600) or 600)
@@ -2367,7 +2566,7 @@ def _supervise() -> None:
             settling = {
                 sid
                 for sid, station in stations.items()
-                if _station_settling(station)
+                if sid in scope and _repair_requested(station) and _station_settling(station)
             }
             for sid in settling:
                 health = stations[sid].setdefault("health", {})
@@ -2384,10 +2583,9 @@ def _supervise() -> None:
                     stations.get(sid, {}), free_health, probe_model_list
                 )
             }
+            unmeasurable_logged.intersection_update(unmeasurable)
             for sid in unmeasurable:
-                health = stations[sid].setdefault("health", {})
-                if isinstance(health, dict):
-                    health["state"] = "unmeasurable"
+                # Keep the actual health state (including an AUTH park).
                 if sid not in unmeasurable_logged:
                     unmeasurable_logged.add(sid)
                     log(
@@ -2506,12 +2704,18 @@ def _supervise() -> None:
             elif not global_pause_enabled and exhaustion_due and now - last_exhausted_alert_at >= ex_pause:
                 last_exhausted_alert_at = now
                 log(f"{total_429} 429, aucune station usable — no global pause (per-station)")
+            quota_wait = unmeasurable | {
+                sid for sid in scope
+                if _quota_wait_for_model(stations.get(sid, {}), free_health)
+            }
             broken = [
                 sid
                 for sid in scope
-                if sid not in settling
-                and sid not in unmeasurable
-                and _needs_chain(stations.get(sid, {}))
+                if sid in stations
+                and sid not in settling
+                and sid not in quota_wait
+                and _repair_requested(stations[sid])
+                and _needs_chain(stations[sid])
                 and now - _LAST_CHAIN_AT.get(sid, 0.0)
                 >= _CHAIN_REPAIR_GRACE_S
             ]
@@ -2524,7 +2728,24 @@ def _supervise() -> None:
                         continue
                     if sid not in scope:
                         continue
-                    if sid in settling or sid in unmeasurable:
+                    if sid not in stations or not _repair_requested(stations[sid]):
+                        continue
+                    if sid in settling:
+                        continue
+                    # A pool quota-429 is an explicit request for a fresh IP;
+                    # the generic quota wait must not swallow it. A fresh-IP
+                    # 429 refusal is scoped to the egress already tried, not
+                    # to the whole catalog: the next NordVPN host is a fresh
+                    # bucket, so an explicit quota-429 request always joins
+                    # the repair lane (in_place_only while fresh-blocked)
+                    # instead of being dropped to wait for a reset.
+                    if request.get("reason") == "quota-429":
+                        pass
+                    elif sid in quota_wait or _quota_wait_for_model(
+                        stations[sid],
+                        free_health,
+                        str(request.get("model") or ""),
+                    ):
                         continue
                     # [P0 2026-11-10] Demande déjà satisfaite : le modèle
                     # demandé est usable sur cette station. Sans ce garde,
@@ -2552,10 +2773,16 @@ def _supervise() -> None:
                         now - _LAST_CHAIN_AT.get(sid, 0.0)
                         < _CHAIN_REPAIR_GRACE_S
                     ):
-                        log(
-                            f"station {sid} repair held "
-                            f"({int(_CHAIN_REPAIR_GRACE_S)}s chain grace)"
-                        )
+                        # [optim 2026-12-10] Une ligne par chaîne, pas toutes les
+                        # 6 s : ce spam représentait l'essentiel des 5 Mo de log
+                        # sans apporter d'information (même état, même grace).
+                        _held_key = (sid, round(_LAST_CHAIN_AT.get(sid, 0.0), 3))
+                        if held_logged.get(sid) != _held_key:
+                            held_logged[sid] = _held_key
+                            log(
+                                f"station {sid} repair held "
+                                f"({int(_CHAIN_REPAIR_GRACE_S)}s chain grace)"
+                            )
                         continue
                     forced.add(sid)
                     if sid not in broken:
@@ -2640,7 +2867,7 @@ def _supervise() -> None:
             def _rank(sid: int) -> int:
                 return _need_rank(stations.get(sid, {}))
 
-            broken.sort(key=lambda sid: (_rank(sid), sid))
+            broken.sort(key=lambda sid: (_LAST_CHAIN_AT.get(sid, 0.0), _rank(sid), sid))
             running: dict[int, bool] = {}
             running_transport: dict[int, str] = {}
             for sid in scope:
@@ -2654,24 +2881,12 @@ def _supervise() -> None:
                     )
                     _stop_chain(sid, transport, reason="global AUTH pause")
                     alive = False
-                _cool_ip = str(
-                    stations.get(sid, {}).get("current_ip") or ""
-                ).strip()
-                if (
-                    alive
-                    and _cool_ip
-                    and sid in unmeasurable
-                    and sid not in refresh_pending
-                ):
-                    # The IP's bucket is empty until its reset_at. Probing or
-                    # rotating now only extends the 429; wait for the refill.
-                    # A refresh is exempt: it rebinds to another hostname, so
-                    # the cooling IP is replaced, not re-tested.
-                    log(
-                        f"station {sid} chain stopped (quota reset pending)"
-                    )
-                    _stop_chain(sid, transport, reason="quota reset pending")
-                    alive = False
+                # A quota-exhausted current IP never stops a live chain any
+                # more: the chain is exactly the mechanism that samples the
+                # next catalog host (a fresh bucket). Quota state only
+                # forces in_place_only at launch (see _start_chain below);
+                # killing the sampler to wait for a reset was the park that
+                # left all six stations idle on burned IPs (live 19:23Z).
                 if alive and _chain_code_stale(path):
                     elapsed = time.time() - last_code_reload_at.get(sid, 0.0)
                     if elapsed < MAX_CHAIN_AGE_S:
@@ -2685,9 +2900,9 @@ def _supervise() -> None:
                             f"station {sid} chain predates a chain-code update "
                             "- reloading"
                         )
-                        _stop_chain(sid, transport, reason="code reload")
-                        last_code_reload_at[sid] = time.time()
-                        alive = False
+                        alive = not _stop_chain(sid, transport, reason="code reload")
+                        if not alive:
+                            last_code_reload_at[sid] = time.time()
                 # [P0 2026-11-11] Une chaîne qui n'a rien trouvé depuis 20 min
                 # monopolise un slot : on la coupe pour rendre la main aux
                 # stations down qui attendent. Le compteur d'échecs et le
@@ -2697,14 +2912,95 @@ def _supervise() -> None:
                         f"station {sid} chain exceeded {int(MAX_CHAIN_AGE_S)}s "
                         "— releasing repair slot"
                     )
-                    _stop_chain(
+                    alive = not _stop_chain(
                         sid,
                         transport,
                         reason=f"max age {int(MAX_CHAIN_AGE_S)}s",
                     )
-                    alive = False
                 running[sid] = alive
                 running_transport[sid] = transport
+            # A scan flag without a live chain (code reload, crash, early
+            # exit) must not block the next scan: it only exempts a station
+            # while its chain actually runs.
+            refresh_pending.intersection_update(
+                {sid for sid, alive in running.items() if alive}
+            )
+            quota_scan_pending.intersection_update(
+                {sid for sid, alive in running.items() if alive}
+            )
+
+            # A quota-exhausted IP gets a fresh one, one station per cycle.
+            # The free leg is per-IP quota: a new VPN session is a fresh daily
+            # bucket. An IP that currently serves a client is never rotated.
+            fresh_blocked, blocked_reset = _fresh_ip_quota_blocked(
+                free_health, now=time.time()
+            )
+            if fresh_blocked and blocked_reset != quota_block_logged_until:
+                quota_block_logged_until = blocked_reset
+                # Diagnostic only now: fresh-IP 429s mean the tried range is
+                # refused, not that the catalog is exhausted. The in-place
+                # quota scan below keeps sampling other hosts; only a real
+                # 200 proves a host works.
+                log(
+                    "quota: fresh IPs already 429 — catalog scan continues "
+                    "(next reset "
+                    + time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(blocked_reset))
+                    + ")"
+                )
+            if refresh_enabled and probe_model_list:
+                live_reserved = {
+                    str(st.get("current_ip") or "").strip()
+                    for st in stations.values()
+                    if st.get("model_usable")
+                    and str(st.get("current_ip") or "").strip()
+                }
+                primary = probe_model_list[0]
+                now_ts = time.time()
+                eligible = [
+                    sid
+                    for sid in scope
+                    if sid in stations
+                    and sid not in broken
+                    and not running.get(sid)
+                    and str(stations[sid].get("vpn_status") or "")
+                    in ("connected", "degraded")
+                    and (
+                        not isinstance(stations[sid].get("health"), dict)
+                        or str(stations[sid]["health"].get("state") or "")
+                        in ("usable", "suspect")
+                    )
+                    and not _station_primary_available(
+                        stations[sid], free_health, primary
+                    )
+                    # A bucket resetting within 10 min is waited for, not
+                    # discarded; rebinding every 30 s replaced IPs just
+                    # before their refill.
+                    and not (
+                        0.0
+                        < _ip_reset_at(
+                            free_health,
+                            str(stations[sid].get("current_ip") or ""),
+                            now=now_ts,
+                        )
+                        - now_ts
+                        <= 600.0
+                    )
+                    and now_ts - refresh_at.get(sid, 0.0) >= refresh_cooldown
+                    and _refresh_allowed(
+                        str(stations[sid].get("current_ip") or ""),
+                        live_reserved,
+                    )
+                ]
+                if eligible:
+                    sid = min(eligible)
+                    broken.append(sid)
+                    refresh_at[sid] = now_ts
+                    refresh_pending.add(sid)
+                    log(
+                        f"{primary}: refreshing station {sid} — "
+                        "exhausted IP gets a fresh daily bucket"
+                    )
+
             if time.time() - last_cycle_log >= 60.0:
                 last_cycle_log = time.time()
                 log(
@@ -2717,6 +3013,7 @@ def _supervise() -> None:
                 # find a winner: back off before relaunching (catalog exhaustion
                 # must not become a hot loop).
                 if previous_running.get(sid) and not running.get(sid) and sid in broken:
+                    refresh_pending.discard(sid)
                     last_failed_at[sid] = time.time()
                     _TRANSPORT_FAILURES[sid] = _TRANSPORT_FAILURES.get(sid, 0) + 1
                     _used = str(running_transport.get(sid) or "wireguard")
@@ -2743,14 +3040,14 @@ def _supervise() -> None:
                 ):
                     since = healthy_since.setdefault(sid, time.time())
                     if _winner_for(sid) or _station_hopeless(station):
-                        _stop_chain(sid, running_transport.get(sid, "wireguard"))
-                        running[sid] = False
-                        healthy_since.pop(sid, None)
+                        running[sid] = not _stop_chain(sid, running_transport.get(sid, "wireguard"))
+                        if not running[sid]:
+                            healthy_since.pop(sid, None)
                         continue
                     if time.time() - since >= winner_grace:
-                        _stop_chain(sid, running_transport.get(sid, "wireguard"))
-                        running[sid] = False
-                        healthy_since.pop(sid, None)
+                        running[sid] = not _stop_chain(sid, running_transport.get(sid, "wireguard"))
+                        if not running[sid]:
+                            healthy_since.pop(sid, None)
                 elif sid in broken:
                     healthy_since.pop(sid, None)
 
@@ -2843,97 +3140,55 @@ def _supervise() -> None:
                     )
                     consumed_winner[sid] = signature
 
-            # Fleet-wide quota refresh: only when no station has a live bucket
-            # for the primary free model.  This is the safe moment to rotate a
-            # good IP, because it can no longer serve that model anyway.
-            if refresh_enabled and probe_model_list:
-                # [022 T007/T015] Ne jamais rafraîchir une IP que le client
-                # peut servir : la rotation proactive tuait le seul vainqueur
-                # avant que la réserve ne l'enregistre, donc le client avait
-                # 0 IP servable alors que la flotte venait de réussir.
-                # On protège les IPs réellement servies (stations
-                # `model_usable`), pas les entrées historiques de la table :
-                # une station tombée doit pouvoir être réparée.
-                live_reserved = {
-                    str(station.get("current_ip") or "").strip()
-                    for station in stations.values()
-                    if station.get("model_usable")
-                    and str(station.get("current_ip") or "").strip()
-                }
-                primary = probe_model_list[0]
-                available = _primary_quota_count(
-                    free_health, stations, scope, primary
-                )
-                # Un remplacement par cycle, dès qu'une station n'a plus de
-                # quota primaire. Le filtre `eligible` ci-dessous ne retient
-                # que les stations dont le bucket est mort, jamais une IP
-                # servie (`_refresh_allowed`) : pas besoin d'un seuil global
-                # qui, à 1/6, empêchait justement le refill.
-                need_refresh = available < len(scope)
-                if need_refresh:
-                    now_ts = time.time()
-                    eligible = [
-                        sid
-                        for sid in scope
-                        if sid not in broken
-                        and not running.get(sid)
-                        and str(
-                            stations.get(sid, {}).get("vpn_status") or ""
-                        )
-                        in ("connected", "degraded")
-                        # Ne jamais rotationner une station en réparation,
-                        # mais une station `suspect` dont le tunnel répond et
-                        # dont le bucket est mort doit pouvoir être rafraîchie.
-                        and (
-                            not isinstance(
-                                stations.get(sid, {}).get("health"), dict
-                            )
-                            or str(
-                                stations[sid]["health"].get("state") or ""
-                            )
-                            in ("usable", "suspect")
-                        )
-                        and not _station_primary_available(
-                            stations.get(sid, {}), free_health, primary
-                        )
-                        # [P0 2026-11-14] A bucket that resets within 10 min
-                        # must be waited for, not thrown away: rebinding every
-                        # 30 s kept replacing IPs just before their refill.
-                        and not (
-                            0.0
-                            < _ip_reset_at(
-                                free_health,
-                                str(
-                                    stations.get(sid, {}).get("current_ip")
-                                    or ""
-                                ),
-                                now=now_ts,
-                            )
-                            - now_ts
-                            <= 600.0
-                        )
-                        and now_ts - refresh_at.get(sid, 0.0)
-                        >= refresh_cooldown
-                        and _refresh_allowed(
-                            str(
-                                stations.get(sid, {}).get("current_ip")
-                                or ""
-                            ),
-                            live_reserved,
-                        )
-                    ]
-                    if eligible:
-                        sid = min(eligible)
-                        broken.append(sid)
-                        refresh_at[sid] = now_ts
-                        refresh_pending.add(sid)
-                        log(
-                            f"{primary}: {available}/{len(scope)} stations "
-                            f"still have quota — refreshing station {sid}"
-                        )
 
-            # Launch every broken station; the shared claims DB serializes
-            # rebinds (global token bucket) while probes run in parallel.
+            # Repair a positively failed path in place before considering a
+            # rebind. Quota state is deliberately not part of this decision.
+            owns_network_repair = not observe_only and not _manager_repair_enabled()
+            if owns_network_repair and auth_pause <= 0:
+                held = settling | auth_stopped | {
+                    s for s, until in auth_backoff_until.items() if until > now
+                }
+                _repair_in_place(stations, scope, held, running, last_network_attempt, now=now)
+
+            # Sample the whole catalog while quota is refused: keep chains
+            # rotating hostnames in place (control-plane switch, no Docker
+            # recreate). A fresh-IP 429 refusal or an exhausted probe bucket
+            # is scoped to the current egress; another NordVPN server is a
+            # fresh bucket, so the scan continues even when fresh_blocked
+            # instead of waiting for the upstream reset while hundreds of
+            # hosts stay untested. Paced by QUOTA_SCAN_INTERVAL_S plus the
+            # chain failure cooldown below, so AUTH cannot storm.
+            if not observe_only and quota_wait:
+                now_scan = time.time()
+                scanning = set(refresh_pending)
+                idle = [
+                    sid
+                    for sid in quota_wait
+                    if _quota_scan_eligible(
+                        sid,
+                        quota_wait=quota_wait,
+                        scanning=scanning,
+                        settling=settling,
+                        auth_stopped=auth_stopped,
+                        running=running,
+                        quota_scan_at=quota_scan_at,
+                        now=now_scan,
+                    )
+                    and not _quota_scan_must_skip(
+                        stations.get(sid, {}),
+                        _winner_for(sid),
+                        proven_ips,
+                    )
+                ]
+                for sid in idle[:max_parallel]:
+                    quota_scan_at[sid] = now_scan
+                    if sid not in broken:
+                        broken.append(sid)
+                    refresh_pending.add(sid)
+                    quota_scan_pending.add(sid)
+                    log(f"station {sid} quota scan - sampling catalog in place")
+
+            # Launch remaining repairs subject to the parallel and reserve limits.
             if global_pause_enabled and paused_until and time.time() < paused_until:
                 previous_running = dict(running)
                 last_mode = mode
@@ -2942,8 +3197,18 @@ def _supervise() -> None:
             active = sum(1 for sid in scope if running.get(sid))
             active_serving = _active_serving_count(stations, running, scope)
             for sid in broken:
-                if running.get(sid):
+                if running.get(sid) or sid in settling or sid in auth_stopped:
                     continue
+                if _station_hopeless(stations[sid]):
+                    continue
+                if owns_network_repair:
+                    network_at = last_network_attempt.get(sid)
+                    if network_at is not None and now - network_at < SOCKS_STARTUP_GRACE_S:
+                        continue
+                    # Allow this station its in-place attempt on a later poll
+                    # rather than letting the first slot trigger a rebind.
+                    if network_at is None and _network_repair_needed(stations.get(sid, {})):
+                        continue
                 if observe_only:
                     reason = str(
                         stations.get(sid, {}).get("non_routable_reason")
@@ -3011,11 +3276,11 @@ def _supervise() -> None:
                 if auth_backoff_until.get(sid, 0.0) > time.time():
                     continue
                 auth_backoff_until.pop(sid, None)
-                if sid in unmeasurable and sid not in refresh_pending:
-                    # A normal repair must wait for the bucket reset: every
-                    # probe spent before reset_at extends the 429. A refresh
-                    # is different: it rebinds to another hostname, so the
-                    # cooling IP is replaced, not re-tested.
+                if (
+                    sid in quota_wait
+                    and sid not in refresh_pending
+                    and sid not in quota_scan_pending
+                ):
                     continue
                 if (
                     _auth_recent(stations)
@@ -3043,6 +3308,10 @@ def _supervise() -> None:
                     )
                 if transport not in TRANSPORTS:
                     transport = "wireguard"
+                # Fresh-IP 429s never park a station any more: the launch
+                # below stays in_place_only while fresh_blocked, so the
+                # chain samples other catalog hosts without a Docker
+                # recreate instead of waiting out the reset.
                 path, _pid = _lock_state(sid, transport)
                 if path.exists():
                     try:
@@ -3052,15 +3321,15 @@ def _supervise() -> None:
                 _start_chain(
                     sid,
                     rebind_limit,
-                    25 if sid in refresh_pending else max_candidates,
+                    max_candidates,
                     probe_models,
                     transport=transport,
+                    # While fresh IPs are refused upstream, every chain is a
+                    # catalog scan: never recreate a container for it.
+                    in_place_only=sid in quota_scan_pending or fresh_blocked,
                 )
                 last_chain_started_at = time.time()
                 last_auth_attempt_at = last_chain_started_at
-                # Keep the sid in refresh_pending until the chain exits:
-                # the cooling guard must not kill a refresh that is rebinding
-                # to another hostname.
                 running[sid] = True
                 running_transport[sid] = transport
                 active += 1

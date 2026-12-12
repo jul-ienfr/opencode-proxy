@@ -54,12 +54,12 @@ import protocol_mapping as pm
         ("xhigh", "nemotron-3-ultra-free", "high"),
         ("max", "nemotron-3.5-lightning-free", "max"),
         ("xhigh", "nemotron-3.5-lightning-free", "xhigh"),
-        # muse-spark : cap max (thinkingLevelMap officiel : off/minimal/low/
-        # medium/high/xhigh/max) ; high/medium/low inchangés
+        # muse-spark : cap xhigh (catalogue vivant 2026-12-11 : off/minimal/
+        # low/medium/high/xhigh, PAS de max) ; high/medium/low inchangés
         ("xhigh", "muse-spark-1.3-contributor", "xhigh"),
-        ("max", "muse-spark-1.3-contributor", "max"),
+        ("max", "muse-spark-1.3-contributor", "xhigh"),
         ("xhigh", "muse-spark-1.3-contributor-free", "xhigh"),
-        ("max", "muse-spark-1.2-contributor", "max"),
+        ("max", "muse-spark-1.2-contributor", "xhigh"),
         ("high", "muse-spark-1.3-contributor", "high"),
         ("medium", "muse-spark-1.3-contributor", "medium"),
         ("low", "muse-spark-1.3-contributor", "low"),
@@ -92,8 +92,9 @@ def test_effort_to_reasoning_all_levels(effort, model, expected):
         (15999, "high", "muse-spark-1.3-contributor", "high"),
         (16000, "xhigh", "muse-spark-1.3-contributor", "xhigh"),
         # budget 0 : valeur invalide (min spec = 1024) → aucun budget
-        # exploitable, donc traité comme « pas de niveau demandé » → max du modèle.
-        (0, "max", "muse-spark-1.3-contributor", "max"),
+        # exploitable, donc traité comme « pas de niveau demandé » → max du modèle
+        # (xhigh pour Spark, son plafond catalogue vivant).
+        (0, "max→xhigh", "muse-spark-1.3-contributor", "xhigh"),
         # budget dérivé au-delà du cap → relegué au plafond du modèle
         # (ex. 20000 sur glm-5 → dérivé xhigh → clampé high)
         (20000, "xhigh→high", "glm-5-air", "high"),
@@ -286,7 +287,7 @@ def test_adaptive_without_budget_takes_the_model_maximum():
     mieux que le modèle cible sache faire, borné par son plafond configuré.
     """
     for model, expected in [
-        ("muse-spark-1.3-contributor", "max"),
+        ("muse-spark-1.3-contributor", "xhigh"),
         ("deepseek-v4-flash", "max"),
         ("glm-5-air", "high"),
     ]:

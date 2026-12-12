@@ -231,7 +231,7 @@ def assert_official_free_identity(label, headers):
     # officielle, pas une version figée.
     ua = headers.get("user-agent") or ""
     assert re.match(
-        r"^(opencode/\d+\.\d+\.\d+ ai-sdk/provider-utils/\d+\.\d+\.\d+ runtime/bun/|opencode/latest/2\.2\.5/cli$)",
+        r"^(opencode/\d+\.\d+\.\d+ ai-sdk/provider-utils/\d+\.\d+\.\d+ runtime/bun/|opencode/latest/2\.[34]\.\d+/cli$)",
         ua,
     ), f"{label}: official UA expected, got {ua!r}"
     # [ALIGNEMENT 2026-10-20] Wire officiel 1.19.3 : l'identité de session est
@@ -605,20 +605,11 @@ async def test_open_free_stream_count_false_reuses_stored_station(free_env, monk
     # via default_headers=False) + ja3/sigalgs/H1 du client
     # (cf. test_official_client_parity.py).
     assert sess.get("impersonate") == "chrome131", sess
-    # The vault now rotates the full official pool (1.18.31/1.19.0/1.19.3/
-    # 1.19.5): accept either measured Bun family, never a browser preset.
-    assert sess.get("ja3") in (oc._OPENCODE_JA3, oc._OPENCODE_JA3_1195)
+    assert sess.get("ja3") == oc._OPENCODE_JA3
     extra = sess.get("extra_fp") or {}
-    assert extra.get("tls_signature_algorithms") in (
-        list(oc._OPENCODE_SIG_ALGS),
-        list(oc._OPENCODE_SIG_ALGS_1195),
-    )
+    assert extra.get("tls_signature_algorithms") == list(oc._OPENCODE_SIG_ALGS)
     assert extra.get("tls_grease") is False
-    assert extra.get("header_order") in (
-        oc._OPENCODE_HEADER_ORDER,
-        oc._OPENCODE_HEADER_ORDER_119,
-        oc._OPENCODE_HEADER_ORDER_225,
-    )
+    assert extra.get("header_order") == oc._OPENCODE_HEADER_ORDER_225
     assert sess.get("http_version") == "v1"
     assert sess.get("default_headers") is False
     assert sess["proxy"] == "socks5h://127.0.0.1:1080"
@@ -662,7 +653,7 @@ async def test_open_free_stream_count_false_empty_attempt_direct_fallback(free_e
     # quand le vault tire l'une ou l'autre.
     ua = kwargs["headers"].get("User-Agent") or ""
     assert re.match(
-        r"^(opencode/\d+\.\d+\.\d+ ai-sdk/provider-utils/\d+\.\d+\.\d+ runtime/bun/|opencode/latest/2\.2\.5/cli$)",
+        r"^(opencode/\d+\.\d+\.\d+ ai-sdk/provider-utils/\d+\.\d+\.\d+ runtime/bun/|opencode/latest/2\.[34]\.\d+/cli$)",
         ua,
     ), ua
     assert kwargs["headers"].get("Authorization") == "Bearer public"

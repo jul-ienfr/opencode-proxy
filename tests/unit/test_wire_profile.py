@@ -11,11 +11,11 @@ def profile():
 
 
 def test_profile_matches_capture(profile):
-    assert profile.version == "2.3.0"
-    assert profile.ua.endswith("/2.3.0/cli")
+    assert profile.version == "2.4.1"
+    assert profile.ua.endswith("/2.4.1/cli")
     assert len(profile.header_order) == 16
     assert len(profile.body_keys) == 6
-    assert len(profile.tool_names) == 13
+    assert len(profile.tool_names) == 14
     assert profile.tool_names[0] == "edit"
 
 
@@ -31,8 +31,10 @@ def test_fingerprint_is_stable_and_sensitive(profile):
 
 
 def test_official_capture_is_conformant(profile):
-    with open("free/captures/2.3.0.json", encoding="utf-8") as fh:
-        raw = json.load(fh)["body_raw"]
+    with open("free/captures/2.4.1.json", encoding="utf-8") as fh:
+        capture = json.load(fh)
+    # [2026-12-11] La capture courante nomme le corps brut `_body_raw`.
+    raw = capture.get("body_raw") or capture["_body_raw"]
     wire = json.loads(raw)
     assert wp.conformance(wire, profile).ok
 

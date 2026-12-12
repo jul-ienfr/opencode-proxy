@@ -34,7 +34,6 @@ reste la couche qualité/headroom estimé ; le ledger est la couche
 autoritaire « cette IP a-t-elle déjà été 429 aujourd'hui ? ».
 """
 
-from core.testing import under_test
 import asyncio
 import itertools
 import json
@@ -51,15 +50,17 @@ from collections import deque
 from contextlib import asynccontextmanager
 from typing import Any, cast
 
+from core.testing import under_test
 from free.adaptive_weights import adaptive_weights as compute_adaptive_weights
 from free.adaptive_weights import parse_config as parse_adaptive_config
 from free.auto_egress import SmoothWeightedRoundRobin, normalize_weights
 from free.best_ip import BestIpSelector
 from free.egress_provider import block_for_egress, family_for_egress
 from free.ip_quota import IpQuotaRegistry, QuotaProfile
-from free.quota_ledger import QuotaLedger, bucket_for, is_free_usage_error
+from free.quota_ledger import QuotaLedger, bucket_for, is_free_usage_error, quota_block
 from free.reliability_canary import CanaryConfig, CanaryRouter
 from free.rotation_planner import RotationPlanner
+from free.station_evidence import get as _get_client_evidence
 from free.station_health import StationHealthRegistry, station_contract
 from station_repair import RepairPolicy
 from vpn.manager import RotationFailed, VPNManager, VPNState
@@ -81,6 +82,7 @@ from .selection import prefer_healthy as _prefer_healthy_impl
 from .selection import quality_stats as _quality_stats_impl
 from .selection import selection_latency as _selection_latency_impl
 from .selection import station_id as _station_id_impl
+from .warm_pool import consume_warm_pool_entry as consume_warm_pool_entry
 
 _egress_rank = egress_rank
 
@@ -179,6 +181,7 @@ def _station_is_up(station) -> bool:
 #: chaque appel de sélection sans servir une preuve périmée.
 _PROVEN_RESERVE_CACHE: tuple[float, frozenset[str]] | None = None
 _PROVEN_RESERVE_TTL_S = 2.0
+
 
 
 def _proven_reserve_ips(*, now: float | None = None) -> set[str]:
@@ -629,11 +632,8 @@ _POST_ROTATION_PROBE_DEFAULTS = {
 
 
 def _state_sid_kept(sid, known: set[int]) -> bool:
-    """[024 T102] Garde les sid positifs réellement configurés.
-
-    Les sid négatifs (proxys SOCKS5 éphémères / anciens boots) ne sont jamais
-    persistés ; flotte inconnue → tout sid positif est gardé pour la reprise.
-    """
+    """[024 T102] Garde les sid positifs configurés (les sid négatifs sont des
+    proxys éphémères ; flotte inconnue → tout positif est gardé pour la reprise)."""
     try:
         sid_i = int(sid)
     except Exception:
@@ -1248,6 +1248,39 @@ class FreeIPPool:
             now=now,
         )
 
+    def _station_status_model(self, probe_models=()) -> str | None:
+        model = getattr(self, "_last_model", None)
+        if model:
+            return model
+        return next(iter(probe_models), None) or next(iter(getattr(self, "_model_429_events", {})), None)
+
+    def _station_status_probe_models(self) -> list[str]:
+        try:
+            return [
+                str(item).strip()
+                for item in (_yaml_get("ip_registry", "allocator.probe_models", []) or [])
+                if str(item).strip()
+            ]
+        except Exception:
+            return []
+
+    def client_station_verdict(self, station, model: str | None = None) -> dict:
+        model = model or self._station_status_model(self._station_status_probe_models())
+        routable = self.station_usable(station, model=model)
+        evidence = _get_client_evidence(station, model) if model else None
+        reason = None
+        if not routable:
+            reason = self._non_routable_reason(station, model) or "not-routable"
+        elif evidence is None:
+            reason = "awaiting-client-proof"
+        return {
+            "model": model,
+            "routable": routable,
+            "client_usable": routable and evidence is not None,
+            "last_evidence": evidence,
+            "client_usable_reason": reason,
+        }
+
     def model_usable(
         self,
         model: str,
@@ -1349,6 +1382,7 @@ class FreeIPPool:
             eps = self._socks5_enabled_eps()
             configured = len(eps)
             usable = 0
+            transport_usable = 0
             usable_ips: set[str] = set()
             quota_ips: set[str] = set()
             with_quota = 0
@@ -1357,11 +1391,28 @@ class FreeIPPool:
             now = time.monotonic()
             model = str(getattr(self, "_last_model", None) or "")
             probe_models = _yaml_get("ip_registry", "allocator.probe_models", []) or []
+            try:
+                from free.egress_probes import DEFAULT_PROBE_MODEL as _dpm
+            except Exception:
+                _dpm = ""
             models = [
                 str(item).strip()
-                for item in dict.fromkeys([model, *list(probe_models)])
+                for item in dict.fromkeys([model, _dpm, *list(probe_models)])
                 if str(item).strip()
             ]
+            # [max-points 2026-11-24] Un bucket d'egress UNIQUE est un point
+            # utilisable. Quatre aliases WARP IPv4 derrière le même NAT
+            # Cloudflare partagent un seul bucket : les compter quatre fois
+            # gonfle `configured` sans ajouter de point, et dégrader /health
+            # pour ce doublon fait perdre de la visibilité sur la capacité
+            # réelle. On mesure donc les buckets distincts, on les compare au
+            # SLO `target_slots`, et les doublons restent exposés comme note.
+            try:
+                from free.egress_reconcile import bucket_for_endpoint as _bucket_for_endpoint
+            except Exception:
+                _bucket_for_endpoint = None
+            usable_blocks: set[str] = set()
+            quota_blocks: set[str] = set()
             for ep in eps:
                 try:
                     per = self._per_station(ep)
@@ -1379,10 +1430,16 @@ class FreeIPPool:
                     parked += 1
                 try:
                     if self._socks5_client_usable(ep):
-                        usable += 1
+                        transport_usable += 1
                         ip = str(getattr(ep, "current_ip", "") or "")
-                        if ip and ip != "unknown" and not ip.startswith("socks5:"):
-                            usable_ips.add(ip)
+                        block = None
+                        if _bucket_for_endpoint is not None:
+                            try:
+                                block = _bucket_for_endpoint(ep)
+                            except Exception:
+                                block = None
+                        if not block and ip and ip != "unknown" and not ip.startswith("socks5:"):
+                            block = quota_block(ip)
                         quota_ok = True
                         if models:
                             quota_ok = any(
@@ -1392,6 +1449,19 @@ class FreeIPPool:
                             with_quota += 1
                             if ip and ip != "unknown" and not ip.startswith("socks5:"):
                                 quota_ips.add(ip)
+                            if block:
+                                quota_blocks.add(block)
+                        # [2026-11-30] `usable` exige une preuve 200 (bucket
+                        # modèle), pas seulement un egress joignable.
+                        proven = bool(models) and any(
+                            self.model_bucket_usable(item, ep) for item in models
+                        )
+                        if proven:
+                            usable += 1
+                            if ip and ip != "unknown" and not ip.startswith("socks5:"):
+                                usable_ips.add(ip)
+                            if block:
+                                usable_blocks.add(block)
                 except Exception:
                     continue
             duplicate_groups = self.duplicate_egress_groups(eps)
@@ -1399,29 +1469,44 @@ class FreeIPPool:
                 max(0, len(labels) - 1) for labels in duplicate_groups.values()
             )
             unique_buckets = self.unique_egress_buckets(eps)
-            degraded = configured > 0 and (
-                usable < configured
-                or duplicate_stations > 0
-                or unique_buckets < configured
-            )
+            try:
+                target_slots = int(
+                    _yaml_get("ip_rotation", "egress_capacity.target_slots", 6) or 6
+                )
+            except Exception:
+                target_slots = 6
+            target_slots = max(1, target_slots)
+            # [2026-11-30] Seul un bucket PROUVÉ 200 compte comme capacité
+            # utilisable. Un bucket « avec quota » mais sans preuve n'est pas
+            # utilisable ; il reste exposé séparément.
+            degraded = configured > 0 and len(usable_blocks) < target_slots
             reason = None
-            if duplicate_stations > 0:
-                reason = f"{duplicate_stations} endpoint(s) partagent un bucket"
-            elif degraded:
-                reason = f"{usable}/{configured} endpoints usable"
-            elif configured > 0 and models and with_quota < configured:
-                degraded = True
-                reason = f"{with_quota}/{configured} IP avec quota"
+            if degraded:
+                reason = (
+                    f"{len(usable_blocks)}/{target_slots} buckets prouvés 200 "
+                    f"({len(quota_blocks)} avec quota, non prouvés)"
+                )
+            elif len(quota_blocks) < target_slots:
+                reason = f"{len(quota_blocks)}/{target_slots} buckets avec quota"
             return {
                 "configured_stations": configured,
                 "stations_total": configured,
                 "usable_stations": usable,
+                "transport_usable_stations": transport_usable,
                 "unique_usable_ips": len(usable_ips),
                 "unique_buckets": unique_buckets,
+                "unique_usable_buckets": len(usable_blocks),
+                "unique_buckets_with_quota": len(quota_blocks),
+                "target_slots": target_slots,
                 "active_stations_with_quota": with_quota,
                 "unique_ips_with_quota": len(quota_ips),
                 "duplicate_ip_groups": len(duplicate_groups),
                 "duplicate_stations": duplicate_stations,
+                "capacity_notes": (
+                    [f"{duplicate_stations} endpoint(s) partagent un bucket"]
+                    if duplicate_stations > 0
+                    else []
+                ),
                 "warm_spare_ready": False,
                 "spare_station": None,
                 "spare_promoted": False,
@@ -1438,6 +1523,7 @@ class FreeIPPool:
         ]
         configured = len(active)
         usable = 0
+        transport_usable = 0
         with_quota = 0
         usable_ips: set[str] = set()
         quota_ips: set[str] = set()
@@ -1454,11 +1540,38 @@ class FreeIPPool:
         for st in active:
             try:
                 ip = str(getattr(st, "current_ip", "") or "")
+                # [2026-11-30] `transport_usable` = tunnel qui porte du trafic.
+                # Le quota free est une autre dimension (`usable`).
+                _st_status = str(getattr(st, "status", "") or "").lower()
+                _st_egress = str(getattr(st, "_egress_state", "") or "").lower()
+                if (
+                    ip
+                    and _st_status in ("connected", "degraded")
+                    and _st_egress != "tunnel_down"
+                ):
+                    transport_usable += 1
                 station_ok = self.station_usable(st)
                 if station_ok:
-                    usable += 1
-                    if ip and ip != "unknown":
-                        usable_ips.add(ip)
+                    # [2026-11-30] `usable` = preuve 200 (client ou bucket
+                    # modèle), jamais un tunnel up seul.
+                    proven = False
+                    try:
+                        if bool(
+                            self.client_station_verdict(
+                                st, model=model or None
+                            ).get("client_usable")
+                        ):
+                            proven = True
+                    except Exception:
+                        proven = False
+                    if not proven:
+                        proven = bool(models) and any(
+                            self.model_bucket_usable(item, st) for item in models
+                        )
+                    if proven:
+                        usable += 1
+                        if ip and ip != "unknown":
+                            usable_ips.add(ip)
                 if models:
                     # A station is useful when at least one free bucket still
                     # has quota.  Testing only the last requested model made
@@ -1496,6 +1609,7 @@ class FreeIPPool:
             "configured_stations": configured,
             "stations_total": len(all_stations),
             "usable_stations": usable,
+            "transport_usable_stations": transport_usable,
             "unique_usable_ips": len(usable_ips),
             "active_stations_with_quota": with_quota,
             "unique_ips_with_quota": len(quota_ips),
@@ -1574,7 +1688,13 @@ class FreeIPPool:
         body=None,
         error_type: str = "",
         retry_after: float | None = None,
+        format_ok: bool = True,
     ) -> None:
+        # [T322] Un 429 de format ne doit pas polluer le bucket quota : il ne
+        # prouve rien sur le quota de l'IP, seulement que notre requête est
+        # refusée. Laisser la quarantaine 24 h faire son travail.
+        if int(status or 0) == 429 and not format_ok:
+            return
         ledger = self._get_ledger()
         if not model or ledger is None or not getattr(self, "_ledger_enabled", False):
             return
@@ -1930,15 +2050,27 @@ class FreeIPPool:
                     # This station is already being rotated; another station
                     # in the same duplicate group can still be queued.
                     continue
-                self._draining_stations.add(sid)
-                logger.warning(
-                    "[free-ip] s%s partage l'IP %s avec s%s — rotation pour IP distincte",
+                # [P0 2026-11-20] Ne marquer `_draining` QUE si la rotation
+                # est réellement enfilée : `_launch_rotation` peut sortir sans
+                # rien enfiler (délégation superviseur, rotation gelée,
+                # single-flight), et le seul nettoyage est le `finally` de
+                # `_rotate_station` — qui ne tourne que si une rotation part.
+                # Seul un `False` explicite empêche le marquage (`None` =
+                # double de test / sous-classe legacy, comportement historique).
+                _queued = self._launch_rotation(st)
+                if _queued is not False:
+                    self._draining_stations.add(sid)
+                    logger.warning(
+                        "[free-ip] s%s partage l'IP %s avec s%s — rotation pour IP distincte",
+                        sid,
+                        getattr(st, "current_ip", "?"),
+                        self._station_id(keeper),
+                    )
+                    return True
+                logger.info(
+                    "[free-ip] s%s: rotation non enfilée — station laissée en sélection",
                     sid,
-                    getattr(st, "current_ip", "?"),
-                    self._station_id(keeper),
                 )
-                self._launch_rotation(st)
-                return True
         return False
 
     def _ensure_proactive_ticker(self) -> None:
@@ -2035,17 +2167,22 @@ class FreeIPPool:
                 return
             if decision.spare_used:
                 self._spare_promoted = True
-            self._draining_stations.add(int(decision.station))
+            # [P0 2026-11-20] Marquer `_draining` seulement si la rotation
+            # part réellement (cf. le site duplicate-IP). Seul un `False`
+            # explicite empêche le marquage (`None` = double de test).
+            _queued = self._launch_rotation(target)
+            if _queued is not False:
+                self._draining_stations.add(int(decision.station))
             logger.info(
-                "[free-ip] rotation planifiée s%s action=%s model=%s headroom=%d spare=%s",
+                "[free-ip] rotation planifiée s%s action=%s model=%s headroom=%d spare=%s queued=%s",
                 decision.station,
                 decision.action,
                 decision.model,
                 decision.headroom,
                 decision.spare_used,
+                _queued,
             )
             self._last_repair = decision.snapshot()
-            self._launch_rotation(target)
         except Exception:
             return
 
@@ -2208,6 +2345,7 @@ class FreeIPPool:
         body=None,
         error_type: str = "",
         retry_after: float | None = None,
+        format_ok: bool = True,
     ) -> None:
         """Enregistre un résultat réel pour un couple (modèle, IP).
 
@@ -2232,10 +2370,22 @@ class FreeIPPool:
             body=body,
             error_type=error_type,
             retry_after=retry_after,
+            format_ok=format_ok,
         )
         # [024 Phase 1.5 / T316] Un vrai quota 429 marque l'IP `spent` dans
-        # `egress_ip_state` (refus d'admission jusqu'au reset). Fail-soft.
-        self._note_ip_state_quota(mid, station, ip, body, error_type, retry_after)
+        # `egress_ip_state` (refus d'admission jusqu'au reset). [T322] Un 429
+        # dont la requête est non conforme marque l'IP `burned` 24 h, sans
+        # toucher au quota (constitution XVIII). Fail-soft.
+        self._note_ip_state_quota(
+            mid,
+            station,
+            ip,
+            body,
+            error_type,
+            retry_after,
+            format_ok=format_ok,
+            status=status,
+        )
         try:
             now = time.monotonic()
             st = self._model_ip_state(mid, station, ip, now=now)
@@ -3501,6 +3651,25 @@ class FreeIPPool:
             _lok, _lwhy = self._ledger_usable(model, station)
             if not _lok:
                 return f"quota={_lwhy}"
+        ip = str(getattr(station, "current_ip", "") or "")
+        if ip and ip in self._spent_egress_ips():
+            # [T322 / XVIII] Distinguer une IP brûlée par un 429 de format
+            # d'une IP dont le quota est réellement épuisé.
+            try:
+                _prov = self._provider_for_station(station)
+                _store = self._ipstate_store()
+                _st = _store.get(_prov, ip) if (_prov and _store is not None) else None
+                if (
+                    _st is not None
+                    and str(getattr(_st, "state", "")) == "burned"
+                    and not _st.reset_elapsed()
+                ):
+                    return "format=blocked"
+            except Exception:
+                pass
+            return "quota=quota-blocked"
+        if int(getattr(station, "_station", 0) or 0) > 0 and not _reserve_allows(ip):
+            return "quota=reserve"
         return None
 
     def usability_report(self, model: str | None = None) -> dict:
@@ -4583,7 +4752,7 @@ class FreeIPPool:
     async def revalidate_public_proxies(self) -> int:
         """Re-teste les endpoints publics via le worker et retire les morts.
 
-        Le validateur est fourni par opencode (wire free réel, capture 2.2.5).
+        Le validateur est fourni par opencode (wire free réel, capture 2.4.1).
         Un 200 ou un 429 garde l'endpoint (429 = bucket épuisé, pas proxy mort) ;
         timeout/403/5xx le retire. Si tout est mort, on conserve l'ancien pool
         plutôt que de le vider.
@@ -4856,19 +5025,23 @@ class FreeIPPool:
             if st.proxy_mode == "vpn" and not _station_is_up(st):
                 self._kick_connect(st)
 
-    def _kick_connect(self, station: VPNManager, forced_pool=None) -> None:
+    def _kick_connect(self, station: VPNManager, forced_pool=None) -> bool:
         """Launch a background reconnect for a down station (C6).
 
         Throttled per station by ``connect_retry_interval`` (C2) and
         serialized through the same rotation queue as 429 rotations (C4) —
         a reconnect IS a rotation (fresh IP). Never awaited from the
-        request path."""
+        request path.
+
+        [P0 2026-11-20] Propage le retour de ``_launch_rotation`` : les
+        appelants qui marquent ``_draining_stations`` ne doivent le faire que
+        si une rotation a réellement été enfilée."""
         per = self._per_station(station)
         now = time.monotonic()
         if per["last_connect_attempt"] and now - per["last_connect_attempt"] < self._connect_retry_interval:
-            return
+            return False
         per["last_connect_attempt"] = now
-        self._launch_rotation(station, forced_pool=forced_pool)
+        return bool(self._launch_rotation(station, forced_pool=forced_pool))
 
     async def _serve_socks5(self, ep, model: str | None):
         """Comptabilise et retourne un endpoint SOCKS5 (WARP/proxy)."""
@@ -5077,6 +5250,37 @@ class FreeIPPool:
             }
         self._egress_swrr.reset()
 
+    def _provider_recently_refused(
+        self, provider: str, *, now: float | None = None, window_s: float = 300.0
+    ) -> bool:
+        """Provider-level circuit breaker from real upstream outcomes.
+
+        A fresh IP is not always a fresh bucket: when every recent attempt
+        from one provider returned 429 and none returned 200, its ranges are
+        refused upstream. Rotating inside it only burns time and auth.
+        """
+        log = getattr(self, "_egress_outcome_log", None) or ()
+        # Entries are stamped with time.monotonic() by _note_egress_outcome.
+        ts = time.monotonic() if now is None else float(now)
+        attempts = 0
+        ok = 0
+        for entry in list(log):
+            try:
+                created_at, name, status = entry
+            except (TypeError, ValueError):
+                continue
+            if str(name) != provider:
+                continue
+            try:
+                if ts - float(created_at) > window_s:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            attempts += 1
+            if int(status) == 200:
+                ok += 1
+        return attempts >= 3 and ok == 0
+
     def _provider_has_free_bucket(
         self, provider: str, excluded=None, model: str | None = None
     ) -> bool:
@@ -5087,6 +5291,11 @@ class FreeIPPool:
         filtre, le préflight voit une capacité globale et le client reçoit un
         429 alors qu'un autre provider (WARP/public) est sain.
         """
+        if self._provider_recently_refused(provider):
+            # The upstream refused every recent request from this provider:
+            # its IP ranges are burned even though individual buckets still
+            # look pending. Do not pin a client request on it.
+            return False
         excluded = excluded or set()
         if provider == "nordvpn":
             for station in list(getattr(self, "_stations", None) or []):
@@ -5100,6 +5309,15 @@ class FreeIPPool:
                             continue
                         if not self.model_bucket_usable(model, station):
                             continue
+                        # [2026-11-30] Le bootstrap de preuve est cassé par
+                        # construction : exiger une preuve CLIENT pour choisir
+                        # NordVPN, alors que la preuve client ne peut naître que
+                        # d'une requête routée vers NordVPN, crée un cercle
+                        # vicieux dès que WARP existe. `model_bucket_usable` est
+                        # déjà adossé à un vrai 200 (sonde free-gate du
+                        # catalogue) : c'est une preuve suffisante pour
+                        # l'éligibilité du provider. La première requête cliente
+                        # qui passe produira ensuite la preuve `client_usable`.
                     return True
                 except Exception:
                     continue
@@ -5227,7 +5445,16 @@ class FreeIPPool:
             return None
 
     def _note_ip_state_quota(
-        self, model, station, ip, body, error_type: str, retry_after
+        self,
+        model,
+        station,
+        ip,
+        body,
+        error_type: str,
+        retry_after,
+        *,
+        format_ok: bool = True,
+        status: int | None = None,
     ) -> None:
         """[024 Phase 1.5 / T316] Un 429 quota marque l'IP ``spent`` (principe IV).
 
@@ -5240,7 +5467,27 @@ class FreeIPPool:
             quota = str(error_type or "") == "FreeUsageLimitError" or (
                 body is not None and "free usage limit" in str(body).lower()
             )
-            if not quota:
+            is_429 = int(status or 0) == 429
+            # [T322 / XVIII] Sur un wire NON vérifié, un 429 ne prouve ni le
+            # quota ni le format : on ne touche pas à l'état de l'IP (c'est
+            # notre requête qu'il faut corriger). C'est la leçon des 181 faux
+            # burns. Un `FreeUsageLimitError` sur un wire vérifié reste un
+            # quota ; un rejet de forme explicite (`FreeTierError`…) sur un
+            # wire vérifié brûle l'IP 24 h.
+            if is_429 and not format_ok:
+                return
+            is_format = False
+            if is_429 and format_ok:
+                try:
+                    from free.classify_429 import FORMAT, classify_429 as _classify_429
+
+                    _verdict = _classify_429(
+                        429, body=body, ip_proven=True, wire_fp_match=True
+                    )
+                    is_format = str(_verdict.cls) == str(FORMAT)
+                except Exception:
+                    is_format = False
+            if not (quota or is_format):
                 return
             ip_s = str(ip or "").strip() or str(
                 getattr(station, "current_ip", "") or ""
@@ -5252,6 +5499,15 @@ class FreeIPPool:
                 return
             store = self._ipstate_store()
             if store is None:
+                return
+            if is_format:
+                store.note_format_burn(
+                    provider,
+                    ip_s,
+                    reason=f"format 429 ({model})",
+                )
+                return
+            if not quota:
                 return
             reset_at = None
             try:
@@ -5294,7 +5550,12 @@ class FreeIPPool:
             if store is None:
                 return
             current = store.get(provider, ip_s)
-            if current is None or str(getattr(current, "state", "")) != "spent":
+            # [T322 / XVIII] Un 200 avec wire validé lève aussi la quarantaine
+            # `burned` (24 h), pas seulement un `spent` de quota.
+            if current is None or str(getattr(current, "state", "")) not in (
+                "spent",
+                "burned",
+            ):
                 return
             from free.ip_state import UNPROVEN
 
@@ -5327,7 +5588,9 @@ class FreeIPPool:
         ips: set[str] = set()
         try:
             for st in store.list():
-                if str(getattr(st, "state", "")) != "spent":
+                # [T322 / XVIII] `burned` = 429 de format sur IP non prouvée :
+                # exclue au moins 24 h, exactement comme une IP `spent`.
+                if str(getattr(st, "state", "")) not in ("spent", "burned"):
                     continue
                 try:
                     if st.reset_elapsed(ts):
@@ -5448,11 +5711,20 @@ class FreeIPPool:
             # egress: scanning and rotating them on every request only spammed
             # `[warp-rotate] on_request` and added network churn.
             try:
-                logger.info(
-                    "[warp-rotate] on_request enabled=%s mode=%s",
-                    getattr(self._vpn, "enabled", "?"),
-                    getattr(self._vpn, "proxy_mode", "?"),
+                # [P1 2026-11-20] T130 — pas de log par requête : 23 598
+                # lignes `[warp-rotate]` mesurées dans le debug.log. On ne
+                # journalise qu'au CHANGEMENT d'état, en DEBUG.
+                _wr_state = (
+                    bool(getattr(self._vpn, "enabled", False)),
+                    str(getattr(self._vpn, "proxy_mode", "") or ""),
                 )
+                if getattr(self, "_warp_on_request_state", None) != _wr_state:
+                    self._warp_on_request_state = _wr_state
+                    logger.debug(
+                        "[warp-rotate] on_request enabled=%s mode=%s (changement d'état)",
+                        _wr_state[0],
+                        _wr_state[1],
+                    )
                 self.rotate_exhausted_managed()
             except Exception:
                 pass
@@ -5517,6 +5789,20 @@ class FreeIPPool:
             )
             if ep is not None:
                 return await self._serve_socks5(ep, model)
+            # Try the other SOCKS5 provider before falling back to NordVPN:
+            # a refused Docker provider must not shadow a healthy WARP fleet.
+            for _alt in ("warp", "proxies"):
+                if _alt == preferred_socks or _alt not in order:
+                    continue
+                _alt_ep = self._socks5_pick_for(
+                    _alt,
+                    excluded=excluded,
+                    conversation_key=conversation_key,
+                    model=model,
+                )
+                if _alt_ep is not None:
+                    logger.info("[free-ip] SOCKS5 fallback provider %s", _alt)
+                    return await self._serve_socks5(_alt_ep, model)
             if runtime_mode in ("vpn", "auto_egress") and order:
                 # Auto-Egress : le provider SOCKS5 prioritaire n'a rien donné
                 # → on retombe sur le provider suivant (NordVPN).
@@ -5686,12 +5972,17 @@ class FreeIPPool:
                     # _connect_retry_interval) paces rotation attempts; the
                     # request still passes to `other` with zero wait.
                     if self._rotation_threshold(station, model) <= 1:
-                        _kick(station)
+                        _queued = _kick(station)
                     else:
-                        _rot(station)
+                        _queued = _rot(station)
                     if self._is_spare(other):
                         self._spare_promoted = True
-                    self._draining_stations.add(int(station._station))
+                    # [P0 2026-11-20] Marquer `_draining` seulement si une
+                    # rotation a été enfilée — sinon la station resterait
+                    # exclue de la sélection à vie. Seul un `False` explicite
+                    # empêche le marquage.
+                    if _queued is not False:
+                        self._draining_stations.add(int(station._station))
                     station = other
                     self._active_station = station
                     per = self._per_station(station)
@@ -6757,6 +7048,25 @@ class FreeIPPool:
             pass
         except Exception:
             pass
+        # [P1 2026-11-20] T135 — fermer la file de réparation. `RepairQueue`
+        # ouvre une connexion SQLite et le pool la met en cache au premier
+        # 429, mais ne la fermait jamais au shutdown : la connexion restait
+        # ouverte après la fin du lifespan.
+        _repair_queue = getattr(self, "_repair_queue_store", None)
+        self._repair_queue_store = None
+        if _repair_queue is not None:
+            try:
+                _repair_queue.close()
+            except Exception:
+                pass
+        # [P1 2026-11-20] T129 — vider le ledger au shutdown : sinon le
+        # dernier 429 d'une rafale est perdu et l'IP est re-testée au boot.
+        _ledger = getattr(self, "_ledger", None)
+        if _ledger is not None:
+            try:
+                _ledger.flush()
+            except Exception:
+                pass
 
     def _ensure_workers(self) -> None:
         """[Axe 1.1] Prune finished workers and top the pool back up to
@@ -6826,8 +7136,16 @@ class FreeIPPool:
 
         self._pin_escape_tasks[sid] = asyncio.create_task(_run())
 
-    def _launch_rotation(self, station: VPNManager, forced_pool: set | None = None, priority: int = 0) -> None:
+    def _launch_rotation(self, station: VPNManager, forced_pool: set | None = None, priority: int = 0) -> bool:
         """Queue a background rotation for one station (C4/C5).
+
+        [P0 2026-11-20] Retourne ``True`` si la rotation a été **enfilée**,
+        ``False`` si l'appel est sorti sans rien enfiler (délégation
+        superviseur, rotation gelée, single-flight). Les appelants qui
+        marquent la station ``_draining_stations`` DOIVENT tester ce retour :
+        marquer une station dont la rotation n'est jamais partie l'exclut de
+        la sélection **définitivement** (le seul nettoyage est le ``finally``
+        de ``_rotate_station``, qui ne s'exécute que si une rotation tourne).
 
         Bounded concurrency [Axe 1.1]: up to ``_ROTATION_CONCURRENCY``
         workers drain the queue in parallel, so a rotation blocked on one
@@ -6860,12 +7178,25 @@ class FreeIPPool:
             # connect_next itself (the two used to recreate the same station
             # concurrently and destroy each other's fresh bind).
             if getattr(self, "_repair_owner", "manager") == "supervisor":
-                self._request_repair(station, "rotation-delegated")
-                logger.debug(
-                    "[free-ip] station %s rotation delegated to supervisor",
+                # [P0 2026-11-20] MAIS seulement si le superviseur est VIVANT.
+                # La délégation inconditionnelle était le scénario 0/6 : avec
+                # `repair_owner: supervisor` (config livrée) et un superviseur
+                # mort, le pool écrivait une demande puis sortait — personne
+                # ne rotationnait, et `strict_free: true` refuse le payant.
+                if _fresh_chain_supervisor_alive() and not _fresh_chain_supervisor_paused():
+                    self._request_repair(station, "rotation-delegated")
+                    logger.debug(
+                        "[free-ip] station %s rotation delegated to supervisor",
+                        getattr(station, "_station", "?"),
+                    )
+                    return False
+                # Superviseur absent ou en pause : le pool reprend la main.
+                logger.warning(
+                    "[free-ip] station %s: repair_owner=supervisor mais le "
+                    "superviseur est %s — rotation reprise par le pool",
                     getattr(station, "_station", "?"),
+                    "en pause" if _fresh_chain_supervisor_paused() else "absent",
                 )
-                return
         except Exception:
             pass
         try:
@@ -6895,7 +7226,7 @@ class FreeIPPool:
             # [plan 18/08 §2.3] A retired station (downscale) and a
             # single-flight duplicate are silent no-ops: no queue entry, no
             # docker work on a container that stop_container is deleting.
-            return
+            return False
         # Axe B: tag the station with geo constraint for the background
         # rotation so _pin_country_for_rotation filters correctly
         if forced_pool is not None:
@@ -6903,6 +7234,7 @@ class FreeIPPool:
         self._pending.add(sid)
         self._ensure_workers()
         self._rotation_queue.put_nowait((priority, next(self._rotation_seq), station))
+        return True
 
     async def _rotation_worker(self) -> None:
         """Drain the rotation queue — up to ``_ROTATION_CONCURRENCY`` of
@@ -7835,33 +8167,13 @@ class FreeIPPool:
         view reads ``stations`` + ``active_station``.
         """
         stations = []
-        try:
-            _probe_models = [
-                str(item).strip()
-                for item in (_yaml_get("ip_registry", "allocator.probe_models", []) or [])
-                if str(item).strip()
-            ]
-        except Exception:
-            _probe_models = []
+        _probe_models = self._station_status_probe_models()
+        _model = self._station_status_model(_probe_models)
         for st in self._stations:
             per = self._per_station(st)
             sid = self._station_id(st)
             _health = self._station_health.get(sid)
             _health_snap = _health.snapshot() if _health is not None else {}
-            _model = getattr(self, "_last_model", None) or (
-            # At boot no free request has fixed _last_model yet. Falling back
-            # to "" made model_usable equal station_usable (tunnel up), so the
-            # dashboard showed quota-exhausted stations as usable.
-            _probe_models[0] if _probe_models else ""
-        )
-            if not _model:
-                # Après un restart, `_last_model` est vide alors que le ledger
-                # connaît déjà les IPs épuisées. Utiliser un modèle ayant reçu
-                # un 429 rend le dashboard véridique (bucket default partagé).
-                try:
-                    _model = next(iter(getattr(self, "_model_429_events", {})), "")
-                except Exception:
-                    _model = ""
             try:
                 _lease = self._quota.lease_for(_model, st) if _model else None
             except Exception:
@@ -7875,7 +8187,8 @@ class FreeIPPool:
                 _egr = "unknown"
             _stack = str(getattr(st, "_stack_effective", "") or "")
             _proto = str(getattr(st, "_ovpn_protocol_effective", "") or "")
-            _transport = (
+            _container_transport = getattr(st, "_container_transport", None)
+            _transport = _container_transport or (
                 f"openvpn-{_proto}" if _stack == "openvpn" else (_stack or None)
             )
             _model_map: dict[str, dict] = {}
@@ -7913,10 +8226,16 @@ class FreeIPPool:
                     "last_rotation_error": getattr(st, "_last_rotation_error", None),
                     # [P0/P1/P3] instrumentation station/IP/quota.
                     "station_usable": bool(_station_ok),
+                    # [2026-11-30] Tunnel qui porte du trafic, sans le quota.
+                    "tunnel_up": bool(
+                        str(getattr(st, "status", "") or "").lower()
+                        in ("connected", "degraded")
+                        and (getattr(st, "_egress_state", "") or "") != "tunnel_down"
+                        and str(getattr(st, "current_ip", "") or "")
+                    ),
                     "model_usable": bool(_model_ok),
-                    "client_usable": bool(_station_ok and _model_ok),
+                    **self.client_station_verdict(st, _model),
                     "model_usable_reason": _model_why,
-                    "model": _model or None,
                     "model_usable_by_model": _model_map,
                     "transport_effective": _transport,
                     "health": _health_snap,
@@ -8037,18 +8356,14 @@ class FreeIPPool:
         # tunnel is healthy AND the model has quota (station_usable &&
         # model_usable), otherwise the dashboard showed 4/6 while every
         # client request was refused.
-        _usable_n = sum(
-            1
-            for _s in _active_rows
-            if _s.get("station_usable") and _s.get("model_usable")
-        )
+        # [2026-11-30] `usable` = preuve 200 (`client_usable`), pas seulement
+        # station_usable + model_usable. Un tunnel up sans preuve reste routable.
+        _usable_n = sum(1 for _s in _active_rows if _s.get("client_usable"))
         _with_quota_n = sum(1 for _s in _active_rows if _s.get("model_usable"))
         _usable_ips = {
             str(_s.get("current_ip"))
             for _s in _active_rows
-            if _s.get("station_usable")
-            and _s.get("model_usable")
-            and _s.get("current_ip")
+            if _s.get("client_usable") and _s.get("current_ip")
         }
         _quota_ips = {
             str(_s.get("current_ip"))
@@ -8265,9 +8580,13 @@ class FreeIPPool:
             with_quota = 0
             model = str(getattr(self, "_last_model", None) or "")
             probe_models = _yaml_get("ip_registry", "allocator.probe_models", []) or []
+            try:
+                from free.egress_probes import DEFAULT_PROBE_MODEL as _dpm
+            except Exception:
+                _dpm = ""
             models = [
                 str(item).strip()
-                for item in dict.fromkeys([model, *list(probe_models)])
+                for item in dict.fromkeys([model, _dpm, *list(probe_models)])
                 if str(item).strip()
             ]
             now = time.monotonic()
@@ -8275,6 +8594,12 @@ class FreeIPPool:
                 from free.quota_ledger import server_ip_key
             except Exception:
                 server_ip_key = None
+            try:
+                from free.egress_reconcile import bucket_for_endpoint as _bucket_for_endpoint
+            except Exception:
+                _bucket_for_endpoint = None
+            usable_blocks: set[str] = set()
+            quota_blocks: set[str] = set()
             for ep in eps:
                 per = self._per_station(ep)
                 bad_until = per.get("bad_until")
@@ -8287,8 +8612,23 @@ class FreeIPPool:
                 if bad_remaining > 0:
                     repairing += 1
                 raw_ip = str(getattr(ep, "current_ip", "") or "")
+                block = None
+                if _bucket_for_endpoint is not None:
+                    try:
+                        block = _bucket_for_endpoint(ep)
+                    except Exception:
+                        block = None
+                if (
+                    not block
+                    and raw_ip
+                    and raw_ip != "unknown"
+                    and not raw_ip.startswith("socks5:")
+                ):
+                    block = quota_block(raw_ip)
                 if usable:
                     usable_eps.append(ep)
+                    if block:
+                        usable_blocks.add(block)
                     if raw_ip and raw_ip != "unknown" and not raw_ip.startswith("socks5:"):
                         try:
                             real_ips.add(server_ip_key(raw_ip) if server_ip_key else raw_ip)
@@ -8307,6 +8647,8 @@ class FreeIPPool:
                     quota_ok = usable
                 if usable and quota_ok:
                     with_quota += 1
+                    if block:
+                        quota_blocks.add(block)
                     if raw_ip and raw_ip != "unknown" and not raw_ip.startswith("socks5:"):
                         try:
                             quota_ips.add(server_ip_key(raw_ip) if server_ip_key else raw_ip)
@@ -8329,7 +8671,16 @@ class FreeIPPool:
                         "degraded_override": bool(per.get("degraded_override")),
                         "station_usable": usable,
                         "model_usable": bool(quota_ok),
-                        "client_usable": bool(usable and quota_ok),
+                        # [2026-11-30] Preuve 200 requise (bucket modèle),
+                        # pas seulement egress + quota amont.
+                        "client_usable": bool(
+                            usable
+                            and bool(models)
+                            and any(
+                                self.model_bucket_usable(item, ep)
+                                for item in models
+                            )
+                        ),
                         "model_usable_reason": None
                         if quota_ok
                         else (quota_why or "quota"),
@@ -8352,7 +8703,8 @@ class FreeIPPool:
                     }
                 )
             configured = len(eps)
-            usable_n = len(usable_eps)
+            # [2026-11-30] `usable_stations` = preuve 200, pas egress seul.
+            usable_n = sum(1 for _row in rows if _row.get("client_usable"))
             current = self._socks5_current
             if current not in eps:
                 current = usable_eps[0] if usable_eps else (eps[0] if eps else None)
@@ -8370,18 +8722,24 @@ class FreeIPPool:
                     health = None
                 if health is not None and health.state == "parked":
                     parked_n += 1
+            try:
+                target_slots = int(
+                    _yaml_get("ip_rotation", "egress_capacity.target_slots", 6) or 6
+                )
+            except Exception:
+                target_slots = 6
+            target_slots = max(1, target_slots)
+            # Même contrat que `capacity_snapshot` : la capacité se mesure en
+            # buckets d'egress distincts, pas en aliases d'un même NAT. Un
+            # doublon IPv4 WARP ne retire aucun point et ne dégrade plus.
             degraded = configured > 0 and (
-                usable_n < configured
-                or duplicate_stations > 0
-                or unique_buckets < configured
+                len(usable_blocks) < target_slots
+                or len(quota_blocks) < target_slots
             )
-            if duplicate_stations > 0:
-                _reason = f"{duplicate_stations} endpoint(s) partagent un bucket"
-            elif degraded:
-                _reason = f"{usable_n}/{configured} endpoints usable"
-            elif configured > 0 and with_quota < configured:
-                degraded = True
-                _reason = f"{with_quota}/{configured} IP avec quota"
+            if len(quota_blocks) < target_slots:
+                _reason = f"{len(quota_blocks)}/{target_slots} buckets avec quota"
+            elif len(usable_blocks) < target_slots:
+                _reason = f"{len(usable_blocks)}/{target_slots} buckets utilisables"
             else:
                 _reason = None
             _result.update(
@@ -8397,10 +8755,18 @@ class FreeIPPool:
                     "usable_stations": usable_n,
                     "unique_usable_ips": len(real_ips),
                     "unique_buckets": unique_buckets,
+                    "unique_usable_buckets": len(usable_blocks),
+                    "unique_buckets_with_quota": len(quota_blocks),
+                    "target_slots": target_slots,
                     "active_stations_with_quota": with_quota,
                     "unique_ips_with_quota": len(quota_ips),
                     "duplicate_ip_groups": len(duplicate_groups),
                     "duplicate_stations": duplicate_stations,
+                    "capacity_notes": (
+                        [f"{duplicate_stations} endpoint(s) partagent un bucket"]
+                        if duplicate_stations > 0
+                        else []
+                    ),
                     "warm_spare_ready": False,
                     "spare_station": None,
                     "spare_promoted": False,

@@ -4,12 +4,8 @@ Protocol mapping — conversion Anthropic→OpenAI (cœur) + cache de conversion
 Découpe de app.protocol.mapping (T213).
 """
 
-import copy
 import hashlib
 import json
-import re
-import time
-import uuid
 from collections import OrderedDict
 from typing import Any
 
@@ -19,18 +15,44 @@ from typing import Any
 # proxy 5-10x plus lent sans aucun signal.
 import orjson as _orjson  # type: ignore
 
-from config import CACHE_MIN_PROMPT_SIZE, yaml_get
+from config import yaml_get
 
 # [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).
 # ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même
 # réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),
 # aucun risque de cycle ``config/*``.
 from config.effort_policy import resolve_effort as _resolve_effort
-from config.limits import clamp_output_token_limit as _clamp_output_token_limit
 from dashboard.display import debug as _debug
-from dashboard.display import log as _log
 
-from .tool_aliases import adapt_tool_call, dropped_tool_call_text, tool_call_supported
+from .mapping_io import (
+    _REDACTED_THINKING_CACHE_MAX,
+    _apply_top_level_cache_control,
+    _cache_control_to_openai_breakpoint,
+    _drop_orphan_tool_messages,
+    _enforce_cache_breakpoint_limit,
+    _extract_text,
+    _normalize_tool_schema,
+    _redacted_thinking_cache,
+    _restructure_for_cache,
+    _set_output_token_limit,
+    _system_cache_control,
+    _strip_billing_header,
+    _tool_id_or_stable,
+)
+from .mapping_relay import (
+    _relay_chat_optional_fields,
+    _remap_chat_history_names,
+    _remap_chat_tool_choice,
+    _sanitize_chat_tools,
+    filter_anthropic_request_body as _filter_anthropic_request_body,
+)
+from .mapping_tools import (
+    _HAS_SYNTHETIC_REASONING_KEY,
+    _PARITY_DISABLED,
+    _TOOL_NAME_MAP_KEY,
+    _apply_opencode_client_parity,
+)
+
 
 _cfg_settings: Any
 try:
@@ -91,7 +113,7 @@ def anthropic_to_openai(body: dict, model: str, raw: bytes | None = None) -> dic
     # cache (plus bas) — l'implémentation d'origine n'en a pas besoin.
     # Parité OpenCodeClient : filtre des contenus vides côté requête Anthropic
     # (l'amont rejette les contenus vides en 400). Copie défensive, jamais vide.
-    body = filter_anthropic_request_body(body)
+    body = _filter_anthropic_request_body(body)
     thinking = isinstance(body.get("thinking"), dict) and body["thinking"].get("type") in (
         "enabled",
         "adaptive",

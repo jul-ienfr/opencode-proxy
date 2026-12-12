@@ -17,9 +17,30 @@ def egress_endpoint_counts(pool: Any) -> dict[str, dict[str, int]]:
     """
 
     out = {
-        "warp": {"configured": 0, "enabled": 0, "usable": 0, "unique_buckets": 0},
-        "proxies": {"configured": 0, "enabled": 0, "usable": 0, "unique_buckets": 0},
+        "warp": {
+            "configured": 0, "enabled": 0, "usable": 0,
+            "transport_usable": 0, "unique_buckets": 0,
+        },
+        "proxies": {
+            "configured": 0, "enabled": 0, "usable": 0,
+            "transport_usable": 0, "unique_buckets": 0,
+        },
     }
+    # [2026-11-30] « usable » exige une preuve 200 (bucket modèle), pas
+    # seulement un egress joignable. Un endpoint up sans preuve reste
+    # `transport_usable`.
+    try:
+        from free.egress_probes import DEFAULT_PROBE_MODEL
+    except Exception:
+        DEFAULT_PROBE_MODEL = "deepseek-v4.1-flash-free"
+    proof_models = [
+        m
+        for m in (
+            str(getattr(pool, "_last_model", "") or ""),
+            DEFAULT_PROBE_MODEL,
+        )
+        if m
+    ]
     blocks: dict[str, set[str]] = {"warp": set(), "proxies": set()}
     for endpoint in list(getattr(pool, "_socks5_eps", None) or []):
         name = "warp" if pool._provider_matches(endpoint, "warp") else "proxies"
@@ -40,7 +61,16 @@ def egress_endpoint_counts(pool: Any) -> dict[str, dict[str, int]]:
             if block:
                 blocks[name].add(block)
             if pool._socks5_client_usable(endpoint):
-                out[name]["usable"] += 1
+                out[name]["transport_usable"] += 1
+                try:
+                    proven = any(
+                        pool.model_bucket_usable(m, endpoint)
+                        for m in proof_models
+                    )
+                except Exception:
+                    proven = False
+                if proven:
+                    out[name]["usable"] += 1
         except Exception:
             continue
     for name in ("warp", "proxies"):

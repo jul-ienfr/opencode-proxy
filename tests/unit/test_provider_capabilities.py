@@ -16,7 +16,7 @@ def test_every_declared_provider_has_capabilities():
         caps = pc.capabilities(name)
         assert caps.name == name
         assert caps.health_source
-        assert caps.wire_profile == "2.3.0"
+        assert caps.wire_profile == "2.4.1"
 
 
 def test_unknown_provider_fails_closed_to_direct():

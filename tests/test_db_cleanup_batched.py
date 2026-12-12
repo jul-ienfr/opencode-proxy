@@ -26,8 +26,13 @@ def test_cleanup_batched_semantics_and_wal_limit(tmp_path):
     odb.init_requests_schema_fast(conn, busy_timeout=5000, cache_size=2000, mmap_size=0)
     assert conn.execute("PRAGMA journal_size_limit").fetchone()[0] == 67108864
 
-    conn.execute("ALTER TABLE requests ADD COLUMN request_body TEXT")
-    conn.execute("ALTER TABLE requests ADD COLUMN response_body TEXT")
+    # [T026] Le boot crée désormais toutes les colonnes de migration ; les
+    # ajouter inconditionnellement lève « duplicate column name ». Le test
+    # n'ajoute que ce qui manque (même intention : corps présents).
+    _cols = {row[1] for row in conn.execute("PRAGMA table_info(requests)")}
+    for _col in ("request_body", "response_body"):
+        if _col not in _cols:
+            conn.execute(f"ALTER TABLE requests ADD COLUMN {_col} TEXT")
     conn.execute("CREATE TABLE free_model_usage (timestamp TEXT)")
     conn.executemany(
         "INSERT INTO requests (id, timestamp, model, request_body, response_body) VALUES (?, ?, ?, ?, ?)",

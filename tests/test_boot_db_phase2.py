@@ -27,14 +27,18 @@ from app.db import (
 )
 
 
-def test_fast_path_no_alter_no_canary_on_source():
-    """Le fast path n'exécute ni migrations ALTER ni canary COUNT(*)."""
+def test_fast_path_creates_all_columns_without_index_or_canary():
+    """[T026] Le fast path crée toutes les colonnes, mais ni index ni canary.
+
+    L'ancien test exigeait 3 noms littéraux (ttfb_ms/stop_reason/aborted) ;
+    depuis T026 le boot applique `_REQUEST_COLUMN_MIGRATIONS`, qui couvre ces
+    colonnes ET les 20+ autres (dont `station`) pour fermer la fenêtre de
+    perte d'insert. Les index et le canary restent différés.
+    """
     src = inspect.getsource(init_requests_schema_fast)
-    # [audit 2026-10-30] Les 3 colonnes d'observabilit? (ttfb_ms,
-    # stop_reason, aborted) sont ajout?es au boot (ALTER = m?tadonn?e, ~0 ms)
-    # pour ?viter la course avant la migration de fond. Le fast path ne doit
-    # toujours faire ni index ni canary COUNT(*).
-    assert "ttfb_ms" in src and "stop_reason" in src and "aborted" in src
+    assert "_REQUEST_COLUMN_MIGRATIONS" in src
+    assert "PRAGMA table_info(requests)" in src
+    assert "station" in src
     assert "SELECT COUNT" not in src
     assert "_REQUESTS_INDEXES" not in src
     assert "journal_mode=WAL" in src

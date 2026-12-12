@@ -721,24 +721,24 @@ def test_primary_quota_count_only_refreshes_at_true_fleet_exhaustion():
     assert module._primary_quota_count(health, stations, [1, 2], "deepseek") == 0
 
 
-def test_auth_throttling_switches_the_repair_to_wireguard():
+def test_a_failed_transport_walks_wireguard_and_openvpn():
+    """[2026-11-30] Une station doit pouvoir utiliser les deux transports.
+
+    AUTH_FAILED sur OpenVPN → `auto` (WireGuard d'abord, puis OpenVPN).
+    Tunnel/egress mort sur WireGuard → `auto` (OpenVPN doit avoir sa chance).
+    """
     module = _module()
     auth = {"health": {"last_error": "auth", "cause": "auth_failed"}}
     egress = {"health": {"last_error": "egress"}}
-    assert (
-        module._preferred_transport(auth, "openvpn-udp", "wireguard")
-        == "wireguard"
-    )
+    dead_wg = {"health": {"last_error": "no-egress"}, "egress_state": "tunnel_down"}
+    assert module._preferred_transport(auth, "openvpn-udp", "wireguard") == "auto"
+    assert module._preferred_transport(auth, "openvpn-udp", "") == "auto"
+    assert module._preferred_transport(auth, "wireguard", "wireguard") == "wireguard"
     assert (
         module._preferred_transport(egress, "openvpn-udp", "wireguard")
         == "openvpn-udp"
     )
-    assert (
-        module._preferred_transport(auth, "wireguard", "wireguard")
-        == "wireguard"
-    )
-    assert module._preferred_transport(auth, "openvpn-udp", "") == "openvpn-udp"
-    # Auto keeps the tri-stack loop even when the station is auth-throttled.
+    assert module._preferred_transport(dead_wg, "wireguard", "wireguard") == "auto"
     assert module._preferred_transport(auth, "auto", "wireguard") == "auto"
     assert module._preferred_transport(egress, "auto", "") == "auto"
 

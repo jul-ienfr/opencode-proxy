@@ -35,6 +35,7 @@ from free.ip_registry import (  # noqa: E402
     StationProbe,
 )
 from free.ip_registry.config import load_registry_config  # noqa: E402
+from free.ip_registry.preflight import PreflightProber  # noqa: E402
 
 
 async def _run(args) -> int:
@@ -81,6 +82,11 @@ async def _run(args) -> int:
                 args.max_attempts
                 or allocator_cfg.get("max_attempts_per_need", 20)
                 or 20
+            ),
+            # [P0 2026-11-20] T106 — filtrer DNS/port/handshake avant claim.
+            preflight=PreflightProber(),
+            preflight_timeout_s=float(
+                allocator_cfg.get("preflight_timeout_s", 3) or 3
             ),
         )
         outcome = await allocator.allocate(

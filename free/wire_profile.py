@@ -1,7 +1,7 @@
 """Profil wire officiel et empreinte — 023-client-usable-egress (T006).
 
-La capture active (``free/captures/2.3.0.json``) définit le corps, l'UA,
-l'ordre des 16 en-têtes, la grille des 13 outils et l'empreinte TLS. Ce module
+La capture active (``free/captures/2.4.1.json``) définit le corps, l'UA,
+l'ordre des 16 en-têtes, la grille des 14 outils et l'empreinte TLS. Ce module
 expose un constructeur d'empreinte et un contrôle de conformité, sans jamais
 composer un corps parallèle à ``opencode._free_wire_body``.
 
@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CAPTURE = ROOT / "free" / "captures" / "2.3.0.json"
+DEFAULT_CAPTURE = ROOT / "free" / "captures" / "2.4.1.json"
 DEFAULT_IMPERSONATION = ROOT / "free" / "impersonation.json"
 
 #: Clés officielles du corps chat/completions 2.3.0 (ordre de capture).
@@ -131,7 +131,22 @@ def load_profile(path: str | Path | None = None) -> WireProfile:
             "wire_profile: empty header order for %s; wire_fp will ignore headers",
             p,
         )
-    body_raw = data.get("body_raw") or ""
+    # [2026-12-11] La capture 2.4.1 (schéma courant) stocke le corps brut
+    # sous `_body_raw` ; les captures antérieures utilisaient `body_raw`.
+    # Sans ce repli, `load_profile` ne parsait ni les clés ni les outils et
+    # la conformité acceptait un corps sans les outils officiels.
+    body_raw = data.get("body_raw") or str(data.get("_body_raw") or "")
+    if not body_raw:
+        source = str(data.get("body_source") or "").strip()
+        if source:
+            source_path = Path(source)
+            if not source_path.is_absolute():
+                source_path = ROOT / source_path
+            try:
+                source_data = _load_json(source_path)
+                body_raw = str(source_data.get("_body_raw") or "")
+            except Exception:
+                body_raw = ""
     body_keys = data.get("body_keys") or []
     if not body_keys:
         try:
@@ -161,9 +176,9 @@ def load_profile(path: str | Path | None = None) -> WireProfile:
             tool_names = []
     tls = data.get("tls") or imp.get("tls") or {}
     profile = WireProfile(
-        version=str(data.get("version") or imp.get("version") or "2.3.0"),
+        version=str(data.get("version") or imp.get("version") or "2.4.1"),
         endpoint=str(data.get("endpoint") or imp.get("endpoint") or "/v1/chat/completions"),
-        ua=str(data.get("user_agent") or imp.get("user_agent") or "opencode/latest/2.3.0/cli"),
+        ua=str(data.get("user_agent") or imp.get("user_agent") or "opencode/latest/2.4.1/cli"),
         header_order=order,
         body_keys=tuple(str(k) for k in body_keys),
         tool_names=tuple(str(n) for n in tool_names if n),

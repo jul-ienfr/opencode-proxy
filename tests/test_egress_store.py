@@ -358,3 +358,20 @@ def test_list_options_oldest_first_walks_the_stalest_proofs(tmp_path):
         assert oldest[0].last_checked_at == 1_000.0
     finally:
         store.close()
+
+
+def test_credentials_survive_store_round_trip(tmp_path):
+    """[T021] Le store ne doit pas détruire user:pass au round-trip."""
+    store, _ = _store(tmp_path)
+    try:
+        store.upsert_option(_option(username="user", password="pa55"))
+        reloaded = store.list_options()[0]
+        assert reloaded.username == "user"
+        assert reloaded.password == "pa55"
+        # Un rafraîchissement sans credentials ne doit pas les effacer.
+        store.upsert_option(_option(username="", password=""))
+        again = store.list_options()[0]
+        assert again.username == "user"
+        assert again.password == "pa55"
+    finally:
+        store.close()

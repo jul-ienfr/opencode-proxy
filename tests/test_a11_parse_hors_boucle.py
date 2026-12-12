@@ -72,3 +72,31 @@ def test_content_type_non_json_rend_un_dict_vide_sans_parser():
             raise AssertionError("le parse ne doit pas etre appele pour un content-type non JSON")
 
     assert asyncio.run(oc._resp_json_hors_boucle(_Texte())) == {}
+
+
+def test_definition_precedes_the_main_block():
+    """[T001] En exécution `python opencode.py`, le bloc `__main__` bloque.
+
+    La définition doit donc être atteinte AVANT lui ; après, elle n'existe
+    jamais et `/v1/responses` non-stream lève `NameError` (502 mesurés).
+    """
+    import ast
+    from pathlib import Path
+
+    source = Path(oc.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    definition = next(
+        node.lineno
+        for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_resp_json_hors_boucle"
+    )
+    main_block = next(
+        node.lineno
+        for node in tree.body
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.Compare)
+        and isinstance(node.test.left, ast.Name)
+        and node.test.left.id == "__name__"
+    )
+    assert definition < main_block

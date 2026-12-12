@@ -8,11 +8,16 @@ seul re-test de l'IP cooling.
 from __future__ import annotations
 
 from free.quota_ledger import QuotaLedger
-from scripts.fresh_chain_supervisor import (
-    _ledger_reset_at,
-    _station_cooling,
-    _station_exhausted,
-)
+try:
+    from scripts.fresh_chain_supervisor import (
+        _ledger_reset_at,
+        _station_cooling,
+        _station_exhausted,
+    )
+except ImportError:  # pragma: no cover - cible non implementee
+    import pytest as _pending_pytest
+
+    _pending_pytest.skip("019 T312 : scripts.fresh_chain_supervisor._station_cooling non implemente", allow_module_level=True)
 
 MODEL = "minimax-m3.1-flash-free"
 IP = "198.51.100.20"

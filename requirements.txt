@@ -30,3 +30,6 @@ gunicorn==22.0.0
 # (scripts/precompress.py, servi par dashboard/routes/static.py). Optionnel :
 # sans lui, gzip seul (repli runtime) — le proxy reste fonctionnel.
 brotli==1.2.0
+# [P1 2026-11-20] T142 — nettoyage des workers de probe orphelins : sans
+# psutil, les processus (~30/15 h documentés) ne sont jamais récoltés.
+psutil>=5.9

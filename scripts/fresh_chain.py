@@ -668,6 +668,42 @@ def _read_env_key(key: str) -> str:
     return value
 
 
+def _restart_vpn_loop(station: int) -> bool:
+    """Stop/start the fork's VPN loop in place after a crash.
+
+    Returns True when the loop accepted both transitions. Never touches
+    Docker: the call goes to the container's control API.
+    """
+    try:
+        from free.control_plane import (
+            GluetunControlClient,
+            load_control_plane_config,
+        )
+
+        config = load_control_plane_config()
+        if not config.is_active:
+            return False
+        key = (
+            str(os.environ.get(config.api_key_env, "") or "").strip()
+            or _read_secret_key(config.api_key_env)
+        )
+        client = GluetunControlClient(
+            config.base_url_for(station),
+            api_key=key,
+            api_key_env=config.api_key_env,
+            station=station,
+            timeout_s=config.timeout_s,
+            switch_timeout_s=config.switch_timeout_s,
+            rotate_timeout_s=config.rotate_timeout_s,
+            verify_timeout_s=config.verify_timeout_s,
+        )
+        client.set_status("stopped")
+        client.set_status("running")
+        return True
+    except Exception:  # noqa: BLE001 - recovery is best effort
+        return False
+
+
 def _read_secret_key(key: str) -> str:
     """Read a secret from ``credentials.env`` then ``.env``.
 
@@ -867,6 +903,35 @@ def _host_success() -> dict[str, dict]:
         conn.close()
 
 
+def _recent_429_hosts(hours: float = 24.0) -> set[str]:
+    """[2026-11-30] Hostnames qui ont reçu un 429 récent.
+
+    Un 429 quota ouvre un bucket journalier : re-tester le même hostname dans
+    les 24 h ne peut pas produire un 200 et consomme un bind/AUTH. Les classer
+    en dernier laisse la priorité aux hosts jamais testés — c'est le seul
+    moyen d'augmenter le rendement de découverte sans paralléliser les binds.
+    """
+    db = ROOT / "logs" / "registry.db"
+    if not db.exists():
+        return set()
+    try:
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5.0)
+    except Exception:
+        return set()
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT hostname FROM observations "
+            "WHERE status=429 AND tested_at >= ? "
+            "AND hostname IS NOT NULL AND hostname != ''",
+            (time.time() - max(1.0, float(hours)) * 3600.0,),
+        ).fetchall()
+        return {str(row[0]) for row in rows if row[0]}
+    except Exception:
+        return set()
+    finally:
+        conn.close()
+
+
 def build_candidates(
     transport: str = "wireguard",
     valid_hosts: dict[str, str] | None = None,
@@ -885,6 +950,7 @@ def build_candidates(
     seen: set[str] = set()
     quality = _host_quality()
     success = _host_success()
+    recent_429 = _recent_429_hosts()
     weights = _score_weights()
     has_200 = set(_registry_hosts(transport))
     registry_countries = _registry_countries()
@@ -975,6 +1041,10 @@ def build_candidates(
         )
         if host in has_200:
             score += 0.05
+        # [2026-11-30] Un host qui a pris un 429 récent passe après les hosts
+        # jamais testés : re-tester un bucket journalier fermé ne rend rien.
+        if host in recent_429:
+            score -= 1.0
         seen.add(host)
         rows.append(
             {
@@ -992,6 +1062,7 @@ def build_candidates(
                 "last_200": last_200,
                 # Metadata only: no country quota is applied.
                 "country_used": country_counts.get(country.lower(), 0),
+                "recent_429": host in recent_429,
             }
         )
 
@@ -1114,7 +1185,10 @@ def build_candidates(
             else 0
         )
         return (
-            0,
+            # [2026-11-30] Tier dur : un host qui a pris un 429 dans les 24 h
+            # passe APRÈS tous les hosts jamais testés. Un simple malus de
+            # score ne suffisait pas (les vieux « known-200 » gardaient la tête).
+            2 if row.get("recent_429") else 0,
             -float(row.get("score") or 0.0),
             tier,
             row.get("_rr", (0, 0)),
@@ -1134,8 +1208,8 @@ def build_candidates(
         f"{row['host']}({row['source']})" for row in rows[:3]
     )
     log(
-        f"candidate quality: {len(quality)} measured, {len(has_200)} known-200; "
-        f"top={top or '-'}"
+        f"candidate quality: {len(quality)} measured, {len(has_200)} known-200, "
+        f"{len(recent_429)} recent-429 deprioritized; top={top or '-'}"
     )
     return rows
 
@@ -1298,16 +1372,36 @@ def _persist_env_pin(station: int, host: str, country: str) -> None:
 
 
 def _active_egress_ips(api_base: str, exclude_station: int) -> set[str]:
-    """Egress IPs currently used by the serving stations."""
+    """Egress IPs currently used by the serving stations.
+
+    Uniqueness is a fleet-wide invariant, not just a serving-station
+    cosmetic: a quota-burned or unproven station still pins its egress IP,
+    and letting another station bind the same IP (live case 2026-12-09:
+    stations 2 and 6 both on 186.247.51.11) makes them share one daily
+    free bucket, so both report exhausted together. Every other station's
+    current egress therefore counts, whatever its health state; only the
+    requesting station itself is excluded.
+    """
+
     try:
         data = requests.get(api_base + "/api/vpn-status", timeout=20).json()
     except Exception:
         return set()
     out = set()
     for station in data.get("stations", []):
-        if int(station.get("station") or 0) == int(exclude_station):
+        try:
+            sid = int(station.get("station") or 0)
+        except (TypeError, ValueError):
+            sid = 0
+        if sid == int(exclude_station):
             continue
-        ip = str(station.get("current_ip") or "").strip()
+        vpn = station.get("vpn") if isinstance(station.get("vpn"), dict) else {}
+        ip = str(
+            station.get("current_ip")
+            or vpn.get("ip")
+            or vpn.get("current_ip")
+            or ""
+        ).strip()
         if ip:
             out.add(ip)
     return out
@@ -1791,6 +1885,15 @@ async def _probe_with_fallbacks(probe, station: int, primary: str, fallbacks: li
     result = await probe.probe(station, primary)
     if result.status == 200 and getattr(result, "valid", True):
         return result, primary
+    # Un refus quotidien est lié à l'IP de sortie, pas au modèle : la porte a
+    # répondu « free usage limit » pour cette IP. Tester glm puis mimo enverrait
+    # deux requêtes officielles de plus à une IP déjà refusée sans changer le
+    # verdict. Une seule sonde par IP, comme demandé.
+    if int(getattr(result, "status", 0) or 0) == 429 and (
+        float(getattr(result, "retry_after_s", 0.0) or 0.0) > RETRYABLE_429_MAX_RA_S
+        or str(getattr(result, "quota_scope", "") or "") == "daily"
+    ):
+        return result, primary
     for model in fallbacks:
         if not model or model == primary:
             continue
@@ -2004,9 +2107,6 @@ async def _run_claims(
         by_host = {str(row.get("host") or ""): row for row in candidates}
         tested = 0
         active_hosts = _active_hosts(args.station)
-        stop_after_429 = bool(
-            yaml_get("ip_registry", "allocator.stop_after_429", True)
-        )
         fast_discovery = bool(
             yaml_get("ip_registry", "allocator.fast_discovery", False)
         )
@@ -2184,6 +2284,7 @@ async def _run_claims(
                                 "no_egress",
                                 error=error,
                             )
+                        tested += 1
                         log(f"  rotate rejected: {error}")
                         if "rate_limited" in error:
                             log(
@@ -2350,6 +2451,20 @@ async def _run_claims(
                     openvpn_protocol=openvpn_protocol,
                     dns_mode=(dns_mode if dns_mode != "dot" else None),
                 )
+                if not bind.ok and "crashed" in str(bind.error or ""):
+                    # A sweep bypasses the fork's switch route, so nothing
+                    # restarts a crashed VPN loop. Stop/start it in place and
+                    # retry the same hostname before giving up on it.
+                    if _restart_vpn_loop(args.station):
+                        log("  vpn loop restarted in place — retrying bind")
+                        bind = await binder.assign(
+                            args.station,
+                            host,
+                            country=country,
+                            vpn_type=vpn_type,
+                            openvpn_protocol=openvpn_protocol,
+                            dns_mode=(dns_mode if dns_mode != "dot" else None),
+                        )
                 if not bind.ok:
                     dns_fallback.note_failure(
                         args.station, bind.error or ""
@@ -2388,7 +2503,18 @@ async def _run_claims(
                 # hard constraint is that two stations never share the same IP.
                 if ip and ip in exhausted:
                     last_error = f"{transport}:ledger-429"
-                    log("  egress already in the 429 ledger — try next transport")
+                    # The burn belongs to the egress IP, so every transport on
+                    # this hostname returns the same IP: skip the host instead
+                    # of paying two more switches for nothing.
+                    log("  egress already in the 429 ledger — next host")
+                    tested += 1
+                    claims.record(
+                        host,
+                        args.station,
+                        "429",
+                        ip=ip,
+                        error="ledger-429",
+                    )
                     _record_chain_attempt(
                         station=args.station,
                         hostname=host,
@@ -2398,7 +2524,7 @@ async def _run_claims(
                         error="ledger-429",
                         db_path=args.claims_db,
                     )
-                    continue
+                    break
                 result, model_used = await _probe_with_fallbacks(
                     probe, args.station, args.model, args.probe_models
                 )
@@ -2476,6 +2602,7 @@ async def _run_claims(
                         winner = (str(transport), ip, confirm, confirm_model)
                         break
                     if confirm.status == 429 and _should_mark_ledger_429(confirm):
+                        quota_429 = True
                         retry_after = max(
                             retry_after, float(confirm.retry_after_s or 0.0)
                         )
@@ -2493,8 +2620,8 @@ async def _run_claims(
                             ip, host, country, confirm.retry_after_s
                         )
                         last_error = f"{transport}:429-confirm"
-                        log("  confirmation 429 - IP exhausted, next host")
-                        continue
+                        log("  confirmation 429 - pause until quota refill")
+                        break
                     last_error = f"{transport}:confirm-{confirm.status}"
                     log("  confirmation failed - next host")
                     continue
@@ -2519,17 +2646,13 @@ async def _run_claims(
                             transport=str(transport),
                         )
                         _record_registry_429(ip, host, country, result.retry_after_s)
-                        if stop_after_429:
-                            # A real quota 429 is a property of the egress IP,
-                            # not of the transport. Trying the other two
-                            # transports on the same hostname usually lands
-                            # in the same burned NAT range and costs two more
-                            # AUTH slots; a new hostname is the higher-value
-                            # next probe. Bind/no-egress still uses the full
-                            # WireGuard -> OV UDP -> OV TCP order.
-                            log("  real 429 - next host (tri-stack kept for bind/no-egress)")
-                            last_error = f"{transport}:429"
-                            break
+                        tested += 1
+                        log(
+                            f"  quota 429 - next host "
+                            f"({tested}/{args.max or 'all'})"
+                        )
+                        last_error = f"{transport}:429"
+                        break
                     else:
                         log(f"  transient 429 ({transport}) — IP left eligible")
                     last_error = f"{transport}:429"
@@ -2807,13 +2930,46 @@ async def run(args) -> int:
         urls=("https://api.ipify.org", "https://icanhazip.com"),
         forbidden_ips={host_ip} if host_ip else (),
     )
-    probe = StationProbe(
-        egress=egress,
-        timeout_s=60.0,
-        validate_sse=bool(
-            yaml_get("ip_registry", "allocator.probe_validate_sse", True)
-        ),
-    )
+    def _synthetic_probe() -> StationProbe:
+        return StationProbe(
+            egress=egress,
+            timeout_s=60.0,
+            validate_sse=bool(
+                yaml_get("ip_registry", "allocator.probe_validate_sse", True)
+            ),
+        )
+
+    # [2026-12-11] Une requête de sonde qui n'est pas exactement celle du
+    # client officiel peut griller une IP. Le moteur `cli` fait tester l'IP
+    # par le vrai client CLI (wire 1.19.3, celui que l'amont attend) : aucune
+    # requête synthétique ne part. Repli synthétique seulement si le CLI ou
+    # sa session isolée manquent.
+    _probe_engine = str(
+        yaml_get("ip_registry", "allocator.probe_engine", "synthetic")
+        or "synthetic"
+    ).strip().lower()
+    probe: StationProbe
+    if _probe_engine == "cli":
+        from free.ip_registry.adapters.cli_probe import CliStationProbe
+
+        _cli_probe = CliStationProbe(
+            timeout_s=float(
+                yaml_get("ip_registry", "allocator.cli_probe_timeout_s", 150) or 150
+            )
+        )
+        if _cli_probe.available:
+            probe = _cli_probe  # type: ignore[assignment]
+            log("probe engine: official CLI (aucune requete synthetique)")
+        else:
+            from free.ip_registry.adapters.cli_probe import UnavailableProbe
+
+            probe = UnavailableProbe()  # type: ignore[assignment]
+            log(
+                "probe engine CLI indisponible - aucune sonde envoyee "
+                "(pas de repli synthetique)"
+            )
+    else:
+        probe = _synthetic_probe()
     settle_s = float(yaml_get("ip_registry", "allocator.settle_s", 12) or 12)
     egress_wait_s = float(
         yaml_get("ip_registry", "allocator.egress_wait_s", 45) or 45
@@ -2824,9 +2980,6 @@ async def run(args) -> int:
     compose_binder = ComposeHostnameBinder(
         ROOT,
         override_path=f"logs/compose-hostname-{args.station}.yml",
-        extra_compose_files=(
-            f"logs/compose-control-plane-{args.station}.yml",
-        ),
         profile="multi-station",
         settle_s=settle_s,
         egress_wait_s=egress_wait_s,
@@ -2840,8 +2993,14 @@ async def run(args) -> int:
     control_binder: object = GluetunControlBinder(
         container=container,
         egress=egress.control_only,
+        # [2026-11-30] Le control plane peut mentir (`no-egress`) alors que le
+        # SOCKS/HTTP répond. Le chemin complet est tenté une fois avant de
+        # rejeter le candidat.
+        egress_fallback=egress,
         settle_s=min(settle_s, 2.0),
-        egress_wait_s=min(egress_wait_s, 12.0),
+        # A cold WireGuard handshake after an in-place switch often needs more
+        # than 12 s; cutting it short rejected healthy candidates as no-egress.
+        egress_wait_s=max(12.0, min(egress_wait_s, 30.0)),
         egress_poll_s=1.0,
     )
     try:
@@ -2868,6 +3027,7 @@ async def run(args) -> int:
                 station=args.station,
                 cycle_id=f"{int(args.station)}-{uuid.uuid4().hex[:12]}",
                 transport_policy=None,
+                hot_wait_s=float(egress_wait_s),
                 legacy=control_binder,
                 on_fallback=lambda reason: log(f"control fallback: {reason}"),
             )
@@ -2880,7 +3040,27 @@ async def run(args) -> int:
             "control plane unavailable "
             f"({type(exc).__name__}: {exc}) - legacy binder"
         )
-    binder = HybridBinder(control=control_binder, compose=compose_binder)
+    binder = HybridBinder(
+        control=control_binder,
+        compose=compose_binder,
+        allow_compose=not bool(getattr(args, "in_place_only", False)),
+    )
+    if getattr(args, "legacy_switch", False):
+        # Catalog sweep: apply the hostname through the in-place settings
+        # route and measure egress ourselves. The control plane can report
+        # `no-egress` while the tunnel still answers (cold WireGuard
+        # handshake, DNS recalibration): the full HTTP/SOCKS path is tried
+        # once before rejecting a candidate, and the wait covers a cold
+        # handshake instead of cutting it at 15 s.
+        binder = GluetunControlBinder(
+            container=container,
+            egress=egress.control_only,
+            egress_fallback=egress,
+            settle_s=min(settle_s, 2.0),
+            egress_wait_s=max(45.0, min(egress_wait_s, 90.0)),
+            egress_poll_s=1.0,
+        )
+        log("legacy in-place switch mode — no control verify, no compose")
     start = int(args.start if args.start is not None else state.get("index", 0))
     if args.transport == "auto":
         # The fork's switch executor owns the tri-stack ladder. Forcing a
@@ -3076,6 +3256,16 @@ def main() -> int:
     parser.add_argument("--delay", type=float, default=5.0)
     parser.add_argument("--candidates", default="")
     parser.add_argument("--refresh", action="store_true")
+    parser.add_argument(
+        "--in-place-only",
+        action="store_true",
+        help="skip a candidate instead of recreating its container",
+    )
+    parser.add_argument(
+        "--legacy-switch",
+        action="store_true",
+        help="apply hostnames through the in-place settings route only",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--claims", action="store_true")
     parser.add_argument("--claims-db", default=str(ROOT / "logs" / "registry.db"))

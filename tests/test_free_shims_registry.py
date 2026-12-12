@@ -237,15 +237,14 @@ class TestInjection:
             }
         )
         names = [t["function"]["name"] for t in wire.get("tools") or []]
-        assert names == official + ["my_tool"]
+        assert names == official
 
-    def test_tool_choice_auto_meme_sans_outil_client(self):
-        """Le gate refuse `none` ; la note système interdit les placeholders."""
+    def test_tool_choice_is_not_added_without_client_tool(self):
         wire = self._wire({"messages": [{"role": "user", "content": "hi"}]})
-        assert wire.get("tool_choice") == "auto"
-        assert "No client tools" in wire["messages"][0]["content"]
+        assert "tool_choice" not in wire
+        assert "No client tools" not in wire["messages"][0]["content"]
 
-    def test_tool_choice_auto_quand_le_client_a_des_outils(self):
+    def test_tool_choice_is_not_added_with_client_tool(self):
         wire = self._wire(
             {
                 "messages": [{"role": "user", "content": "hi"}],
@@ -261,4 +260,4 @@ class TestInjection:
                 ],
             }
         )
-        assert wire.get("tool_choice") == "auto"
+        assert "tool_choice" not in wire

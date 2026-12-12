@@ -48,11 +48,10 @@ def test_rotate_changes_face_same_ip(tmp_path):
         assert after["ip"] == "9.9.9.9"
         assert after["generation"] == 1
         assert after["ses"] != before["ses"], "nouveau ses_"
-        # [2026-11-06] Le profil officiel est gelé sur la version 1.19.5 /
-        # client desktop : la rotation change le ses_ et le project, pas la
-        # version réseau. Les anciennes versions ne sont plus émises.
-        assert after["version"] == "1.19.5"
-        assert after["client"] == "desktop"
+        # La rotation change le ses_ et le project ; seules les deux
+        # dernières versions officielles restent émises.
+        assert after["version"] in {"2.4.1", "2.3.0"}
+        assert after["client"] == "cli"
         again = v.rotate_installation("9.9.9.9")
         assert again["generation"] == 2
         assert again["ses"] != after["ses"]
@@ -72,10 +71,10 @@ def test_rotate_forced_version_respected_but_ses_fresh(tmp_path):
         import free.identities as _fi
 
         _fi._VAULT = None
-        v = IdentityVault(base_project="global", forced_version="1.19.3")
+        v = IdentityVault(base_project="global", forced_version="2.3.0")
         before = v.get("9.9.9.9").snapshot()
         after = v.rotate_installation("9.9.9.9")
-        assert after["version"] == "1.19.3"
+        assert after["version"] == "2.3.0"
         assert after["ses"] != before["ses"]
 
 

@@ -1,0 +1,476 @@
+[
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 87,
+      "row": 45
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_anthropic.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import hashlib\r\nimport json\r\nimport re\r\nimport time\r\nimport uuid\r\nfrom collections import OrderedDict\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom config.effort_policy import resolve_effort as _resolve_effort\r\nfrom dashboard.display import debug as _debug\r\n\r\nfrom .mapping_io import (\r\n    _apply_anthropic_effort,\r\n    _extract_text,\r\n    _normalize_tool_schema,\r\n    _set_output_token_limit,\r\n    _tool_id_or_stable,\r\n    _usage_int,\r\n    anthropic_usage_from_openai,\r\n)\r\nfrom .mapping_relay import _relay_anthropic_optional_fields\r\nfrom .mapping_tools import (\r\n    _PARITY_DISABLED,\r\n    filter_empty_anthropic_messages,\r\n    restore_tool_name,\r\n    scrub_claude_tool_id,\r\n)\r\nfrom .tool_aliases import adapt_tool_call, dropped_tool_call_text, tool_call_supported\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 47
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 2,
+      "row": 56
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import hashlib\r\nimport json\r\nfrom collections import OrderedDict\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\nfrom config import yaml_get\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom config.effort_policy import resolve_effort as _resolve_effort\r\nfrom dashboard.display import debug as _debug\r\n\r\nfrom .mapping_io import (\r\n    _REDACTED_THINKING_CACHE_MAX,\r\n    _apply_anthropic_effort,\r\n    _apply_top_level_cache_control,\r\n    _cache_control_to_openai_breakpoint,\r\n    _drop_orphan_tool_messages,\r\n    _enforce_cache_breakpoint_limit,\r\n    _extract_text,\r\n    _normalize_tool_schema,\r\n    _redacted_thinking_cache,\r\n    _restructure_for_cache,\r\n    _set_output_token_limit,\r\n    _strip_billing_header,\r\n    _system_cache_control,\r\n    _tool_id_or_stable,\r\n)\r\nfrom .mapping_relay import (\r\n    _relay_chat_optional_fields,\r\n    _remap_chat_history_names,\r\n    _remap_chat_tool_choice,\r\n    _sanitize_chat_tools,\r\n)\r\nfrom .mapping_relay import (\r\n    filter_anthropic_request_body as _filter_anthropic_request_body,\r\n)\r\nfrom .mapping_tools import (\r\n    _HAS_SYNTHETIC_REASONING_KEY,\r\n    _PARITY_DISABLED,\r\n    _TOOL_NAME_MAP_KEY,\r\n    _apply_cache_control_to_messages,\r\n    _apply_opencode_client_parity,\r\n)\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 59
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "F401",
+    "end_location": {
+      "column": 28,
+      "row": 29
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "from .mapping_io import (\r\n    _REDACTED_THINKING_CACHE_MAX,\r\n    _apply_top_level_cache_control,\r\n    _cache_control_to_openai_breakpoint,\r\n    _drop_orphan_tool_messages,\r\n    _enforce_cache_breakpoint_limit,\r\n    _extract_text,\r\n    _normalize_tool_schema,\r\n    _redacted_thinking_cache,\r\n    _restructure_for_cache,\r\n    _set_output_token_limit,\r\n    _system_cache_control,\r\n    _strip_billing_header,\r\n    _tool_id_or_stable,\r\n)",
+          "end_location": {
+            "column": 2,
+            "row": 42
+          },
+          "location": {
+            "column": 1,
+            "row": 27
+          }
+        }
+      ],
+      "message": "Remove unused import: `.mapping_io._apply_anthropic_effort`"
+    },
+    "location": {
+      "column": 5,
+      "row": 29
+    },
+    "message": "`.mapping_io._apply_anthropic_effort` imported but unused",
+    "name": "unused-import",
+    "noqa_row": 29,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-import"
+  },
+  {
+    "cell": null,
+    "code": "F401",
+    "end_location": {
+      "column": 37,
+      "row": 54
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_convert.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "from .mapping_tools import (\r\n    _HAS_SYNTHETIC_REASONING_KEY,\r\n    _PARITY_DISABLED,\r\n    _TOOL_NAME_MAP_KEY,\r\n    _apply_opencode_client_parity,\r\n)",
+          "end_location": {
+            "column": 2,
+            "row": 56
+          },
+          "location": {
+            "column": 1,
+            "row": 50
+          }
+        }
+      ],
+      "message": "Remove unused import: `.mapping_tools._apply_cache_control_to_messages`"
+    },
+    "location": {
+      "column": 5,
+      "row": 54
+    },
+    "message": "`.mapping_tools._apply_cache_control_to_messages` imported but unused",
+    "name": "unused-import",
+    "noqa_row": 54,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-import"
+  },
+  {
+    "cell": null,
+    "code": "F401",
+    "end_location": {
+      "column": 67,
+      "row": 23
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_io.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 24
+          },
+          "location": {
+            "column": 1,
+            "row": 23
+          }
+        }
+      ],
+      "message": "Remove unused import: `config.effort_policy.resolve_effort`"
+    },
+    "location": {
+      "column": 52,
+      "row": 23
+    },
+    "message": "`config.effort_policy.resolve_effort` imported but unused",
+    "name": "unused-import",
+    "noqa_row": 23,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-import"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 46,
+      "row": 33
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_relay.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import json\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom dashboard.display import debug as _debug\r\n\r\nfrom .mapping_io import _effort_to_reasoning\r\nfrom .mapping_tools import (\r\n    _PARITY_DISABLED,\r\n    _TOOL_NAME_MAP_KEY,\r\n    _TOOL_NAME_RE,\r\n    TOOL_NAME_MAX_LEN,\r\n    _inverse_tool_name_lookup,\r\n    _register_defensive_short,\r\n    filter_empty_anthropic_messages,\r\n    sanitize_tool_names,\r\n)\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 36
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 46,
+      "row": 35
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import json\r\nimport uuid\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom config.effort_policy import resolve_effort as _resolve_effort\r\nfrom dashboard.display import debug as _debug\r\n\r\nfrom .mapping_io import (\r\n    _apply_anthropic_effort,\r\n    _extract_cache_tokens,\r\n    _extract_reasoning_tokens,\r\n    _normalize_tool_schema,\r\n    _set_output_token_limit,\r\n    _tool_id_or_stable,\r\n    _usage_int,\r\n)\r\nfrom .mapping_relay import _relay_anthropic_optional_fields\r\nfrom .mapping_tools import _responses_part_to_anthropic, restore_tool_name, scrub_claude_tool_id\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 38
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 88,
+      "row": 43
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import json\r\nimport time\r\nimport uuid\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\nfrom .mapping_io import (\r\n    _HAS_SYNTHETIC_REASONING_KEY,\r\n    _TOOL_NAME_MAP_KEY,\r\n    _clamp_max_output_tokens,\r\n    _drop_orphan_responses_input,\r\n    _ensure_encrypted_content_include,\r\n    _local_signature,\r\n    _normalize_tool_schema,\r\n    _resolve_schema_profile,\r\n    _set_output_token_limit,\r\n    _tool_id_or_stable,\r\n    anthropic_usage_from_openai,\r\n)\r\nfrom .mapping_relay import (\r\n    _is_responses_reasoning_model,\r\n    _normalize_responses_tool_choice,\r\n    _relay_anthropic_optional_fields,\r\n    _relay_response_format,\r\n    _relay_responses_optional_fields,\r\n    _relay_responses_storage_fields,\r\n    _remap_responses_history_names,\r\n    _remap_responses_tool_choice,\r\n    _sanitize_native_responses_request,\r\n    _strip_responses_item_ids,\r\n)\r\nfrom .mapping_tools import _effort_to_reasoning, restore_tool_name, sanitize_tool_names\r\n\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 46
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "F401",
+    "end_location": {
+      "column": 28,
+      "row": 27
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "from .mapping_io import (\r\n    _HAS_SYNTHETIC_REASONING_KEY,\r\n    _TOOL_NAME_MAP_KEY,\r\n    _clamp_max_output_tokens,\r\n    _drop_orphan_responses_input,\r\n    _ensure_encrypted_content_include,\r\n    _local_signature,\r\n    _normalize_tool_schema,\r\n    _resolve_schema_profile,\r\n    _tool_id_or_stable,\r\n    anthropic_usage_from_openai,\r\n)",
+          "end_location": {
+            "column": 2,
+            "row": 30
+          },
+          "location": {
+            "column": 1,
+            "row": 18
+          }
+        }
+      ],
+      "message": "Remove unused import: `.mapping_io._set_output_token_limit`"
+    },
+    "location": {
+      "column": 5,
+      "row": 27
+    },
+    "message": "`.mapping_io._set_output_token_limit` imported but unused",
+    "name": "unused-import",
+    "noqa_row": 27,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-import"
+  },
+  {
+    "cell": null,
+    "code": "F401",
+    "end_location": {
+      "column": 37,
+      "row": 39
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "from .mapping_relay import (\r\n    _is_responses_reasoning_model,\r\n    _normalize_responses_tool_choice,\r\n    _relay_response_format,\r\n    _relay_responses_optional_fields,\r\n    _relay_responses_storage_fields,\r\n    _remap_responses_history_names,\r\n    _remap_responses_tool_choice,\r\n    _sanitize_native_responses_request,\r\n    _strip_responses_item_ids,\r\n)",
+          "end_location": {
+            "column": 2,
+            "row": 42
+          },
+          "location": {
+            "column": 1,
+            "row": 31
+          }
+        }
+      ],
+      "message": "Remove unused import: `.mapping_relay._relay_anthropic_optional_fields`"
+    },
+    "location": {
+      "column": 5,
+      "row": 39
+    },
+    "message": "`.mapping_relay._relay_anthropic_optional_fields` imported but unused",
+    "name": "unused-import",
+    "noqa_row": 39,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-import"
+  },
+  {
+    "cell": null,
+    "code": "E402",
+    "end_location": {
+      "column": 46,
+      "row": 56
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": null,
+    "location": {
+      "column": 1,
+      "row": 56
+    },
+    "message": "Module level import not at top of file",
+    "name": "module-import-not-at-top-of-file",
+    "noqa_row": 56,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 46,
+      "row": 56
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_responses_request.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "from dashboard.display import debug as _debug\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 59
+          },
+          "location": {
+            "column": 1,
+            "row": 56
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 56
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 56,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 42,
+      "row": 28
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_stream.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import json\r\nimport time\r\nimport uuid\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom dashboard.display import debug as _debug\r\n\r\nfrom .mapping_io import _tool_id_or_stable\r\nfrom .mapping_tools import restore_tool_name\r\nfrom .tool_aliases import adapt_tool_call\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 30
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 46,
+      "row": 23
+    },
+    "filename": "c:\\Users\\julie\\Downloads\\opencode-proxy-one\\app\\protocol\\mapping_tools.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "import hashlib\r\nimport json\r\nimport re\r\nfrom typing import Any\r\n\r\n# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est\r\n# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash\r\n# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le\r\n# proxy 5-10x plus lent sans aucun signal.\r\nimport orjson as _orjson  # type: ignore\r\n\r\n# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).\r\n# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même\r\n# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),\r\n# aucun risque de cycle ``config/*``.\r\nfrom dashboard.display import debug as _debug\r\n\r\n",
+          "end_location": {
+            "column": 1,
+            "row": 26
+          },
+          "location": {
+            "column": 1,
+            "row": 7
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 7
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 7,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  }
+]

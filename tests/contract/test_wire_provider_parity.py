@@ -61,8 +61,8 @@ def test_provider_wire_fp_parity(profile):
         wires[name] = wire
     # All providers must declare the official wire profile version
     for name in pc.PROVIDER_NAMES:
-        assert caps_map[name].wire_profile == "2.3.0", (
-            f"{name} wire_profile mismatch: expected '2.3.0', got "
+        assert caps_map[name].wire_profile == "2.4.1", (
+            f"{name} wire_profile mismatch: expected '2.4.1', got "
             f"{caps_map[name].wire_profile!r}"
         )
     # Provider paths do not alter the body by design: assert the same body

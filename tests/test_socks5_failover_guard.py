@@ -57,17 +57,78 @@ def test_socks5_timeout_respects_redundancy_floor():
 
 def test_capacity_snapshot_counts_socks5_endpoints():
     pool, first, _calls = _pool()
-    third = Socks5Endpoint("127.0.0.1", 11086, label="warp-c", ipv6=True, index=2)
-    pool._socks5_eps = [first, *pool._socks5_eps[1:], third]
-    pool._socks5_usable = (
-        lambda endpoint, exclude_approaching=False, ignore_latency_cool=False, model=None: endpoint.pid
-        != "warp-b"
+    third = Socks5Endpoint(
+        "127.0.0.1", 11086, label="warp-c", ipv6=True, index=2,
+        egress_ip="2a09:bac5:32d6:26aa::3da:3c",
     )
+    first.egress_ip = "2a09:bac5:32d3:28aa::40d:31"
+    first.current_ip = first.egress_ip
+    pool._socks5_eps[1].egress_ip = "2a09:bac5:32d3:14dc::214:c4"
+    pool._socks5_eps[1].current_ip = pool._socks5_eps[1].egress_ip
+    third.current_ip = third.egress_ip
+    pool._socks5_eps = [first, *pool._socks5_eps[1:], third]
+    pool._socks5_client_usable = lambda endpoint: endpoint.pid != "warp-b"
+    pool.model_usable = lambda model, endpoint, **kw: (endpoint.pid != "warp-b", None)
     cap = pool.capacity_snapshot()
     assert cap["configured_stations"] == 3
     assert cap["usable_stations"] == 2
+    assert cap["unique_buckets_with_quota"] == 2
     assert cap["capacity_degraded"] is True
-    assert cap["capacity_reason"] == "2/3 endpoints usable"
+    assert cap["capacity_reason"] == "2/6 buckets avec quota"
+
+
+def _socks_eps(*specs):
+    """Construit des Socks5Endpoint ``(label, egress_ip)`` pour la capacité."""
+    return [
+        Socks5Endpoint(
+            "127.0.0.1",
+            11080 + i,
+            label=label,
+            ipv6=":" in ip,
+            egress_ip=ip,
+            managed=True,
+            provider="warp",
+        )
+        for i, (label, ip) in enumerate(specs)
+    ]
+
+
+def test_capacity_snapshot_duplicate_nat_bucket_keeps_points():
+    """4 aliases IPv4 NAT + 12 /64 distincts = 13 points, pas 3 doublons en panne."""
+    pool, _first, _calls = _pool()
+    eps = _socks_eps(
+        *[(f"warp-v4-{i}", "104.28.230.202") for i in range(4)],
+        *[(f"warp-v6-{i}", f"2a09:bac5:32d3:{i:04x}::1") for i in range(12)],
+    )
+    pool._socks5_eps = eps
+    pool._last_model = "m"
+    pool._socks5_client_usable = lambda endpoint: True
+    pool.model_usable = lambda model, endpoint, **kw: (True, None)
+    cap = pool.capacity_snapshot()
+    assert cap["configured_stations"] == 16
+    assert cap["usable_stations"] == 16
+    assert cap["duplicate_stations"] == 3
+    assert cap["unique_usable_buckets"] == 13
+    assert cap["unique_buckets_with_quota"] == 13
+    assert cap["target_slots"] == 6
+    assert cap["capacity_degraded"] is False
+    assert cap["capacity_reason"] is None
+    assert cap["capacity_notes"] == ["3 endpoint(s) partagent un bucket"]
+
+
+def test_capacity_snapshot_below_target_buckets_is_degraded():
+    pool, _first, _calls = _pool()
+    eps = _socks_eps(
+        *[(f"warp-v6-{i}", f"2a09:bac5:32d3:{i:04x}::1") for i in range(5)]
+    )
+    pool._socks5_eps = eps
+    pool._last_model = "m"
+    pool._socks5_client_usable = lambda endpoint: True
+    pool.model_usable = lambda model, endpoint, **kw: (True, None)
+    cap = pool.capacity_snapshot()
+    assert cap["unique_buckets_with_quota"] == 5
+    assert cap["capacity_degraded"] is True
+    assert cap["capacity_reason"] == "5/6 buckets avec quota"
 
 
 def test_apply_bad_mark_keeps_socks5_floor_for_timeout():

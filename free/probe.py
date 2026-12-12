@@ -2,7 +2,7 @@
 
 Contrat : un GET statique via le SOCKS5 de la station, jamais l'endpoint
 d'inférence, donc zéro quota. Le GET utilise le replay TLS/headers officiel
-(1.19.5) pour ne pas être refusé sur la seule signature réseau. La sonde ne
+(2.4.1) pour ne pas être refusé sur la seule signature réseau. La sonde ne
 décide pas de la santé du tunnel : elle fournit une mesure de latence et un
 signal de vivacité.
 """
@@ -59,7 +59,7 @@ async def probe_station(station: Any, *, url: str | None = None, timeout: float 
         try:
             import opencode as oc
 
-            impersonate, fp = oc._get_free_fp_kwargs("1.19.5")
+            impersonate, fp = oc._get_free_fp_kwargs("2.4.1")
             if impersonate:
                 kwargs["impersonate"] = impersonate
             if fp:

@@ -31,6 +31,13 @@ from .transport import DEFAULT_TRANSPORT_ORDER, TransportPlan, build_plan
 
 _LOG = logging.getLogger(__name__)
 
+#: [P0 2026-11-20] T018 — en mode shadow, relâcher un candidat avec
+#: ``next_eligible_at=0`` le rendait immédiatement re-claimable : la passe le
+#: reprenait jusqu'à ``limit`` et créait des milliers d'epochs sur le même
+#: ensemble (6 769 epochs mesurés, `SUM(tested)` ×20,6). Différer la
+#: ré-éligibilité pour que la passe **progresse** vers les autres candidats.
+_SHADOW_RELEASE_DEFER_S = 300.0
+
 
 class StationAdapter(Protocol):
     """One station's bind + free-gate probe."""
@@ -158,7 +165,15 @@ class QualificationSweep:
                     break
                 result.claimed += 1
                 if is_shadow:
-                    self.store.release(candidate.hostname, status=CandidateStatus.PENDING, now=self._clock())
+                    self.store.release(
+                        candidate.hostname,
+                        status=CandidateStatus.PENDING,
+                        now=self._clock(),
+                        next_eligible_at=self._clock() + _SHADOW_RELEASE_DEFER_S,
+                    )
+                    # Le candidat a été réclamé mais pas testé : compter le
+                    # skip empêche l'epoch de mentir sur son avancement.
+                    result.skipped += 1
                     continue
                 if self.adapter is None:
                     self.store.release(

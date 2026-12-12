@@ -805,6 +805,86 @@ async def test_proactive_free_wire_trigger_uses_gate_budget(monkeypatch):
     assert len(calls) == 2
 
 
+@pytest.mark.asyncio
+async def test_proactive_free_wire_triggers_for_official_signature(monkeypatch):
+    """Ember/OpenCode : un corps à signature officielle > gate doit être résumé.
+
+    Avant le correctif, l'exclusion « system officiel + read » laissait
+    `_trim_free_wire_messages` jeter les vieux tours sans résumé (mesuré sur
+    Ember : p99 672k tokens d'entrée).
+    """
+    import opencode as oc
+
+    calls = []
+
+    async def fake_condense(history, **kwargs):
+        calls.append((list(history), dict(kwargs)))
+        return [{"role": "user", "content": "<conversation-checkpoint>CP</conversation-checkpoint>"}]
+
+    monkeypatch.setattr(oc, "_maybe_condense", fake_condense)
+    monkeypatch.setattr(oc, "_free_max_wire_bytes", lambda: 1000)
+    monkeypatch.setattr(oc, "_free_wire_baseline_bytes", lambda body: 300)
+    monkeypatch.setattr(oc, "_effective_free_model_map", lambda: {"paid": "paid-free"})
+    monkeypatch.setattr(
+        oc,
+        "_compaction_summarizer_plan_full",
+        lambda *a, **k: ("paid-free", "e", "openai", "chat", True, None),
+    )
+    monkeypatch.setattr(oc, "_estimate_input_tokens", lambda body: 10**9)
+    monkeypatch.setattr("config.limits.context_limit", lambda model: 1_000_000)
+    _sc_cfg = {
+        "enabled": True,
+        "auto": True,
+        "buffer": 0,
+        "max_attempts": 1,
+        "keep_tail": True,
+        "keep_tokens": 15000,
+        "summary_max_tokens": 2048,
+    }
+
+    def _fake_sc(key=None, default=None):
+        if key is None:
+            return dict(_sc_cfg)
+        return _sc_cfg.get(key, default)
+
+    monkeypatch.setattr(oc, "get_server_compaction", _fake_sc)
+
+    class _Req:
+        headers = {"x-opencode-session-id": "ses_official_signature"}
+
+    read_tool = {
+        "type": "function",
+        "function": {
+            "name": "read",
+            "description": "r",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    }
+    history = [
+        dict(oc._official_free_payload()["system"]),
+        {"role": "user", "content": "tâche"},
+        {"role": "assistant", "content": "réponse"},
+        {"role": "user", "content": "suite"},
+    ]
+    body = {"model": "paid", "messages": history, "tools": [read_tool]}
+    out = await oc._maybe_proactive_condense(
+        body,
+        b"x" * 5000,
+        model_id="paid",
+        endpoint="e",
+        protocol="openai",
+        history_api="chat",
+        history_messages=history,
+        request=_Req(),
+        req_id="r-official",
+    )
+    assert out and out[0]["content"].startswith("<conversation-checkpoint>"), (
+        "un corps à signature officielle au-delà du gate est resté non résumé : "
+        "le trim destructif va jeter les vieux tours"
+    )
+    assert len(calls) == 1
+
+
 def test_recent_context_includes_reasoning_and_tool_error():
     """Parité messageToText : raisonnement + distinction Tool result/error."""
     from app.compaction.truncate import serialize_recent_context

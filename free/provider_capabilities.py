@@ -29,7 +29,7 @@ class ProviderCapabilities:
     quota_source: str
     health_source: str
     reserve_eligible: bool
-    wire_profile: str = "2.3.0"
+    wire_profile: str = "2.4.1"
 
     def as_dict(self) -> dict[str, object]:
         return {

@@ -9,7 +9,7 @@ import re
 import pytest
 
 import opencode as oc
-from free.identities import KNOWN_CLIENT_VERSIONS, IdentityVault
+from free.identities import KNOWN_CLIENT_VERSIONS, IdentityVault, version_for
 
 
 @pytest.fixture(autouse=True)
@@ -78,8 +78,8 @@ def test_version_for_covers_the_full_official_pool():
     assert set(ROTATION_VERSIONS) <= versions
 
 
-def test_stored_version_is_migrated_to_the_frozen_profile(tmp_path, monkeypatch):
-    """Un ancien fichier 1.18.31 doit adopter 1.19.5 (TLS 2.2.5)."""
+def test_stored_version_is_migrated_to_a_supported_profile(tmp_path, monkeypatch):
+    """Un ancien fichier 1.18.31 doit adopter une des deux versions actives."""
     import json
     import time
 
@@ -105,9 +105,9 @@ def test_stored_version_is_migrated_to_the_frozen_profile(tmp_path, monkeypatch)
     )
     v = IdentityVault(base_project="global")
     ident = v.get(ip)
-    assert ident.version == "1.19.5"
+    assert ident.version == version_for(ip)
     stored = json.loads(path.read_text(encoding="utf-8"))
-    assert stored["version"] == "1.19.5"
+    assert stored["version"] == version_for(ip)
 
 
 def test_official_headers_differ_per_ip(monkeypatch, tmp_path):
@@ -124,10 +124,8 @@ def test_official_headers_differ_per_ip(monkeypatch, tmp_path):
     ha2 = oc._official_free_headers(
         "https://opencode.ai/inference/openai/v1/chat/completions", None, ip_a
     )
-    # 2.2.5 wire: one official UA/client for all IPs, per-IP project and
-    # session; the 1.18/1.19 quartet difference is obsolete.
-    assert ha["User-Agent"] == "opencode/latest/2.2.5/cli"
-    assert hb["User-Agent"] == "opencode/latest/2.2.5/cli"
+    assert ha["User-Agent"] == f"opencode/latest/{version_for(ip_a)}/cli"
+    assert hb["User-Agent"] == f"opencode/latest/{version_for(ip_b)}/cli"
     assert ha["x-opencode-client"] == "cli"
     assert "x-opencode-request" not in ha
     for h in (ha, hb):
@@ -167,19 +165,19 @@ def test_installation_anchor_is_per_ip(monkeypatch, tmp_path):
 
 def test_proxy_headers_use_exact_2_2_5_wire(monkeypatch, tmp_path):
     """Le proxy et le générateur partagent la même primitive : wire 2.2.5
-    (UA 2.2.5, quartet de session, b3/traceparent, zéro x-opencode-request)."""
+    (UA 2.3.0, quartet de session, b3/traceparent, zéro x-opencode-request)."""
     import free.identities as fi
 
     monkeypatch.setenv("PER_IP_IDENTITY", "1")
     vault = fi.IdentityVault(
-        base_project="global", forced_client="desktop", forced_version="1.19.5"
+        base_project="global", forced_client="cli", forced_version="2.3.0"
     )
     monkeypatch.setattr(oc, "_ip_vault", lambda: vault)
     ip = "10.99.0.55"
     h = oc._official_free_headers(
         "https://opencode.ai/inference/openai/v1/chat/completions", None, ip
     )
-    assert h["User-Agent"] == "opencode/latest/2.2.5/cli"
+    assert h["User-Agent"] == "opencode/latest/2.3.0/cli"
     assert h["x-opencode-client"] == "cli"
     assert h["x-opencode-session"] == h["x-opencode-session-id"]
     assert h["x-opencode-session"] == h["x-session-affinity"]
@@ -218,4 +216,95 @@ def test_global_fallback_unchanged(monkeypatch, tmp_path):
     h = oc._official_free_headers(
         "https://opencode.ai/inference/openai/v1/chat/completions", None
     )
-    assert h["User-Agent"] == "opencode/latest/2.2.5/cli"
+    assert h["User-Agent"] == "opencode/latest/2.4.1/cli"
+
+
+def test_project_jamais_global_pour_une_ip_connue():
+    """[2026-12-12] ``global`` n'est jamais une valeur d'en-tête.
+
+    Six identités du vault portaient le littéral ``global`` : le provider
+    pouvait les relier entre elles. Dès qu'une IP est connue, le project est
+    dérivé (40 hex, distinct par IP).
+    """
+    from free.identities import project_for
+
+    a = project_for("130.195.218.102", "global")
+    b = project_for("186.247.50.42", "global")
+    assert a != "global" and b != "global"
+    assert a != b
+    assert len(a) == 40 and len(b) == 40
+    # Stable pour une même IP.
+    assert project_for("130.195.218.102", "global") == a
+    # Base vide : même dérivation qu'avec ``global``.
+    assert project_for("130.195.218.102", "") == a
+    # Sans IP (sonde locale) : valeur historique conservée.
+    assert project_for("", "global") == "global"
+
+
+def test_project_legacy_global_est_migre(tmp_path, monkeypatch):
+    """Un fichier d'identité figé sur ``global`` est re-dérivé et persisté."""
+    import json
+    import time
+
+    from free.identities import IdentityVault, _safe_filename
+
+    ident_dir = tmp_path / "identities"
+    ident_dir.mkdir()
+    monkeypatch.setenv("OPENCODE_IDENTITIES_DIR", str(ident_dir))
+    ip = "130.195.218.102"
+    path = ident_dir / (_safe_filename(ip) + ".json")
+    path.write_text(
+        json.dumps(
+            {
+                "ip": ip,
+                "version": "2.3.0",
+                "client": "cli",
+                "project": "global",
+                "ses": "ses_" + "a" * 12 + "B" * 14,
+                "ts": time.time(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    vault = IdentityVault(base_project="global")
+    ident = vault.get(ip)
+    assert ident.project != "global"
+    assert len(ident.project) == 40
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    assert stored["project"] == ident.project
+
+
+def test_rapport_correlation_ip(monkeypatch, tmp_path):
+    """L'audit ne doit signaler aucune corrélation entre deux IP du vault."""
+    monkeypatch.setenv("PER_IP_IDENTITY", "1")
+    monkeypatch.setenv("OPENCODE_IDENTITIES_DIR", str(tmp_path / "identities"))
+    import free.identities as _fi
+
+    _fi._VAULT = None
+    report = oc._free_correlation_report(["10.9.9.1", "10.9.9.2"])
+    assert report["correlated"] == []
+    a = report["per_ip"]["10.9.9.1"]
+    b = report["per_ip"]["10.9.9.2"]
+    assert a["project"] and b["project"] and a["project"] != b["project"]
+    assert a["env_root"] != b["env_root"]
+    assert a["body_sha"] and b["body_sha"] and a["body_sha"] != b["body_sha"]
+
+
+def test_rapport_station_signale_l_ua_partage(monkeypatch):
+    """Sur le chemin station, l'UA est le seul champ partagé connu."""
+    class _Rt:
+        version = "2.4.1"
+        profile = type("P", (), {"profile_id": "oc-test"})()
+
+    monkeypatch.setattr(oc, "_station_identity_runtime", lambda _station: _Rt())
+    monkeypatch.setattr(
+        oc,
+        "_station_free_headers",
+        lambda _rt, _key=None, _endpoint="": {
+            "x-opencode-project": "meme-project",
+            "User-Agent": "opencode/latest/2.4.1/cli",
+        },
+    )
+    report = oc._free_station_correlation_report(["WARP-1", "WARP-2"])
+    assert report["known_shared"] == ["ua"]
+    assert report["correlated"] == ["project"]

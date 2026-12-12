@@ -1,11 +1,14 @@
-# Captures free OpenCode 2.2.5
+# Captures free OpenCode 2.4.1 / 2.3.0
 
-`2.2.5.json` est un **template** : le corps et l'ordre exact des en-têtes du
-client officiel 2.2.5, avec un `ses_` minté par `descending()`. Le `ses_`
-stocké dans le fichier n'est qu'un exemple ; `scripts/test_free_egress.py`
-en mint un **neuf par requête** et réécrit les quatre en-têtes de session
-(`x-opencode-session`, `x-opencode-session-id`, `x-session-affinity`,
-`x-session-id`) avec le même ID.
+Les deux dernières versions officielles sont conservées :
+
+- `2.4.1.json` : capture active, 14 outils ;
+- `2.3.0.json` : version précédente, 13 outils.
+
+Chaque capture contient le corps brut, l'ordre des en-têtes, l'UA, les
+empreintes TLS et les métadonnées de session. Le `ses_` stocké n'est qu'un
+exemple : le runtime en mint un neuf par requête et réécrit les quatre
+en-têtes de session avec le même ID.
 
 ## Régénérer
 
@@ -16,7 +19,6 @@ python scripts/mint_capture.py --verify
 - mint un `ses_` neuf (`opencode._mint_oc_id("ses", "descending")`) ;
 - régénère `b3` / `traceparent` ;
 - met à jour `Content-Length`, `body_bytes`, `_body_sha256`, `minted_at` ;
-- archive l'ancienne capture dans `archive/` ;
 - `--verify` envoie la capture et attend un 200.
 
 Pour amorcer depuis un corps capturé :

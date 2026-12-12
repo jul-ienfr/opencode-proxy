@@ -138,6 +138,7 @@ class BucketState:
     exhausted: bool = False
     first_seen: float = 0.0
     last_seen: float = 0.0
+    last_ok_at: float = 0.0
     source: str = "inferred"
 
     def to_dict(self) -> dict[str, Any]:
@@ -156,6 +157,7 @@ class BucketState:
             "exhausted": self.exhausted,
             "first_seen": self.first_seen,
             "last_seen": self.last_seen,
+            "last_ok_at": self.last_ok_at,
             "source": self.source,
         }
 
@@ -184,6 +186,7 @@ class BucketState:
                 exhausted=bool(raw.get("exhausted", False)),
                 first_seen=max(0.0, float(raw.get("first_seen", 0.0) or 0.0)),
                 last_seen=max(0.0, float(raw.get("last_seen", 0.0) or 0.0)),
+                last_ok_at=max(0.0, float(raw.get("last_ok_at", 0.0) or 0.0)),
                 source=str(raw.get("source") or "inferred"),
             )
         except (TypeError, ValueError):
@@ -425,6 +428,7 @@ class QuotaLedger:
                 state.exhausted = False
                 state.retry_after = 0.0
                 state.reset_at = 0.0
+                state.last_ok_at = ts
                 state.source = "observed-ok"
             elif code == 429:
                 state.failures += 1
@@ -452,7 +456,19 @@ class QuotaLedger:
                         _effective = min(ra, _cap) if _cap > 0 else ra
                         state.reset_at = ts + _effective
                     else:
-                        state.reset_at = next_utc_midnight(ts)
+                        # [200-then-429 fix] A 200 just proved this IP has
+                        # quota. A no-Retry-After 429 right after it is a
+                        # rate limit, not a daily bucket exhaustion: park
+                        # briefly and let the allocator rotate, instead of
+                        # hiding the IP until the next UTC midnight.
+                        if (
+                            state.last_ok_at > 0
+                            and (ts - state.last_ok_at) <= 300.0
+                        ):
+                            state.reset_at = ts + 120.0
+                            state.source = "rate-limited-after-200"
+                        else:
+                            state.reset_at = next_utc_midnight(ts)
                 else:
                     state.transient_429 += 1
                     state.last_error = str(error_type or "429")
@@ -651,6 +667,20 @@ class QuotaLedger:
                 last_seen=max(0.0, float(row["last_seen_at"] or 0.0)),
                 source=str(row["source"] or "observed"),
             )
+            # [200-then-429 fix] Old rows parked a 200-followed-by-429 to the
+            # next midnight because the 429 carried no Retry-After. A 200 is
+            # proof the IP had quota: re-test it briefly instead of hiding it
+            # for ~24 h on restart.
+            if (
+                state.successes > 0
+                and status == 429
+                and state.reset_at > now + 3600.0
+            ):
+                state.reset_at = min(
+                    state.reset_at, max(state.last_seen, now) + 120.0
+                )
+                state.source = "grace-after-200"
+                state.last_ok_at = max(state.last_seen, now)
             self._items[(state.ip, state.day, state.bucket)] = state
         self._enforce_cap_locked()
         self._prune_locked(now)

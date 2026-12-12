@@ -25,6 +25,7 @@ NO_EGRESS = "no_egress"
 AUTH_FAILED = "auth_failed"
 CLIENT_UNUSABLE = "client_unusable"
 QUOTA = "quota"
+AWAITING_PROOF = "awaiting-client-proof"
 PROBE_ERROR = "probe_error"
 
 _QUOTA_REASONS = frozenset(
@@ -46,7 +47,7 @@ _QUOTA_REASONS = frozenset(
 class StationObservation:
     station: int
     connected: bool = False
-    dns_ok: bool = False
+    dns_ok: bool | None = None
     egress_ip: str = ""
     auth_failed: bool = False
     client_usable: bool = False
@@ -57,6 +58,7 @@ class StationObservation:
     container: str = ""
     error: str = ""
     reason: str = ""
+    last_200_at: float | None = None
 
 
 class StationProbe(Protocol):
@@ -100,17 +102,22 @@ class WatchdogReport:
 
 
 def classify_observation(observation: StationObservation) -> str:
+    if observation.reason == "status-unavailable":
+        return AWAITING_PROOF
     if observation.auth_failed:
         return AUTH_FAILED
     if not observation.connected:
         return TUNNEL_DOWN
-    if not observation.dns_ok:
+    if observation.dns_ok is False:
         return DNS_BROKEN
     if not observation.egress_ip:
         return NO_EGRESS
     if not observation.client_usable:
-        if str(observation.reason or "").strip().lower() in _QUOTA_REASONS:
+        reason = observation.reason.strip().lower()
+        if reason in _QUOTA_REASONS:
             return QUOTA
+        if reason == AWAITING_PROOF:
+            return AWAITING_PROOF
         return CLIENT_UNUSABLE
     return HEALTHY
 
@@ -122,6 +129,8 @@ def station_state_for_cause(cause: str) -> str:
         return "USABLE"
     if cause == QUOTA:
         return "DRAINING"
+    if cause == AWAITING_PROOF:
+        return "PROBING"
     return "REPAIRING"
 
 
@@ -168,13 +177,16 @@ class WatchdogService:
                 current_host=observation.hostname,
                 client_usable=healthy and observation.client_usable,
                 last_probe_at=ts,
-                last_200_at=ts if observation.client_usable else None,
+                last_200_at=observation.last_200_at if healthy else None,
                 reason=observation.error or cause,
                 now=ts,
             )
             if healthy:
                 report.healthy += 1
                 self.store.close_station_incidents(int(station), remediation="auto-cleared", now=ts)
+                continue
+            if cause == AWAITING_PROOF:
+                # Observability is incomplete; this is not a repair trigger.
                 continue
             if cause == QUOTA:
                 # A quota-drained station is not broken: it keeps its tunnel

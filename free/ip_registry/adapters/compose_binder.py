@@ -19,6 +19,8 @@ import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+from vpn.compose_layout import control_plane_overlay
+
 from ..domain import BindResult
 
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
@@ -166,11 +168,9 @@ class ComposeHostnameBinder:
         return False
 
     def _desired_env(self, station: int, key: str) -> str:
-        path = (
-            self._root
-            / "logs"
-            / f"compose-control-plane-{int(station)}.yml"
-        )
+        path = control_plane_overlay(self._root, int(station))
+        if path is None:
+            return ""
         try:
             text = path.read_text(encoding="utf-8")
         except OSError:
@@ -342,11 +342,12 @@ class ComposeHostnameBinder:
             "-f",
             str(override_path),
         ]
+        overlay = control_plane_overlay(self._root, int(station))
+        if overlay is not None:
+            command += ["-f", str(overlay)]
         for extra_file in self._extra_compose_files:
-            extra_path = Path(extra_file)
-            if not extra_path.is_absolute():
-                extra_path = self._root / extra_path
-            if extra_path.is_file():
+            extra_path = self._root / extra_file
+            if extra_path != overlay and extra_path.is_file():
                 command += ["-f", str(extra_path)]
         command += [
             "up",

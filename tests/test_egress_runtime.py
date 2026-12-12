@@ -384,3 +384,36 @@ async def test_sync_public_pool_feeds_only_usable_options(tmp_path):
         assert pool.rows[0]["egress_ip"] == "1.2.3.4"
     finally:
         await runtime.close()
+
+
+def test_denylist_is_parsed_once(monkeypatch):
+    """[T136] `_is_denied` ne reparse pas 6 369 réseaux à chaque appel."""
+    import ipaddress
+    from types import SimpleNamespace
+
+    from free.egress_runtime import EgressRuntime
+
+    calls: list[object] = []
+    original = ipaddress.ip_network
+
+    def counting(*args, **kwargs):
+        calls.append(args)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ipaddress, "ip_network", counting)
+    runtime = object.__new__(EgressRuntime)
+    runtime.denylist = ["10.0.0.0/8"]
+    runtime.threat_intel = None
+    runtime._denylist_networks = ()
+    runtime._denylist_len = -1
+
+    denied = SimpleNamespace(host="10.1.2.3", egress_ip="")
+    assert runtime._is_denied(denied) is True
+    assert len(calls) == 1
+    assert runtime._is_denied(denied) is True
+    assert len(calls) == 1
+    runtime.denylist.append("192.168.0.0/16")
+    assert runtime._is_denied(SimpleNamespace(host="192.168.1.1", egress_ip="")) is True
+    # L'append externe déclenche UNE reconstruction (les deux réseaux sont
+    # reparsés), puis l'index est de nouveau stable.
+    assert len(calls) == 3

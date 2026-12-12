@@ -99,7 +99,15 @@ Aucune tâche n'a été appliquée : l'audit est en lecture seule.
   pas `dead` ; 3 échecs transport → `dead`.
 - **Acceptation** : P0-01 ; 6/6 possible sur un cycle.
 
-### T310 — Consommer le warm pool avant qualification (P0) — à faire
+### T310 — Consommer le warm pool avant qualification (P0) — fait
+- **LIVRÉ le 2026-11-24** : `free/pool/warm_pool.consume_warm_pool_entry()`
+  (sert/supprime une preuve fraîche, re-sonde une preuve périmée, ignore les
+  entrées expirées, fail-open) ; `scripts/warm_pool_gate.py`
+  (`_warm_pool_pick`, `_qualification_due`, `_warm_pool_min=6`,
+  `_consume_warm_pool_before_qualification`, `WARM_POOL_MIN_DEFAULT=6`,
+  `WARM_POOL_MAX_AGE_S=3600`) ré-exportés par `fresh_chain_supervisor`.
+  Vérifié : `tests/test_t105_t310_warm_pool.py` (11) + `tests/test_warm_pool.py`
+  (5) verts.
 - **Fichiers** : `scripts/fresh_chain_supervisor.py:1240`
   (`_refresh_warm_pool`), `free/pool/__init__.py` (sélection).
 - **Action** : `warm_pool_min=6` ; l'affectation lit le pool en premier ;
@@ -229,6 +237,29 @@ Aucune tâche n'a été appliquée : l'audit est en lecture seule.
 - **Acceptation** : 0 `started` > 5 min ; `rotate_committed/rotate_total`
   calculable sur 24 h.
 
+### T325 — Capacité en buckets uniques + preuve des endpoints silencieux (P1) — fait
+- **LIVRÉ le 2026-11-24** : la capacité SOCKS5 se mesure désormais en
+  **buckets d'egress distincts** (`unique_usable_buckets`,
+  `unique_buckets_with_quota`) comparés à
+  `ip_rotation.egress_capacity.target_slots` ; un alias IPv4 WARP qui
+  partage le /32 NAT d'un autre endpoint n'est plus un doublon « dégradé »
+  mais un point unique exposé dans `capacity_notes`. **Aucun endpoint n'est
+  désactivé ni supprimé** : les aliases restent des chemins de secours.
+  `POST /api/free/probe-idle` + la boucle `idle_probe_*` sondent les
+  endpoints managés `unproven` via la free-gate (200/429 réels) pour les
+  rendre sélectionnables : le verrou « aucune preuve → jamais sélectionné »
+  ne peut plus laisser un /64 inutilisé.
+- **Fichiers** : `free/pool/__init__.py` (`capacity_snapshot`, `get_status`),
+  `opencode.py` (`_probe_unproven_managed_endpoints`,
+  `POST /api/free/probe-idle`, `_free_idle_probe_loop`), `config.yaml`
+  (`ip_quota.idle_probe_*`), `tests/test_socks5_failover_guard.py`,
+  `tests/test_idle_probe.py`, `tests/test_plan_011_baseline.py`.
+- **Test** : 4 aliases NAT + 12 /64 = 13 points, `/health` non dégradé ;
+  5 buckets < cible 6 → dégradé ; sonde 200 → preuve, 429 → quota, trame
+  d'erreur → aucune preuve ; baseline dual-stack acceptée sans retrait.
+- **Acceptation** : `/health` `ok` sans supprimer d'endpoint ; les buckets
+  `unproven` sont prouvés au plus tard au cycle suivant (600 s).
+
 ## Matrice de traçabilité
 
 | Constat | Tâches | Critère de sortie |
@@ -248,6 +279,7 @@ Aucune tâche n'a été appliquée : l'audit est en lecture seule.
 | P1-08 tests | T322 | 5 fonctions testées |
 | P1-09 rotation | T315, T316 | p95 < 240 s |
 | P1-10 jobs orphelins | T324 | 0 `started` > 5 min |
+| P1-11 doublons NAT / endpoints silencieux | T325 | 0 point retiré, buckets `unproven` ≤ 1 cycle |
 | P2-01..06 dette | T320, T321, T323 | dépôt propre |
 
 ## Ordonnancement proposé

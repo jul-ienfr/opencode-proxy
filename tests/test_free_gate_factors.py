@@ -23,7 +23,6 @@ from config.free_gate import (
     body_ok,
     diagnose,
     identity_ok,
-    legacy_identity_present,
     session_identity,
     shim_tools,
 )
@@ -68,12 +67,6 @@ class TestIdentityFactor:
     def test_no_header_means_failure(self):
         assert session_identity({}) == []
         assert not identity_ok(None)
-
-    def test_legacy_headers_are_informational_only(self):
-        """Le quartet historique ne doit JAMAIS suffire a passer la porte."""
-        legacy = {"x-opencode-client": "cli", "x-opencode-request": "req_1"}
-        assert legacy_identity_present(legacy), "le quartet doit rester detectable"
-        assert not identity_ok(legacy), "mais il ne doit pas ouvrir la porte"
 
     def test_identity_factor_fails_alone(self):
         """Corps valide + egress ok : seul `identity` doit manquer."""

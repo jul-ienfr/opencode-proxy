@@ -260,12 +260,20 @@ def _check_dashboard_token(request: Request):
     # [plan v10 §14.0.3 — v9 zéro friction] loopback + LAN de confiance passent
     # SANS token : le réseau est le seul identifiant. Le token reste exigé pour
     # les réseaux non approuvés et quand DASHBOARD_REQUIRE_TOKEN est actif.
+    # [fix 2026-11-25] Le loopback n'exige JAMAIS de token, même quand
+    # `dashboard_trust.require_token` est actif : `require_token` est un opt-in
+    # WAN (contrat identique à DashboardTrustMiddleware, qui exempte toujours le
+    # loopback). Sans cette exemption, le GUI local recevait 401 sur toute
+    # mutation dès que `require_token: true` était posé, alors que le middleware
+    # laissait passer — deux couches qui se contredisaient.
     try:
         _client = getattr(request, "client", None)
         _ip = str(getattr(_client, "host", "") or "") if _client else ""
         from trust import ip_trusted, is_loopback
 
-        if (_ip and (is_loopback(_ip) or ip_trusted(_ip))) and not _DASHBOARD_REQUIRE_TOKEN:
+        if _ip and is_loopback(_ip):
+            return None
+        if _ip and ip_trusted(_ip) and not _DASHBOARD_REQUIRE_TOKEN:
             return None
     except Exception:
         pass  # décision réseau indisponible → comportement historique ci-dessous
@@ -1605,24 +1613,45 @@ def _egress_capacity_counts() -> dict[str, dict[str, int]]:
     configured = resolved_station_count(cfg)
     enabled = sum(1 for manager in managers if getattr(manager, "enabled", True))
     configured = max(configured, enabled)
-    usable = enabled
-    pool = _dashboard_pool()
-    if pool is not None and hasattr(pool, "usable_station_count"):
+    # [2026-11-30] « usable » = preuve 200, jamais un tunnel up. Un manager
+    # sans preuve client est `routable`/`transport_usable`, pas `usable`.
+    transport_usable = 0
+    for manager in managers:
         try:
-            usable = int(pool.usable_station_count())
+            _st = manager.get_status() or {}
         except Exception:
-            usable = enabled
-    usable = min(max(0, usable), enabled)
+            continue
+        _ip = _st.get("ip") or _st.get("current_ip")
+        _status = str(_st.get("status") or _st.get("vpn_status") or "").lower()
+        _egress = str(
+            _st.get("egress_state")
+            or getattr(manager, "_egress_state", "")
+            or ""
+        ).lower()
+        if _ip and _status in ("connected", "degraded") and _egress != "tunnel_down":
+            transport_usable += 1
+    proven = 0
+    pool = _dashboard_pool()
+    if pool is not None:
+        for manager in managers:
+            try:
+                verdict = pool.client_station_verdict(manager)
+            except Exception:
+                continue
+            if bool(verdict.get("client_usable")):
+                proven += 1
+    usable = proven
 
     counts: dict[str, dict[str, int]] = {
         "nordvpn": {
             "configured": configured,
             "enabled": enabled,
             "usable": usable,
+            "transport_usable": transport_usable,
         },
-        "warp": {"configured": 0, "enabled": 0, "usable": 0},
-        "proxies": {"configured": 0, "enabled": 0, "usable": 0},
-        "direct": {"configured": 1, "enabled": 1, "usable": 1},
+        "warp": {"configured": 0, "enabled": 0, "usable": 0, "transport_usable": 0},
+        "proxies": {"configured": 0, "enabled": 0, "usable": 0, "transport_usable": 0},
+        "direct": {"configured": 1, "enabled": 1, "usable": 0, "transport_usable": 1},
     }
 
     endpoint_counts = None
@@ -1639,6 +1668,9 @@ def _egress_capacity_counts() -> dict[str, dict[str, int]]:
                     "configured": max(0, int(raw.get("configured", 0) or 0)),
                     "enabled": max(0, int(raw.get("enabled", 0) or 0)),
                     "usable": max(0, int(raw.get("usable", 0) or 0)),
+                    "transport_usable": max(
+                        0, int(raw.get("transport_usable", raw.get("usable", 0)) or 0)
+                    ),
                     "unique_buckets": max(
                         0,
                         int(raw.get("unique_buckets", raw.get("usable", 0)) or 0),
@@ -1656,7 +1688,8 @@ def _egress_capacity_counts() -> dict[str, dict[str, int]]:
                 counts[name]["configured"] += 1
                 if row.get("enabled", True):
                     counts[name]["enabled"] += 1
-                    counts[name]["usable"] += 1
+                    # Sans pool, aucune preuve runtime : `usable` reste 0.
+                    counts[name]["transport_usable"] += 1
                     block = str(row.get("block") or "").strip()
                     if not block:
                         from free.egress_provider import block_for_egress
@@ -1982,7 +2015,7 @@ def _apply_official_fp(kwargs: dict) -> dict:
     try:
         import opencode as oc
 
-        impersonate, fp = oc._get_free_fp_kwargs("1.19.5")
+        impersonate, fp = oc._get_free_fp_kwargs("2.4.1")
         if impersonate:
             kwargs["impersonate"] = impersonate
         if fp:
@@ -2605,6 +2638,25 @@ def register_dashboard(
     from dashboard.routers.free_routes import register_free_status_routes
 
     register_free_status_routes(app, token_checker=_check_dashboard_token)
+
+    from dashboard.routers.identity_routes import register_identity_routes
+
+    def _ip_correlation(ips):
+        import opencode as oc
+
+        return oc._free_correlation_report(ips)
+
+    def _station_correlation(labels):
+        import opencode as oc
+
+        return oc._free_station_correlation_report(labels)
+
+    register_identity_routes(
+        app,
+        token_checker=_check_dashboard_token,
+        ip_report_getter=_ip_correlation,
+        station_report_getter=_station_correlation,
+    )
 
     from dashboard.routers.pool_routes import register_pool_routes
 

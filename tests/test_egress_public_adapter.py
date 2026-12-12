@@ -619,7 +619,15 @@ async def test_cycle_rotates_through_the_catalog(tmp_path):
 
     async def probe(candidates, **kwargs):
         windows.append({candidate["url"] for candidate in candidates})
-        return {}
+        # [T019] `{}` = jamais sondé (le candidat reste à retenter) ; le
+        # curseur ne doit avancer que sur une sonde ABOUTIE. On simule donc
+        # des échecs mesurés, comme un vrai probe qui a timeout.
+        return {
+            candidate["url"]: CandidateProbe(
+                url=candidate["url"], liveness_status=0, error="timeout"
+            )
+            for candidate in candidates
+        }
 
     adapter = PublicEgressAdapter(
         sources=[_source()],
@@ -647,7 +655,15 @@ async def test_cursor_is_persisted_for_one_shot_runs(tmp_path):
 
     async def probe(candidates, **kwargs):
         windows.append({candidate["url"] for candidate in candidates})
-        return {}
+        # [T019] `{}` = jamais sondé (le candidat reste à retenter) ; le
+        # curseur ne doit avancer que sur une sonde ABOUTIE. On simule donc
+        # des échecs mesurés, comme un vrai probe qui a timeout.
+        return {
+            candidate["url"]: CandidateProbe(
+                url=candidate["url"], liveness_status=0, error="timeout"
+            )
+            for candidate in candidates
+        }
 
     store = EgressStore(tmp_path / "registry.db")
     try:
@@ -812,3 +828,77 @@ async def test_revalidation_walks_the_stalest_proofs_first(tmp_path):
         assert seen == ["https://10.0.1.1:443"]
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_unprobed_candidate_is_not_declared_dead(tmp_path):
+    """[T019] Sans sonde aboutie, aucune preuve d'échec : pas de `dead` 7 j."""
+    text = "1.2.3.4:443"
+    async def probe(candidates, **kwargs):
+        return {}  # cycle partiel : rien n'a été sondé
+
+    store = EgressStore(tmp_path / "registry.db")
+    try:
+        store.upsert_source(
+            {"id": "list-a", "type": "public_text", "url": "https://example.test/list.txt"}
+        )
+        result = await _adapter(probe, fetcher=lambda url, timeout: text).refresh(
+            store, ProviderPolicy(provider=Provider.PUBLIC, max_options=100)
+        )
+        assert result.unprobed == 1
+        assert result.dead == 0
+        option = store.list_options()[0]
+        assert option.status != OptionStatus.DEAD
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_empty_200_is_not_promoted_usable(tmp_path):
+    """[T020] Un 200 sans contenu n'est pas une preuve : jamais `usable`."""
+    text = "1.2.3.4:443"
+
+    async def probe(candidates, **kwargs):
+        url = candidates[0]["url"]
+        return {
+            url: CandidateProbe(
+                url=url,
+                egress_ip="1.2.3.4",
+                liveness_status=200,
+                free_status=0,
+                error="empty content",
+            )
+        }
+
+    store = EgressStore(tmp_path / "registry.db")
+    try:
+        store.upsert_source(
+            {"id": "list-a", "type": "public_text", "url": "https://example.test/list.txt"}
+        )
+        result = await _adapter(probe, fetcher=lambda url, timeout: text).refresh(
+            store, ProviderPolicy(provider=Provider.PUBLIC, max_options=100)
+        )
+        assert result.promoted == 0
+        option = store.list_options()[0]
+        assert option.status != OptionStatus.USABLE
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("", False),
+        ("   \n", False),
+        ('{"choices":[{"message":{"content":"hi"}}]}', True),
+        ('data: {"choices":[{"delta":{"content":"hi"}}]}', True),
+        ('event: error\ndata: {"type":"error","error":{"message":"x"}}', False),
+        ('data: {"error":{"message":"x"}}', False),
+        ('data: {"type":"error","error":{"message":"x"}}', False),
+    ],
+)
+def test_free_gate_content_ok_matrix(body, expected):
+    """[T020] 200 vide ou trame d'erreur ≠ preuve."""
+    from free.egress_adapters.public import _free_gate_content_ok
+
+    assert _free_gate_content_ok(body) is expected

@@ -846,6 +846,34 @@ async def test_socks_probe_refused_no_second_pass(tmp_path, monkeypatch):
     assert calls["n"] == 1
 
 
+async def test_egress_route_falls_back_to_http_proxy(tmp_path, monkeypatch):
+    """SOCKS5 KO mais proxy HTTP du même tunnel OK ⇒ egress vivant.
+
+    Régression live 2026-12-09 (Docker Desktop Windows) : le listener
+    SOCKS5 loopback timeout alors que le proxy HTTP répond sur le même
+    tunnel ; déclarer la station morte sur ce seul échec churnait des
+    tunnels sains et bloquait la preuve egress du manager.
+    """
+    mgr = FakeVPNManager(_pc_cfg(tmp_path), tmp_path=tmp_path)
+    mgr.socks_ok = False
+
+    async def _http_ok(retries=2):
+        return True
+
+    monkeypatch.setattr(mgr, "_http_proxy_egress_ok", _http_ok)
+    assert await mgr._socks_egress_ok() is False
+    assert await mgr._egress_route_ok() is True
+
+    async def _http_down(retries=2):
+        return False
+
+    monkeypatch.setattr(mgr, "_http_proxy_egress_ok", _http_down)
+    assert await mgr._egress_route_ok() is False
+
+    mgr.socks_ok = True
+    assert await mgr._egress_route_ok() is True
+
+
 # ── Détecteur recreate externe (audit 2026-09-08) ────────────────
 
 

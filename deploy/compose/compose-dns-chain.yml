@@ -1,0 +1,52 @@
+services:
+  # Correctif DNS définitif (2026-12-11), échelle CONSERVÉE et corrigée.
+  #
+  # Cause mesurée de la panne : avec DNS_LADDER="dot,doh" et
+  # DNS_FAIL_CLOSED=true, les étages DoH/DoT expiraient à travers le tunnel
+  # (1.0.0.1:853 en timeout), étaient mis en quarantaine, et l'échelle
+  # « fail-closed » refusait alors toute réponse : le résolveur interne
+  # 127.0.0.1:53 devenait muet, les healthchecks DNS échouaient et les
+  # tunnels redémarraient en boucle.
+  #
+  # Correctif :
+  #  - DNS_FAIL_CLOSED=false : si un étage est indisponible, on passe à
+  #    l'étage suivant puis au résolveur amont, au lieu de couper le DNS ;
+  #  - étage `plain` ajouté en dernier recours, résolveurs NordVPN d'abord
+  #    (103.86.96.100, 103.86.99.100 — joignables dans le tunnel), puis
+  #    adresses publiques ;
+  #  - timeout 2 s et 1 tentative par étage : un fournisseur muet est
+  #    abandonné vite, la quarantaine (5 s → 60 s) évite de le retenter ;
+  #  - HEALTH_RESTART_VPN=off : un incident DNS passager ne redémarre plus
+  #    le VPN en boucle.
+  # DoH et DoT restent actifs : ils servent dès qu'un fournisseur répond.
+  #
+  # Appliquer :
+  #   docker compose -f docker-compose.yml -f deploy/compose/compose-dns-chain.yml \
+  #     up -d --force-recreate vpn-gluetun vpn-gluetun-2 vpn-gluetun-3 vpn-gluetun-4 vpn-gluetun-5 vpn-gluetun-6
+  vpn-gluetun:
+    environment: &dns_ladder
+      DNS_LADDER: "doh,dot,plain"
+      DNS_FAIL_CLOSED: "false"
+      DNS_TIER_PROVIDERS_DOH: "cloudflare,google,quad9,opendns"
+      DNS_TIER_PROVIDERS_DOT: "cloudflare,google,quad9,opendns"
+      DNS_TIER_ADDRESSES_PLAIN: "103.86.96.100:53,103.86.99.100:53,1.1.1.1:53,1.0.0.1:53,8.8.8.8:53,9.9.9.9:53"
+      DNS_UPSTREAM_RESOLVER_TYPE: "plain"
+      DNS_UPSTREAM_PLAIN_ADDRESSES: "103.86.96.100:53,103.86.99.100:53"
+      DNS_TIER_TIMEOUT_MS: "2000"
+      DNS_TIER_ATTEMPTS: "1"
+      DNS_HEALTH_FAILURES: "3"
+      DNS_HEALTH_SUCCESSES: "2"
+      DNS_HEALTH_COOLDOWN_MS: "5000"
+      DNS_HEALTH_COOLDOWN_MAX_MS: "60000"
+      HEALTH_RESTART_VPN: "off"
+      WIREGUARD_MTU: "1280"
+  vpn-gluetun-2:
+    environment: *dns_ladder
+  vpn-gluetun-3:
+    environment: *dns_ladder
+  vpn-gluetun-4:
+    environment: *dns_ladder
+  vpn-gluetun-5:
+    environment: *dns_ladder
+  vpn-gluetun-6:
+    environment: *dns_ladder

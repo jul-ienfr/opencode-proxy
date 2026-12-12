@@ -10,8 +10,6 @@ import copy
 import hashlib
 import json
 import re
-import time
-import uuid
 from collections import OrderedDict
 from typing import Any
 
@@ -22,125 +20,26 @@ from typing import Any
 import orjson as _orjson  # type: ignore
 
 from config import CACHE_MIN_PROMPT_SIZE, yaml_get
-
-# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).
-# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même
-# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),
-# aucun risque de cycle ``config/*``.
-from config.effort_policy import resolve_effort as _resolve_effort
 from config.limits import clamp_output_token_limit as _clamp_output_token_limit
 from dashboard.display import debug as _debug
 from dashboard.display import log as _log
 
-from .tool_aliases import adapt_tool_call, dropped_tool_call_text, tool_call_supported
+from .mapping_tools import (
+    _PARITY_DISABLED,
+    _TRAILING_DIGITS_RE,
+    anthropic_modern_adaptive_thinking,
+    apply_anthropic_thinking_display,
+    scrub_claude_tool_id,
+)
 
 _cfg_settings: Any
 try:
     import config.settings as _cfg_settings  # type: ignore[assignment]
-except ImportError:  # pragma: no cover
+except Exception:  # pragma: no cover
+    _cfg_settings = None  # type: ignore[assignment]
 
-    class _CfgFallback:
-        DEBUG = False
-
-    _cfg_settings = _CfgFallback()
-
-# tiktoken — LAZY (Phase 3 chantier boot) : ce module n'utilise plus
-# _encoding (doublon mort du singleton d'opencode.py) ; get_encoding()
-# coûtait 1-2 s à froid à CHAQUE import. Nom conservé pour compat.
-_encoding: Any = None
-
-
-def _get_encoding() -> Any:
-    global _encoding
-    if _encoding is None:
-        try:
-            import tiktoken
-
-            _encoding = tiktoken.get_encoding("cl100k_base")
-        except Exception:
-            _encoding = None
-    return _encoding
-
-
-# ── orjson fast-path (5-10x vs stdlib json on large bodies) ──
-# (import fail-fast en tête de fichier — cf. note Lot 1 ci-dessus)
-
-
-def _json_loads(b: bytes | str, **kw):
-    if isinstance(b, str):
-        b = b.encode()
-    return _orjson.loads(b)
-
-
-def _json_dumps(obj, **kw) -> bytes:
-    if kw.get("indent") is not None:
-        return json.dumps(obj, ensure_ascii=False, indent=kw.get("indent"), default=str).encode()
-    return _orjson.dumps(obj)
-
-
-def _json_dumps_str(obj, **kw) -> str:
-    if kw.get("indent") is not None:
-        return json.dumps(obj, ensure_ascii=False, indent=kw.get("indent"), default=str)
-    if kw:
-        return _orjson.dumps(obj).decode()
-    return _orjson.dumps(obj).decode()
-
-
-_JSON_LIB = "orjson"
-
-"""
-Protocol mapping: Anthropic <-> OpenAI <-> Responses
-Extracted from opencode.py (P3.10) - pure move, no behavior change.
-
-[Phase 4 refonte] Domicile CANONIQUE (déplacement pur depuis
-``protocol_mapping.py`` — contenu identique à l'octet près, seul cet en-tête
-change). ``protocol_mapping.py`` reste un shim de re-export (mêmes objets,
-état mutable partagé) jusqu'à la Phase 9 ; le nouveau code importe
-``app.protocol.mapping``.
-"""
-
-import copy
-import hashlib
-import json
-import re
-import time
-import uuid
-from collections import OrderedDict
-from typing import Any
-
-# [Plan perf-fiabilité Lot 1, décision 2026-09-06] FAIL FAST : orjson est
-# épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash
-# net au boot si absent. Un fallback silencieux sur stdlib json rendrait le
-# proxy 5-10x plus lent sans aucun signal.
-import orjson as _orjson  # type: ignore
-
-from config import CACHE_MIN_PROMPT_SIZE, yaml_get
-
-# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).
-# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même
-# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),
-# aucun risque de cycle ``config/*``.
-from config.effort_policy import resolve_effort as _resolve_effort
-from config.limits import clamp_output_token_limit as _clamp_output_token_limit
-from dashboard.display import debug as _debug
-from dashboard.display import log as _log
-
-from .tool_aliases import adapt_tool_call, dropped_tool_call_text, tool_call_supported
-
-_cfg_settings: Any
-try:
-    import config.settings as _cfg_settings  # type: ignore[assignment]
-except ImportError:  # pragma: no cover
-
-    class _CfgFallback:
-        DEBUG = False
-
-    _cfg_settings = _CfgFallback()
-
-# tiktoken — LAZY (Phase 3 chantier boot) : ce module n'utilise plus
-# _encoding (doublon mort du singleton d'opencode.py) ; get_encoding()
-# coûtait 1-2 s à froid à CHAQUE import. Nom conservé pour compat.
-_encoding: Any = None
+# ── tiktoken (optional) ──
+_encoding = None
 
 
 def _get_encoding() -> Any:
@@ -303,13 +202,27 @@ def _drop_orphan_responses_input(inp: list[dict], body: dict | None = None) -> l
 
 
 def _extract_cache_tokens(usage: dict) -> int:
-    details = usage.get("prompt_tokens_details") or {}
+    # [P0 2026-11-20] `details` n'est pas garanti dict : un amont peut
+    # renvoyer `prompt_tokens_details: 5` et `"cached_tokens" in 5` lève
+    # TypeError → 500 sur une réponse valide. Lire aussi la forme Responses
+    # (`input_tokens_details.cached_tokens`), sinon le cache est compté 0 et
+    # le client Anthropic voit un contexte ~2× (autocompact prématuré).
+    if not isinstance(usage, dict):
+        return 0
+    details = usage.get("prompt_tokens_details")
+    if not isinstance(details, dict):
+        details = {}
+    input_details = usage.get("input_tokens_details")
+    if not isinstance(input_details, dict):
+        input_details = {}
     if "cached_tokens" in details:
-        return details["cached_tokens"]
+        return _usage_int(details.get("cached_tokens"))
+    if "cached_tokens" in input_details:
+        return _usage_int(input_details.get("cached_tokens"))
     if "cached_tokens" in usage:
-        return usage["cached_tokens"]
+        return _usage_int(usage.get("cached_tokens"))
     if "cache_read_input_tokens" in usage:
-        return usage["cache_read_input_tokens"]
+        return _usage_int(usage.get("cache_read_input_tokens"))
     return 0
 
 
@@ -594,15 +507,23 @@ def _extract_cache_creation_tokens(usage: dict) -> int:
     une seconde fois par les clients Anthropic (contexte ~2× → autocompact
     prématuré).
     """
-    details = usage.get("prompt_tokens_details") or {}
-    if "cache_creation_tokens" in details:
-        return details["cache_creation_tokens"]
-    if "cache_creation_input_tokens" in details:
-        return details["cache_creation_input_tokens"]
-    if "cache_write_tokens" in details:
-        return details["cache_write_tokens"]
+    if not isinstance(usage, dict):
+        return 0
+    details = usage.get("prompt_tokens_details")
+    if not isinstance(details, dict):
+        details = {}
+    input_details = usage.get("input_tokens_details")
+    if not isinstance(input_details, dict):
+        input_details = {}
+    for source in (details, input_details):
+        if "cache_creation_tokens" in source:
+            return _usage_int(source.get("cache_creation_tokens"))
+        if "cache_creation_input_tokens" in source:
+            return _usage_int(source.get("cache_creation_input_tokens"))
+        if "cache_write_tokens" in source:
+            return _usage_int(source.get("cache_write_tokens"))
     if "cache_creation_input_tokens" in usage:
-        return usage["cache_creation_input_tokens"]
+        return _usage_int(usage.get("cache_creation_input_tokens"))
     return 0
 
 

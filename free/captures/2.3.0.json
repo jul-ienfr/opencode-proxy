@@ -8,31 +8,31 @@
   "project": "global",
   "client": "cli",
   "headers": [
-    "accept",
-    "accept-encoding",
     "authorization",
-    "b3",
-    "connection",
-    "content-length",
     "content-type",
-    "host",
-    "traceparent",
     "user-agent",
+    "b3",
+    "traceparent",
     "x-opencode-client",
     "x-opencode-project",
     "x-opencode-session",
     "x-opencode-session-id",
     "x-session-affinity",
-    "x-session-id"
+    "x-session-id",
+    "connection",
+    "accept",
+    "host",
+    "accept-encoding",
+    "content-length"
   ],
   "header_count": 16,
   "body_keys": [
-    "max_completion_tokens",
-    "messages",
     "model",
+    "messages",
+    "tools",
     "stream",
     "stream_options",
-    "tools"
+    "max_completion_tokens"
   ],
   "tools_count": 13,
   "tool_names": [

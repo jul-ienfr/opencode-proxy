@@ -346,10 +346,16 @@ async def test_run_epoch_shadow_releases_and_does_not_bind(tmp_path):
         sweep = QualificationSweep(store, adapter, config=SweepConfig(station=1))
         result = await sweep.run_epoch(epoch_id="shadow", max_hosts=1, shadow=True)
         assert result.claimed == 1
+        assert result.skipped == 1
         assert adapter.calls == []
         candidate = store.get("se1.nordvpn.com")
         assert candidate is not None
         assert candidate.status is CandidateStatus.PENDING
+        # [T018] La ré-éligibilité est différée : la passe progresse au lieu
+        # de reprendre le même candidat jusqu'à `max_hosts`.
+        assert candidate.next_eligible_at > 0.0
+        second = await sweep.run_epoch(epoch_id="shadow-2", max_hosts=1, shadow=True)
+        assert second.claimed == 0
     finally:
         store.close()
 

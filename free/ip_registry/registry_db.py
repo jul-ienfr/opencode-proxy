@@ -344,8 +344,13 @@ def ingest_control_events(
         "last_seq": 0,
     }
     try:
-        conn.execute("BEGIN IMMEDIATE")
+        # [P0 2026-11-20] T024 — le DDL (`CREATE TABLE`/`ALTER`) doit sortir
+        # de la transaction d'ingestion : SQLite pose un verrou de schéma qui
+        # bloque les autres écrivains pendant tout le batch. Le créer avant
+        # `BEGIN IMMEDIATE` reste atomique (DDL idempotent) et libère la
+        # transaction pour les seules écritures de données.
         _ensure_control_schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT last_seq FROM control_cursor WHERE station=?",
             (int(station),),

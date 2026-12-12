@@ -296,9 +296,10 @@ def build_spec(request: dict[str, Any], version: str) -> dict[str, Any]:
         "authorization_scheme": scheme,
         "authorization_value": value,
         "user_agent": headers.get("user-agent", ""),
-        "headers": sorted(headers),
+        "client": headers.get("x-opencode-client", ""),
+        "headers": list(headers),
         "header_count": len(headers),
-        "body_keys": sorted(body),
+        "body_keys": list(body),
         "tools_count": len(tools),
         "tool_names": [
             str(t.get("function", {}).get("name") or "")
@@ -326,6 +327,7 @@ def comparable(spec: dict[str, Any]) -> dict[str, Any]:
         key: spec.get(key)
         for key in (
             "user_agent",
+            "client",
             "authorization_scheme",
             "authorization_value",
             "headers",
@@ -347,9 +349,14 @@ def diff_specs(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     for key in left:
         if left[key] != right.get(key):
             if key == "headers":
-                added = sorted(set(right.get(key) or []) - set(left.get(key) or []))
-                removed = sorted(set(left.get(key) or []) - set(right.get(key) or []))
-                changes.append(f"headers +{added} -{removed}")
+                old_headers = list(left.get(key) or [])
+                new_headers = list(right.get(key) or [])
+                added = sorted(set(new_headers) - set(old_headers))
+                removed = sorted(set(old_headers) - set(new_headers))
+                if added or removed:
+                    changes.append(f"headers +{added} -{removed}")
+                if old_headers != new_headers and set(old_headers) == set(new_headers):
+                    changes.append(f"headers order: {old_headers!r} -> {new_headers!r}")
             elif key == "tool_names":
                 added = sorted(set(right.get(key) or []) - set(left.get(key) or []))
                 removed = sorted(set(left.get(key) or []) - set(right.get(key) or []))

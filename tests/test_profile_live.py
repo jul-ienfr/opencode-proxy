@@ -10,7 +10,8 @@ from free.profile_live import (
 )
 from free.profile_registry import (
     DEFAULT_TTL_S,
-    PROFILE_225,
+    PROFILE_230,
+    PROFILE_241,
     STATUS_VERIFIED,
     VERDICT_PASS,
     VERDICT_QUOTA,
@@ -44,18 +45,24 @@ BASE_BODY = {
 }
 
 
-def _profile(version: str = "2.2.5", client: str = "cli") -> VerifiedProfile:
+def _profile(version: str = "2.4.1", client: str = "cli") -> VerifiedProfile:
+    profile = PROFILE_230 if version == "2.3.0" else PROFILE_241
     return VerifiedProfile(
         profile_id=f"oc-{version}-{client}",
         version=version,
         client=client,
-        tls_family=PROFILE_225["tls_family"] if version == "2.2.5" else "bun-1.4.4",
-        ja3_md5=PROFILE_225["ja3_md5"],
-        user_agent="opencode/latest/2.2.5/cli" if version == "2.2.5" else f"opencode/{version} runtime/bun/1.4.4",
-        body_capture="free/captures/2.2.5.json",
+        tls_family=profile["tls_family"],
+        ja3_md5=profile["ja3_md5"],
+        user_agent=f"opencode/latest/{version}/cli",
+        body_capture=f"free/captures/{version}.json",
         body_sha256="a" * 64,
-        tools_count=13 if version == "2.2.5" else 11,
-        session_headers=["x-opencode-session", "x-opencode-session-id"],
+        tools_count=profile["tools_count"],
+        session_headers=[
+            "x-opencode-session",
+            "x-opencode-session-id",
+            "x-session-affinity",
+            "x-session-id",
+        ],
     )
 
 
@@ -63,19 +70,19 @@ def _identity(label: str = "warp-1") -> StationIdentity:
     return StationIdentity(label, SECRET)
 
 
-def test_build_request_uses_station_identity_and_templated_prompt():
+def test_build_request_uses_station_identity_and_official_capture():
+    import opencode as oc
+
     identity = _identity("warp-1")
     profile = _profile()
     request = build_verification_request(identity, profile, BASE_BODY, "https://example.test/v1/chat")
     assert request.headers["x-opencode-project"] == identity.project
     assert request.headers["x-opencode-session"].startswith("ses_")
-    assert request.headers["x-opencode-request"].startswith("msg_")
+    assert "x-opencode-request" not in request.headers
     assert request.headers["Host"] == "example.test"
-    system = request.body["messages"][0]["content"]
-    assert "Working directory: /workspace/oc-warp-1" in system
-    assert "C:\\Users\\alice" not in system
-    assert "Platform:" not in system
+    assert request.body["messages"][0] == oc._official_free_payload()["system"]
     assert request.body["messages"][1] == {"role": "user", "content": "ping"}
+    assert len(request.body["tools"]) == 14
     assert BASE_BODY["messages"][0]["content"].startswith("You are an AI agent")
 
 
@@ -135,7 +142,7 @@ def test_verifier_promotes_after_two_passes_with_identity_sender():
 def test_sender_does_not_reuse_conversation_session_across_profiles():
     identity = _identity("warp-1")
     first = _profile()
-    second = _profile("1.19.5", "desktop")
+    second = _profile("2.3.0", "cli")
     sessions: list[str] = []
 
     def post(request: VerificationRequest, block: str) -> VerificationResponse:

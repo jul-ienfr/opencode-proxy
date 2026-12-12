@@ -2,7 +2,7 @@
 """Campagne de découverte sur la 7e station (rôle probe), documentée en SQLite.
 
 La station 7 n'est pas une station servante : elle rebinde des hostnames du
-catalogue, teste la capture 2.2.5 avec un `ses_` neuf, et écrit chaque résultat
+catalogue, teste la capture 2.4.1 avec un `ses_` neuf, et écrit chaque résultat
 dans `logs/ip_registry.db` (`scan_runs`, `scan_attempts`, `observations`,
 `ip_state`, `verified_spares`).
 

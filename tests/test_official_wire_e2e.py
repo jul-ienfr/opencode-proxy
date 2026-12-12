@@ -85,10 +85,9 @@ def test_real_wire_order_is_225(monkeypatch, tmp_path):
     vault = IdentityVault(
         base_project="global",
         forced_client="cli",
-        forced_version="1.19.5",
+        forced_version="2.4.1",
     )
     monkeypatch.setattr(oc, "_ip_vault", lambda: vault)
-    monkeypatch.setattr(oc, "_FREE_WIRE_STYLE", "official")
     monkeypatch.setattr(oc, "_OPENCODE_PROJECT", "global")
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
@@ -116,9 +115,12 @@ def test_real_wire_order_is_225(monkeypatch, tmp_path):
     captured = _CAPTURED[0]
     assert [name for name, _ in captured["headers"]] == OFFICIAL_ORDER
     lower = {name.lower(): value for name, value in captured["headers"]}
-    assert lower["user-agent"] == "opencode/latest/2.2.5/cli"
+    assert lower["user-agent"] == "opencode/latest/2.4.1/cli"
     assert lower["x-opencode-client"] == "cli"
-    assert lower["x-opencode-project"] == "global"
+    # [2026-12-12] `global` n'est plus une valeur d'en-tête : c'est une graine
+    # de dérivation. Dès qu'une IP est connue, le project est un hash 40 hex.
+    assert lower["x-opencode-project"] != "global"
+    assert len(lower["x-opencode-project"]) == 40
     parsed = json.loads(captured["body"])
     assert list(parsed) == [
         "model",
@@ -128,4 +130,4 @@ def test_real_wire_order_is_225(monkeypatch, tmp_path):
         "stream_options",
         "max_completion_tokens",
     ]
-    assert len(parsed["tools"]) == 13
+    assert len(parsed["tools"]) == 14

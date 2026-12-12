@@ -26,9 +26,10 @@ avec :
 
 ## Pourquoi `pull_policy: never`
 
-`docker-compose.yml` déclare `qmcgaw/gluetun@sha256:4af0c804…` (l'image
-**upstream**) pour 5 des 6 services. **Seul `vpn-gluetun-4` déclare
-`gluetun-016:local`.**
+Le Compose principal seul déclare l'image **upstream** pour les six
+stations. Pour une recréation NordVPN, le manager et le binder chargent
+l'overlay de la station depuis ce répertoire ; l'ancien chemin sous `logs/`
+n'est utilisé que si l'overlay versionné n'existe pas.
 
 L'image upstream **n'a pas** l'API de contrôle v2 : les rotations tombent en
 **404**. `free/ip_registry/adapters/compose_binder.py:121` l'affirme
@@ -52,32 +53,24 @@ docker compose -f docker-compose.yml -f deploy/compose/compose-control-plane-1.y
 
 # les 6 stations
 for n in 1 2 3 4 5 6; do
+  service=vpn-gluetun
+  if [ "$n" -gt 1 ]; then service="$service-$n"; fi
   docker compose -f docker-compose.yml \
-                 -f deploy/compose/compose-control-plane-$n.yml \
-                 up -d vpn-gluetun${n:+-$n}
+                 -f "deploy/compose/compose-control-plane-$n.yml" \
+                 up -d --no-deps "$service"
 done
 ```
 
 **Attention** : le nom du service est `vpn-gluetun` pour la station 1, et
 `vpn-gluetun-N` pour les autres.
 
-## Ce qui reste à faire (T005, suite)
+## Limites de déploiement
 
-**Le code ne référence pas encore ces overlays.** `vpn/manager.py` invoque
-`docker compose` à **8 sites** avec un seul `-f` et **zéro `--profile`**
-(vérifié : `grep -c -- "--profile" vpn/manager.py` → 0). Le paramètre
-`extra_compose_files` existe dans `compose_binder.py:36` mais **n'a aucun
-appelant de production**.
-
-**Tant que ce n'est pas fait** :
-
-- un `docker compose up -d` lancé **sans** ces overlays ramène les stations
-  sur l'image upstream ;
-- l'auto-update (`vpn/manager.py:9423`, `image = "qmcgaw/gluetun"`) surveille
-  et *pull* l'image upstream pendant que la flotte tourne le fork.
-
-**Prochaine étape** : brancher `extra_compose_files` dans `vpn/manager.py` et
-faire du compose principal la source unique qui inclut ces overlays.
+Le démarrage et la recréation par le manager, le changement de transport et
+le binder utilisent l'overlay de la station. Une commande Compose manuelle
+sans overlay suit toujours l'image upstream du fichier principal. Les chemins
+d'auto-update ont leur propre logique : ne pas les utiliser pour promouvoir un
+build local du fork sans vérifier le plan de mise à jour.
 
 ## Historique
 

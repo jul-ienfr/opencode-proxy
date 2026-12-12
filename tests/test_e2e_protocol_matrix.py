@@ -91,6 +91,9 @@ def _free_matrix_pairs(monkeypatch):
     test utilisés par P1/P4/P5/P6. Tout est restauré par monkeypatch — aucune
     écriture config.yaml.
     """
+    # The matrix exercises a fixed OpenAI Chat route even if the live catalog
+    # retires this model. The mocked upstream never uses the live catalog.
+    monkeypatch.setitem(oc.MODELS, PAID_CHAT, {"endpoint": EP_CHAT, "protocol": "openai"})
     monkeypatch.setitem(oc.IP_ROTATION, "free_substitution_policy", "family")
     monkeypatch.setitem(oc.FREE_MODEL_MAP, "minimax-m2.5", "minimax-m2.5-free")
     # P2 « sonnet » route vers glm-5.1 : le mapping free est test-only, la
@@ -111,6 +114,12 @@ def _free_matrix_pairs(monkeypatch):
         "muse-spark-1.3-contributor-free",
         {"endpoint": EP_FREE_RESPONSES, "protocol": "openai"},
     )
+    # [2026-12-11] Le reload throttlé de `_route_for` relit config.yaml dès que
+    # son mtime change et reconstruit MODELS : il effaçait les modèles injectés
+    # ci-dessus (404 « Model not found: 'glm-5' »). La matrice est hermétique,
+    # aucun rechargement disque ne doit interférer.
+    monkeypatch.setattr(oc, "maybe_reload_custom_routes", lambda *a, **k: None)
+    monkeypatch.setattr(_cfg_settings, "maybe_reload_custom_routes", lambda *a, **k: None)
 
 
 # RÃ©gression P4-stream â€” **CORRIGÃ‰E** (A24).

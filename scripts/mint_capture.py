@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Mint une capture de test free 2.2.5 avec un `ses_` temporel valide.
+"""Mint une capture de test free 2.4.1 avec un `ses_` temporel valide.
 
 Le gate free décode les 12 premiers hex de `ses_` comme le résultat de
 ``descending()`` (``packages/schema/src/identifier.ts``). Un préfixe aléatoire
 est rejeté avec ``FreeUsageLimitError`` + ``Retry-After`` jusqu'à 00:00 UTC,
 même sur une IP avec du quota.
 
-Ce script maintient ``free/captures/2.2.5.json`` : le corps et l'ordre des
-en-têtes du client officiel 2.2.5, avec un `ses_` neuf à chaque exécution.
+Ce script maintient ``free/captures/2.4.1.json`` : le corps et l'ordre des
+en-têtes du client officiel 2.4.1, avec un `ses_` neuf à chaque exécution.
 Le harnais de test lit cette capture et re-mint un `ses_` PAR REQUÊTE (les
 quatre en-têtes de session pointent vers le même ID neuf).
 
@@ -31,7 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-CAPTURE = ROOT / "free" / "captures" / "2.2.5.json"
+CAPTURE = ROOT / "free" / "captures" / "2.4.1.json"
 ARCHIVE = ROOT / "free" / "captures" / "archive"
 PAYLOAD = ROOT / "free" / "official_payload.json"
 SPEC = ROOT / "free" / "impersonation.json"
@@ -68,7 +68,7 @@ def build_headers(session: str, body_bytes: int, spec: dict) -> dict[str, str]:
     headers = {
         "Authorization": "Bearer public",
         "Content-Type": "application/json",
-        "User-Agent": spec.get("user_agent") or "opencode/latest/2.2.5/cli",
+        "User-Agent": spec.get("user_agent") or "opencode/latest/2.4.1/cli",
         **trace_headers(),
         "x-opencode-client": spec.get("client") or "cli",
         "x-opencode-project": spec.get("project") or "global",
@@ -138,7 +138,7 @@ def archive_previous(no_archive: bool) -> None:
         return
     stamp = str(old.get("minted_at") or old.get("captured_at") or "unknown").replace(":", "").replace("-", "")
     ARCHIVE.mkdir(parents=True, exist_ok=True)
-    target = ARCHIVE / f"2.2.5-{stamp}.json"
+    target = ARCHIVE / f"2.4.1-{stamp}.json"
     try:
         shutil.copy2(CAPTURE, target)
     except OSError:
@@ -161,7 +161,7 @@ def verify(capture: dict) -> int:
         print(f"verify: import impossible: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 3
     try:
-        impersonate, fp = oc._get_free_fp_kwargs("1.19.5")
+        impersonate, fp = oc._get_free_fp_kwargs("2.4.1")
     except Exception:
         impersonate, fp = "chrome131", None
     kwargs = {
@@ -200,7 +200,10 @@ def main(argv: list[str] | None = None) -> int:
     session = mint_session()
     spec = json.loads(SPEC.read_text(encoding="utf-8")) if SPEC.exists() else {}
 
-    if existing_headers:
+    # [2026-11-30] Les captures récentes stockent `headers` comme une LISTE
+    # d'ORDRE (noms seuls), pas comme un dict de valeurs. `dict(list)` lève
+    # ValueError ; dans ce cas on reconstruit les valeurs depuis le spec.
+    if isinstance(existing_headers, dict) and existing_headers:
         headers = dict(existing_headers)
     else:
         headers = build_headers(session, body_bytes, spec)
@@ -210,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     headers["Content-Length"] = str(body_bytes)
     headers["Authorization"] = "Bearer public"
     headers["Content-Type"] = "application/json"
-    headers.setdefault("User-Agent", spec.get("user_agent") or "opencode/latest/2.2.5/cli")
+    headers.setdefault("User-Agent", spec.get("user_agent") or "opencode/latest/2.4.1/cli")
     headers.setdefault("x-opencode-client", spec.get("client") or "cli")
     headers.setdefault("x-opencode-project", spec.get("project") or "global")
     headers.setdefault("Connection", "keep-alive")
@@ -220,9 +223,9 @@ def main(argv: list[str] | None = None) -> int:
 
     capture = {
         "schema": "opencode-free-capture/v1",
-        "version": "2.2.5",
+        "version": "2.4.1",
         "source": (
-            "official opencode v2.2.5 (release opencode-windows-x64.zip, "
+            "official opencode v2.4.1 (release opencode-windows-x64.zip, "
             "sha256 2f3bfd6b3527c60c2a882557b20ddc9ba6bdff4b5a8fe61c853da8fcfb3076e8)"
         ),
         "captured_at": captured_at or now_iso(),

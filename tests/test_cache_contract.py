@@ -415,3 +415,29 @@ def test_responses_orphan_guard_keeps_valid_pair():
     ]
     out = pm._drop_orphan_responses_input(inp)
     assert len(out) == 3, "un couple Responses valide a été supprimé"
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"prompt_tokens_details": 5},
+        {"prompt_tokens_details": "x"},
+        {"prompt_tokens_details": None},
+        {"input_tokens_details": 7},
+        {"prompt_tokens_details": [], "input_tokens_details": 0},
+    ],
+)
+def test_cache_extractors_ignore_non_dict_details(usage):
+    """[T012] `details` non-dict ne doit jamais lever TypeError (500)."""
+    assert pm._extract_cache_tokens(usage) == 0
+    assert pm._extract_cache_creation_tokens(usage) == 0
+
+
+def test_cache_extractors_read_the_responses_shape():
+    """[T011/T012] Forme Responses : `input_tokens_details`."""
+    assert pm._extract_cache_tokens(
+        {"input_tokens_details": {"cached_tokens": 900}}
+    ) == 900
+    assert pm._extract_cache_creation_tokens(
+        {"input_tokens_details": {"cache_creation_tokens": 500}}
+    ) == 500

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Teste un pool de proxies HTTP/HTTPS/SOCKS5 avec la capture free 2.2.5.
+"""Teste un pool de proxies HTTP/HTTPS/SOCKS5 avec la capture free 2.4.1.
 
 Pour chaque proxy :
 1. lit l'egress via https://api.ipify.org ;
-2. envoie la capture `free/captures/2.2.5.json` avec un `ses_` neuf ;
+2. envoie la capture `free/captures/2.4.1.json` avec un `ses_` neuf ;
 3. classe 200 / 429 / dead / duplicate.
 
 Les proxies publics sont souvent lents ou flagged ; le but est de trouver des
@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        impersonate, fp = oc._get_free_fp_kwargs("1.19.5")
+        impersonate, fp = oc._get_free_fp_kwargs("2.4.1")
     except Exception:
         impersonate, fp = "chrome131", None
 

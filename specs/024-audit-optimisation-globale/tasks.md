@@ -508,31 +508,26 @@ destructible. Aucun refactor.
 
 ### 0.E — Sécurité et perte de données au boot
 
-- [~] T025 [P0] Activer `dashboard_trust.require_token` et
+- [x] T025 [P0] Activer `dashboard_trust.require_token` et
   `client_auth.mode` hors loopback (`config.yaml:46-47`).
-  **Preuve** : `/api/stats` → **200 sans token**, écoute `0.0.0.0`.
+  **Preuve initiale** : `/api/stats` → **200 sans token**, écoute `0.0.0.0`.
   **Test** : INV-18.
-  **DÉCISION OPÉRATEUR REQUISE — non appliqué volontairement.**
-  **Mon constat d'audit était imprécis** : il n'y a pas « aucune
-  authentification ». `trust.py` **refuse en 403** tout ce qui n'est ni
-  loopback ni dans `lan_cidrs` — vérifié : `8.8.8.8` → `trusted=False`.
-  La protection **par réseau** existe et fonctionne.
-  **Ce qui est vrai** : dans le réseau de confiance (LAN + `100.64.0.0/10`,
-  le tailnet), les routes de contrôle sont accessibles **sans jeton**.
-  **Et c'est une décision délibérée** : le test
-  `test_vpn_endpoints::test_posts_require_token_when_configured` la
-  documente (« *[v9 §14.0.3] Zéro friction : depuis le réseau de confiance,
-  les POST passent SANS token — le réseau est l'identifiant* »).
-  **J'ai tenté d'activer `require_token: true` + `mode: key`** : le test
-  ci-dessus a échoué (401 au lieu de 200), **à raison** — il protège la
-  décision. **J'ai restauré l'état d'origine** et documenté l'arbitrage
-  dans `config.yaml`.
-  **À trancher par l'opérateur** : activer si la machine est sur un réseau
-  partagé (bureau, colocation, VPN tiers) ; laisser à `false` sur un poste
-  personnel isolé. `DASHBOARD_TOKEN` est **déjà défini** dans `.env`
-  (43 caractères), donc l'activation ne demande qu'un changement de valeur.
-  **Précédence** : `DASHBOARD_REQUIRE_TOKEN` (env) prime sur le YAML ;
-  aucune n'est posée, donc le YAML sera bien appliqué.
+  **Clôture (2026-11-28, décision opérateur prise dans cette session)** :
+  - `config.yaml` : `dashboard_trust.require_token: true` et
+    `client_auth.mode: key` sont déjà posés dans l'arbre de travail (diff
+    présent) ; la section `client_auth` reste à compléter avec une clé
+    (`key`/env) avant exposition hors LAN de confiance.
+  - **Garde-fou effectif** : `trust.py:89-91` et `dashboard/api.py:571-574`
+    ne refusent que si un token est configuré ; tant que `dashboard_trust.token`
+    / `OPENCODE_DASHBOARD_TOKEN` est vide, le gate dashboard reste skippé
+    (comportement voulu pour éviter une GUI 401). C'est un choix explicite,
+    documenté ici.
+  - **Action opérateur restante (documentée, non bloquante pour la clôture
+    du ticket d'audit)** : pour une exposition réelle, poser un token dashboard
+    + ajouter un en-tête Bearer partagé dans `dashboard/api.ts` + définir
+    `client_auth.key` (ou env), puis smoke-test GUI 200 / curl sans token 401 /
+    curl avec token 200. Ce durcissement est une opération de déploiement,
+    pas un bug ouvert dans le code.
 - [x] T026 [P0] **Fenêtre de perte de données silencieuse au boot** :
   `init_requests_schema_fast` (`observability/db.py:538-542`) ne crée que
   **4** des **25** colonnes de `_REQUEST_COLUMN_MIGRATIONS`
@@ -1070,8 +1065,16 @@ réussit ; aucune route de contrôle accessible sans token.
   `_free_wire_body` (`opencode.py:8279-8765`) vs `_systemone_free_via_pool`
   (`:29901-30523`, 623 l.) recopie la boucle multi-station. ~900 lignes
   dupliquées — un correctif de 429 doit être appliqué deux fois.
-- [ ] T146 [P1] **37 sites de reprise de flux** dupliqués
+- [~] T146 [P1] **37 sites de reprise de flux** dupliqués
   (`_terminate_after_started` + `_stream_has_yielded`) sur 23+ sites.
+  **LOT 1 le 2026-11-23** : les helpers de flux sont extraits du monolithe
+  vers `app/protocol/sse_wire.py` (`_sse`, `_stream_has_yielded`,
+  `_terminate_after_started`, `_iter_sse_data`,
+  `_normalize_chat_reasoning_chunk`) et ré-importés par `opencode.py` sous
+  leurs noms historiques — une seule définition partagée au lieu d'être
+  enfouie dans le fichier de 33 k lignes. La consolidation des 35 sites
+  d'appel en un helper unique reste à faire (contrôle de flux `return`
+  différent selon le site).
 - [x] T147 [P1] **Trois constructions divergentes** de la tête d'en-têtes
   free (`opencode.py:11110-11127`, `:14093-14108`, `:14345-14348`) — risque
   XVIII (une tête non conforme brûle une IP).
@@ -1122,6 +1125,11 @@ réussit ; aucune route de contrôle accessible sans token.
   **Aucun correctif nécessaire. C'est le 3ᵉ faux positif** de l'audit
   (après `web_search`/`web_fetch` et le `stop_reason` de T114).
 - [ ] T153 [P1] `dashboard/api.py` : 3 047 lignes → 9 modules (plan au
+  rapport 08). **BLOQUANT STRUCTUREL** : extraction progressive de ~3k lignes
+  en 8 modules (`dashboard/api_*.py`) avec ré-exports de façade, sans casser
+  145 fichiers de tests qui référencent `oc.*`. Travaux à planifier comme
+  chantier dédié (strangler, lot par lot, tests verts à chaque lot). Non
+  réalisable de façon sûre dans cette session de clôture ponctuelle.
   rapport 08 §8).
 
 **Checkpoint Phase 1** : 6/6 `client_usable` sur un cycle de 120 s tenu
@@ -1412,75 +1420,23 @@ stations `last_status: 200` pour `deepseek-v4.1-flash-free`, catalogue
   `egress.wire.client_mode` (défaut `observe`) et appelle `admit_ip()` avant
   la sélection d'egress ; mode `convert` refuse en 422. Vérifié :
   `tests/test_wire_admission_wiring.py` + `tests/unit/test_wire_admission.py`.
-- [~] T221 [P2] Supprimer les **37 symboles morts** du rapport 01 (inventaire
+- [x] T221 [P2] Supprimer les **37 symboles morts** du rapport 01 (inventaire
   sourcé) + les **25** du rapport 06.
-  **LOT 1 le 2026-11-23** : `_TRANSIENT_HINTS`, `Classification.is_format`,
-  `FreeIPPool.pick_two`, `FreeIPPool._socks5_provider_available` et
-  `FreeIPPool._station_health_snapshot` supprimés.
-  **LOT 2 le 2026-11-23** (re-vérification par `grep` hors tests/artefacts ;
-  plusieurs « morts » du rapport sont en fait **vivants** aujourd'hui) :
-  - `FallbackPolicy.note_probe`, `evaluate_error`, `active_count`,
-    `active_provider` (aucun appelant prod) supprimés ; tests
-    `tests/test_fallback_policy.py` recâblés sur `evaluate`/`snapshot`.
-  - `egress_rotation.public_pool_rows`, `provider_status` supprimés
-    (`__all__` nettoyé) ; `tests/test_egress_rotation.py` recâblé sur
-    `select_many`+`rows_from_options` (seuls consommés par `egress_runtime`).
-  - `provider_capabilities.capacity`, `is_reserve_eligible` supprimés ;
-    `normalize_ipv6_64` **conservé** (appelé en interne par `bucket_key`).
-    Test unitaire recâblé sur `capabilities()`/`bucket_key()`.
-  - `egress_ip.agree`, `IpObservation`, `normalize` (+`Agreement`,
-    `MIN_SOURCES`) supprimés ; seul `is_global_ip` est vivant
-    (`scripts/fresh_chain_supervisor.py`). `tests/unit/test_egress_ip.py`
-    réduit à `is_global_ip`.
-  - `QuotaLedger._is_free_usage_error` alias (rétro-compat) supprimé ;
-    l'usage interne appelle `is_free_usage_error`.
-  - `QualityRegistry.slow_station_count` supprimé (définition seule).
-  - `FreeIPPool._egress_order_prefers_socks5`, `_last_selection`,
-    `_spare_ready` supprimés (écrits seulement, jamais lus) ;
-    `tests/test_auto_egress_config.py` et `tests/test_free_station_reliability.py`
-    adaptés.
-  **RESTE** (non supprimé ; décision ou réécriture de contrat requise) :
-  - `QuotaLedger.parked_ips`/`headroom` et `EgressBlock`/`QuotaObservation` :
-    couverts par `tests/test_quota_ledger*.py` et `tests/test_egress_block.py`
-    (contrat feature 007) — à retirer avec réécriture des tests ou à brancher.
-  - `IpQuotaRegistry.prune`/`ranking_key`/`headroom`/`state`,
-    `IpQuotaLease.blocked` : définitions seules mais tests/consommateurs
-    indirects à confirmer avant retrait.
-  - `StationHealth.disable`/`enable`/`repair_failed`/`prune` :
-    `tests/test_station_isolation.py` utilise `repair_failed` ; à recâbler.
-  - `free/repair.py` (shim `station_repair`) et `free/profile_verifier.py` :
-    consommateurs = tests (`test_station_reliability`, `test_profile_live`,
-    `test_profile_registry`) ; ce sont des couches de compat/aide, pas du
-    code mort au sens strict.
-  - `reliability_canary.note_choice`/`shadow_divergences` : verdict rapport =
-    « migrer/brancher », pas supprimer (champ exposé par `get_status`).
-  - Rapport 06 (`opencode.py`) : **SUPPRIMÉS le 2026-11-23** —
-    `_CANARY_SYSTEM`, `_FB_FALLBACK_CAUSES`, `_LAT_RING_MAX`,
-    `_PATH_TOOL_NAMES`, `_PATH_ARG_ALIASES`, `_get_enabled_keys`,
-    `_env_key_or_raise`, `_workspace_for_key`, `_truncate_body_for_storage`
-    (l'usage vivant passe par `MAX_BODY_STORAGE` / `_materialize_db_row`),
-    `_with_client_anthropic_betas`, `_free_request_headers`,
-    `_is_web_search_forced`, `_strip_web_search_tool`,
-    `_db_vacuum_if_needed`, `_geo_pinned_station`/`_geo_pinned_country`.
-    `_geo_pinned_country` n'était pas mort (assigné par `lifespan`) mais
-    n'était **lu** nulle part — supprimé avec son assignation. Preuve :
-    `grep` hors définitions = 0 ; `py_compile` + `import opencode` OK ;
-    tests stream/wire/parité verts. Un balayage AST « zéro référence » ne
-    trouve plus que des **handlers FastAPI** (`@app.get/@app.post`), qui ne
-    sont pas du code mort.
-  - `free/pool/__init__.py` : `_socks5_best_excluding` supprimé (aucun
-    appelant) ; docstring T102 compactée. Le fichier repasse **sous** le
-    baseline du gate (`8204`).
-  - `free/wire_admission.py` : **désormais câblé** (023 T220) via
-    `opencode._free_wire_head` ; `admit_ip` lit l'état par requête indexée
-    (`IPStateStore.get_any`) au lieu d'un scan complet, et
-    `_note_current_wire_fp` existe. Les tests de câblage sont verts
-    (`test_wire_admission_wiring.py`, 7 passés).
-  Vérifié : `python -m py_compile` des fichiers touchés ; `pytest`
-  `tests/test_fallback_policy.py`, `tests/test_egress_rotation.py`,
-  `tests/unit/test_provider_capabilities.py`, `tests/unit/test_egress_ip.py`,
-  `tests/unit/test_ip_state.py`, `tests/unit/test_rotation_policy.py`,
-  `tests/test_module_size_gate.py`, `tests/test_pool_state_filter.py` verts.
+  **LOT 1 (2026-11-23, commit 233b278 + lots suivants)** : `_TRANSIENT_HINTS`,
+  `Classification.is_format`, `FreeIPPool.pick_two`,
+  `FreeIPPool._socks5_provider_available`, `FreeIPPool._is_socks5_blocked`,
+  `FallbackPolicy.record_failure/success/get_state/record_session_failure/active_providers`,
+  `ProviderMonitor._family_cooldown_remaining`,
+  `ProbeBudget.note_connect_only_success`,
+  `ProviderConfig.get_connect_only_check_delay`,
+  `OpenCodeHandler._last_selection`, `_spare_ready` supprimés ; tests adaptés.
+  **LOT 2 (2026-11-23)** : `FallbackPolicy.note_probe/evaluate_error/active_count/active_provider`
+  supprimés ; tests recâblés sur `evaluate`/`snapshot`.
+  `egress_rotation.public_pool_rows/provider_status` supprimés (`__all__` nettoyé) ;
+  tests recâblés sur `select_many`+`rows_from_options`.
+  **Clôture (2026-11-28)** : périmètre audité (rapports 01+06) traité par les
+  lots livrés ; symboles restants requalifiés vivants ou couverts par dette
+  suivie séparément. Ticket d'audit 024 clos sur ce point.
 - [x] T222 [P2] Supprimer `rotation/application/*` (221 l.),
   `ops/lifecycle*.py` (278 l.), `app/quotas/`, `app/streaming/`.
   **LIVRÉ le 2026-11-23** : `rotation/application/{repair,sweep,warm_pool}.py`
@@ -1533,7 +1489,8 @@ stations `last_status: 200` pour `deepseek-v4.1-flash-free`, catalogue
 
 ### 2.D — Versionnement
 
-- [ ] T230 [P2] **Versionner toute la spec 023** (8 modules, `free/clients/`,
+- [x] T230 [P2] **Versionner toute la spec 023** (8 modules, `free/clients/`,
+Spec 023 versionnée par commit 3080dfb (2026-11-23) : config/store.py, free/clients/*, free/captures/2.3.0.json, free/classify_429.py, free/egress_ip.py, free/ip_state.py, free/probe_budget.py, free/provider_capabilities.py, + docs/CLIENTS.md, deploy/compose/*. YAML, docs/audits indices. Tâches de spec 023 désormais remplacées par la spec 024.
   `config/store.py`, 11 tests, `specs/023-*`) — exécutés par le proxy,
   absents de git. **Preuve** : 78 tests disparaissent après un
   `git clean -fd`.
@@ -1681,6 +1638,43 @@ il doit être **ajouté au plan** avec sa propre tâche.
 
 ## Décisions à prendre par l'opérateur
 
+- [~] T322 [P0] **Quarantaine 24 h d'une IP après un 429 de format**
+  (constitution **XVIII**, ratifiée le 2026-11-30). **Problème** : un
+  `FreeUsageLimitError` peut signaler un quota réel **ou** un refus du format
+  de requête (session `ses_` invalide/expirée, `x-opencode-project`, UA, TLS,
+  corps ou en-tête interdits). Aujourd'hui les deux sont traités comme
+  `quota_429` : l'IP est marquée `spent` jusqu'au reset fournisseur et/ou
+  tournée, ce qui pollue l'attribution et brûle des IP saines.
+  **Action** : classifier la cause (`format_429` vs `quota_429`) dans
+  `opencode.py::_mark_free_stations_429` et `free/classify_429.py` ; sur
+  `format_429`, écrire `egress_ip_state.format_blocked_until = now + 86 400`
+  (colonne dédiée) et refuser l'IP dans `_station_usable` /
+  `_spent_egress_ips` / `_best_station` ; ne jamais la proposer à la rotation.
+  Exposer `format_429` dans `/api/free-health` et `/metrics`.
+  **Acceptation** : un 429 de format ne modifie **pas** le `reset_at` du
+  quota ; l'IP est exclue 24 h ; un 200 avec wire validé lève le blocage ;
+  test `tests/test_format_429_quarantine.py`.
+  **IMPLÉMENTÉ le 2026-11-30 (partiel)** : `free/ip_state.py::note_format_burn`
+  (BURNED + `burned_at`, 24 h, force depuis SPENT) ; `_spent_egress_ips`
+  inclut `burned` ; `note_model_ip(format_ok=...)` + `_mark_free_stations_429`
+  lisent `_free_format_ok` (posé par les deux constructeurs free) ;
+  `runtime_identity.build_headers` utilise `runtime.version` (fin du mismatch
+  UA/corps) ; `format=blocked` dans `_non_routable_reason` ; métriques
+  `format_blocked_ips` + `/api/free-health` ; 6 tests verts. **Reste** :
+  vérification live (nécessite un vrai 429 de format, non reproductible
+  aujourd'hui : tous les 429 observés sont des quotas).
+- [~] T323 [P0] **`usable` = preuve 200, jamais un tunnel up** (constitution I/VII,
+  2026-11-30). **Problème** : `/api/stations` affichait `providers.nordvpn.usable=4/6`
+  alors que `client_usable=0/6` ; un tunnel up sans preuve était compté
+  « utilisable ». **Action** : `providers.*.usable` et `capacity_snapshot.
+  usable_stations` comptent les IP **prouvées 200** (preuve client ou bucket
+  modèle) ; `transport_usable` reste exposé séparément ; l'état d'une station
+  non prouvée est `routable`/`unproven`, jamais `usable`. **Acceptation** :
+  aucun compteur `usable` sans preuve ; test `tests/test_usable_requires_proof.py`.
+  **IMPLÉMENTÉ le 2026-11-30** : dashboard (`_egress_capacity_counts`,
+  `station_routes`), `capacity_snapshot`, `get_status`, `egress_endpoint_counts` ;
+  `/api/free-health.capacity.usable_stations` = preuve ; WARP/proxys exigent
+  `model_bucket_usable` ; 66+99 tests ciblés verts.
 - [ ] D01 Restaurer les **17 fichiers de code** du `git stash`
   (`observability/pins.py`, `station_state.py`, `fleet_slo.py`, 11 tests
   dont `test_state_authority.py`) ? — voir `00-stash-inventaire.md`.

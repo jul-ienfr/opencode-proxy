@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Teste un egress free OpenCode avec le wire 2.2.5 exact.
+"""Teste un egress free OpenCode avec le wire 2.4.1 exact.
 
 Aucun compte, aucun token : `Authorization: Bearer public`.
 
@@ -31,7 +31,7 @@ from curl_cffi.const import CurlOpt  # noqa: E402
 FREE_URL = "https://opencode.ai/inference/openai/v1/chat/completions"
 PAYLOAD = ROOT / "free" / "official_payload.json"
 SPEC = ROOT / "free" / "impersonation.json"
-CAPTURE = ROOT / "free" / "captures" / "2.2.5.json"
+CAPTURE = ROOT / "free" / "captures" / "2.4.1.json"
 B62 = string.ascii_letters + string.digits
 
 
@@ -70,7 +70,7 @@ def body_for(raw: str, model: str) -> bytes:
 
 
 def load_capture(path: Path) -> dict | None:
-    """Charge la capture-template 2.2.5 (corps + ordre des en-têtes)."""
+    """Charge la capture-template 2.4.1 (corps + ordre des en-têtes)."""
     try:
         if path.exists():
             return json.loads(path.read_text(encoding="utf-8"))
@@ -87,7 +87,7 @@ def headers_for(proxy: str) -> dict:
     headers = {
         "Authorization": "Bearer public",
         "Content-Type": "application/json",
-        "User-Agent": spec.get("user_agent") or "opencode/latest/2.2.5/cli",
+        "User-Agent": spec.get("user_agent") or "opencode/latest/2.4.1/cli",
         "b3": f"{trace}-{span}-1-{secrets.token_hex(8)}",
         "traceparent": f"00-{trace}-{span}-01",
         "x-opencode-client": spec.get("client") or "cli",
@@ -116,7 +116,7 @@ def post_once(
     try:
         import opencode as oc
 
-        impersonate, fp = oc._get_free_fp_kwargs("1.19.5")
+        impersonate, fp = oc._get_free_fp_kwargs("2.4.1")
     except Exception:
         impersonate, fp = "chrome131", None
     if capture:
@@ -144,10 +144,10 @@ def post_once(
         headers.setdefault("Authorization", "Bearer public")
         headers.setdefault("Content-Type", "application/json")
         if client == "desktop":
-            headers["User-Agent"] = "opencode/latest/2.2.5/desktop"
+            headers["User-Agent"] = "opencode/latest/2.4.1/desktop"
             headers["x-opencode-client"] = "desktop"
         elif client == "cli":
-            headers["User-Agent"] = "opencode/latest/2.2.5/cli"
+            headers["User-Agent"] = "opencode/latest/2.4.1/cli"
             headers["x-opencode-client"] = "cli"
         if project:
             headers["x-opencode-project"] = project
@@ -239,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--capture",
         default=str(CAPTURE),
-        help="capture-template JSON (default: free/captures/2.2.5.json)",
+        help="capture-template JSON (default: free/captures/2.4.1.json)",
     )
     parser.add_argument(
         "--no-capture",
@@ -260,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
         "--client",
         choices=("capture", "cli", "desktop"),
         default="capture",
-        help="profil client 2.2.5 : capture (défaut), cli ou desktop",
+        help="profil client 2.4.1 : capture (défaut), cli ou desktop",
     )
     parser.add_argument(
         "--project",

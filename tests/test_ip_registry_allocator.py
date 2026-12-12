@@ -205,3 +205,63 @@ async def test_max_attempts_bounds_probes(registry):
     assert not outcome.ok
     assert outcome.attempts == 1
     assert len(probe.calls) == 1
+
+
+class FakePreflight:
+    def __init__(self, ok_hosts: set[str] | None = None, *, boom: bool = False):
+        self.ok_hosts = ok_hosts or set()
+        self.boom = boom
+        self.calls = 0
+
+    async def preflight_many(self, rows, transport, **kwargs):
+        from types import SimpleNamespace
+
+        self.calls += 1
+        if self.boom:
+            raise RuntimeError("preflight down")
+        return [
+            SimpleNamespace(hostname=row["hostname"], ok=row["hostname"] in self.ok_hosts)
+            for row in rows
+        ]
+
+
+@pytest.mark.asyncio
+async def test_preflight_filters_unreachable_candidates_before_claim(registry):
+    """[T106] Un endpoint injoignable ne consomme pas de lease ni de bind."""
+    _seed(registry, "87.120.102.53", "a.nordvpn.com")
+    _seed(registry, "87.120.102.54", "b.nordvpn.com")
+    binder = FakeBinder(
+        {"a.nordvpn.com": "87.120.102.53", "b.nordvpn.com": "87.120.102.54"}
+    )
+    probe = FakeProbe([ProbeResult(status=200, tested_at=1001.0, latency_ms=80)])
+    preflight = FakePreflight({"b.nordvpn.com"})
+    allocator = IpAllocator(
+        registry, binder, probe, model="m", clock=lambda: 1000.0, preflight=preflight
+    )
+
+    outcome = await allocator.allocate(StationNeed(6, NeedReason.NO_IP))
+
+    assert outcome.ok
+    assert binder.calls == [(6, "b.nordvpn.com")]
+    assert preflight.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_preflight_failure_is_fail_open(registry):
+    """[T106] Une erreur de préflight ne doit jamais bloquer l'allocation."""
+    _seed(registry, "87.120.102.53", "a.nordvpn.com")
+    binder = FakeBinder({"a.nordvpn.com": "87.120.102.53"})
+    probe = FakeProbe([ProbeResult(status=200, tested_at=1001.0, latency_ms=80)])
+    allocator = IpAllocator(
+        registry,
+        binder,
+        probe,
+        model="m",
+        clock=lambda: 1000.0,
+        preflight=FakePreflight(boom=True),
+    )
+
+    outcome = await allocator.allocate(StationNeed(6, NeedReason.NO_IP))
+
+    assert outcome.ok
+    assert binder.calls == [(6, "a.nordvpn.com")]

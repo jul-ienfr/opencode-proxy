@@ -7,9 +7,12 @@ le vrai quota (cooldown + rotation) était perdu et le client recevait un
 503 mensonger au lieu du 429 honnête.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 import opencode as oc
+from free import station_evidence
 
 
 class _FakeCurlResp:
@@ -94,6 +97,20 @@ async def test_nonstream_200_sse_still_collected(monkeypatch):
 
     assert resp.status_code == 200
     assert resp.json()["choices"][0]["message"]["content"] == "hi"
+
+
+@pytest.mark.asyncio
+async def test_station_evidence_is_captured_at_dispatch_and_recorded_after_content(monkeypatch):
+    raw = b'data: {"choices": [{"delta": {"content": "hi"}, "finish_reason": "stop"}]}\n\ndata: [DONE]\n'
+    _patch_curl(monkeypatch, _FakeCurlResp(200, raw))
+    station = SimpleNamespace(current_ip="1.2.3.4", _last_seen_started_at="first")
+    resp = await oc._do_free_request_curl_cffi(_body(), {}, "socks5h://127.0.0.1:1080", station=station)
+    assert station_evidence.get(station, "m") is None
+    oc._mark_actual_free("m", response=resp)
+    assert station_evidence.get(station, "m")["status"] == 200
+    station._last_seen_started_at = "second"
+    oc._mark_actual_free("m", response=resp)
+    assert station_evidence.get(station, "m") is None
 
 
 @pytest.mark.asyncio

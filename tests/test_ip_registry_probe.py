@@ -7,7 +7,6 @@ import json
 import opencode as oc
 from free.identities import VERSION_SPECS, project_for
 from free.ip_registry.adapters.probe import (
-    PAYLOAD_PATH,
     PROBE_VERSIONS,
     StationProbe,
     classify_429_scope,
@@ -148,27 +147,46 @@ async def test_probe_uses_the_full_official_tool_grid_in_order():
 
     body = json.loads(post.calls[0]["content"])
     names = [tool["function"]["name"] for tool in body["tools"]]
-    # [2026-11-14] Le probe utilise l'identité 1.19.5 (commit 3323b93) : corps
-    # 1.19.5 apparié, pas la capture 2.2.5 (mismatch wire → 429 déguisé).
-    assert names == [
-        "bash",
-        "edit",
-        "glob",
-        "grep",
-        "read",
-        "skill",
-        "task",
-        "todowrite",
-        "webfetch",
-        "websearch",
-        "write",
-    ]
+    version = StationProbe._version_for("")
+    if version == "2.3.0":
+        assert names == [
+            "edit",
+            "experimental_image_generate",
+            "glob",
+            "grep",
+            "question",
+            "read",
+            "shell",
+            "skill",
+            "subagent",
+            "webfetch",
+            "websearch",
+            "write",
+            "execute",
+        ]
+    else:
+        assert names == [
+            "edit",
+            "generate_image",
+            "generate_video",
+            "glob",
+            "grep",
+            "question",
+            "read",
+            "shell",
+            "skill",
+            "subagent",
+            "webfetch",
+            "websearch",
+            "write",
+            "execute",
+        ]
     assert body["stream"] is True
-    assert body["max_tokens"] == 32000
-    assert body["tool_choice"] == "auto"
+    assert body["max_completion_tokens"] == 32000
+    assert "tool_choice" not in body
     assert body["stream_options"] == {"include_usage": True}
     assert body["messages"][0]["role"] == "system"
-    assert "You are opencode, an interactive CLI tool" in body["messages"][0]["content"]
+    assert "You are an AI agent running in OpenCode" in body["messages"][0]["content"]
 
 
 async def test_probe_headers_match_the_1195_official_wire():
@@ -179,7 +197,7 @@ async def test_probe_headers_match_the_1195_official_wire():
     await probe.probe(1, "deepseek-v4.1-flash-free")
 
     headers = post.calls[0]["headers"]
-    assert headers["User-Agent"] == "opencode/latest/2.2.5/cli"
+    assert headers["User-Agent"] == f"opencode/latest/{StationProbe._version_for('')}/cli"
     assert headers["x-opencode-client"] == "cli"
     base_project = str(getattr(oc, "_OPENCODE_PROJECT", "") or "global")
     assert headers["x-opencode-project"] == project_for("probe", base_project, 0)
@@ -203,22 +221,19 @@ async def test_probe_project_matches_the_general_path_for_its_egress():
     assert headers["x-opencode-project"] == project_for(egress, base_project, 0)
 
 
-def test_probe_version_is_deterministic_and_frozen_until_profiles_complete():
+def test_probe_version_is_deterministic_on_the_last_two_versions():
     assert StationProbe._version_for("87.120.102.53") == StationProbe._version_for(
         "87.120.102.53"
     )
-    # [2026-11-06] Gel sur 1.19.5 : seul TLS identique au wire 2.2.5.
-    assert StationProbe._version_for("87.120.102.53") == "1.19.5"
+    assert StationProbe._version_for("87.120.102.53") in {"2.4.1", "2.3.0"}
     versions = {StationProbe._version_for(f"10.0.0.{i}") for i in range(32)}
-    assert versions == {"1.19.5"}
+    assert versions == {"2.4.1", "2.3.0"}
 
 
 def test_probe_headers_follow_the_selected_official_version():
-    # The 2.2.5 spec is the current official wire for every selected
-    # template version; the template version still drives the TLS replay.
-    for version in ("1.18.31", "1.19.5"):
+    for version in ("2.4.1", "2.3.0"):
         h = StationProbe._headers("87.120.102.53", version)
-        assert h["User-Agent"] == "opencode/latest/2.2.5/cli"
+        assert h["User-Agent"] == f"opencode/latest/{version}/cli"
         assert h["x-opencode-session-id"].startswith("ses_")
         assert h["x-opencode-session"] == h["x-opencode-session-id"]
 
@@ -252,7 +267,7 @@ def test_probe_curl_post_sends_the_compact_official_bytes(monkeypatch):
     content = captured["content"]
     assert isinstance(content, bytes)
     assert content == oc._serialize_json_body(body)
-    assert len(content) == 43285  # captured Content-Length for this exact body
+    assert len(content) == 49692  # captured Content-Length for this exact body
 
 
 def test_probe_curl_post_applies_the_1195_tls_replay(monkeypatch):
@@ -292,17 +307,32 @@ def test_probe_versions_are_all_known_official_profiles():
 
 
 def test_probe_header_order_and_static_values_match_the_capture():
-    capture = json.loads(
-        (PAYLOAD_PATH.parent / "captures" / "2.2.5.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    expected_values = capture["headers"]
+    expected_values = {
+        "Authorization": "Bearer public",
+        "Content-Type": "application/json",
+        "User-Agent": "opencode/latest/2.4.1/cli",
+        "x-opencode-client": "cli",
+    }
 
-    generated = StationProbe._headers("87.120.102.53", "1.19.5")
+    generated = StationProbe._headers("87.120.102.53", "2.4.1")
 
-    # Content-Length is added by curl; every other header is ours.
-    assert set(generated) == set(expected_values) - {"Content-Length"}
+    assert set(generated) == {
+        "Authorization",
+        "Content-Type",
+        "User-Agent",
+        "b3",
+        "traceparent",
+        "x-opencode-client",
+        "x-opencode-project",
+        "x-opencode-session",
+        "x-opencode-session-id",
+        "x-session-affinity",
+        "x-session-id",
+        "Connection",
+        "Accept",
+        "Host",
+        "Accept-Encoding",
+    }
     for name in ("Authorization", "Content-Type", "User-Agent", "x-opencode-client"):
         assert generated[name] == expected_values[name]
     assert generated["x-opencode-session"].startswith("ses_")
@@ -337,7 +367,7 @@ def test_probe_header_switch_for_11831_and_1193():
         "Accept-Encoding",
         "Content-Length",
     ]
-    for version in ("1.18.31", "1.19.3"):
+    for version in ("2.4.1", "2.3.0"):
         h = StationProbe._headers("87.120.102.53", version)
         assert set(h) == set(expected) - {"Content-Length"}
         assert h["x-opencode-session"] == h["x-opencode-session-id"]
@@ -348,7 +378,7 @@ def test_probe_header_switch_for_11831_and_1193():
 def test_probe_golden_body_bytes_match_the_capture_length():
     probe = StationProbe()
     content = probe._wire_bytes("deepseek-v4.1-flash-free")
-    assert len(content) == 43285
+    assert len(content) == 49692
     assert content == oc._serialize_json_body(probe._body)
     assert content.startswith(b'{"model":"deepseek-v4.1-flash-free","messages"')
 

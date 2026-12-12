@@ -13,10 +13,24 @@ import json
 
 import opencode as oc
 
-# official OpenCode 2.2.5 capture (free/captures/2.2.5.json)
+
+def _masked_official_system():
+    """Prompt officiel tel qu'il part réellement : masqué (sans IP d'egress).
+
+    [2026-12-12] Le gabarit est une capture de machine (chemin hôte + date
+    figée) : le proxy le masque par IP avant l'envoi. On compare donc à la
+    version masquée, pas à la capture brute.
+    """
+    from free.official_prompt_masking import sanitize_system_prompt
+
+    system = oc._official_free_payload()["system"]
+    return {**system, "content": sanitize_system_prompt(system["content"], "")}
+
+# official OpenCode 2.4.1 capture (free/captures/2.4.1.json)
 OFFICIAL_TOOL_NAMES = [
     "edit",
-    "experimental_image_generate",
+    "generate_image",
+    "generate_video",
     "glob",
     "grep",
     "question",
@@ -56,8 +70,8 @@ def test_un_corps_minimal_recoit_la_copie_integrale():
     # `tool_choice`
     # reste `auto` (le gate refuse `none`) ; la note « no client tools »
     # interdit au modèle d'appeler les placeholders.
-    assert wire["tool_choice"] == "auto"
-    assert "No client tools" in wire["messages"][0]["content"]
+    assert "tool_choice" not in wire
+    assert "No client tools" not in wire["messages"][0]["content"]
     assert [t["function"]["name"] for t in wire["tools"]] == OFFICIAL_TOOL_NAMES
     assert wire["messages"][0]["role"] == "system"
     assert SYSTEM_MARKER in wire["messages"][0]["content"]
@@ -82,12 +96,22 @@ def test_un_corps_deja_conforme_traverse_sans_etre_modifie():
     wire, forced = oc._free_wire_body(body, force_stream=True)
 
     assert forced is False
-    assert wire == body
-    assert oc._serialize_json_body(wire) == oc._serialize_json_body(body)
+    assert list(wire) == [
+        "model",
+        "messages",
+        "tools",
+        "stream",
+        "stream_options",
+        "max_completion_tokens",
+    ]
+    assert wire["messages"][0] == _masked_official_system()
+    assert wire["messages"][-1] == {"role": "user", "content": "hi"}
+    assert "tool_choice" not in wire
+    assert "max_tokens" not in wire
 
 
-def test_les_outils_du_client_sont_conserves_apres_la_grille_officielle():
-    """Le gate exige les 10 noms officiels ; l'outil client reste derriere."""
+def test_les_outils_du_client_sont_remplaces_par_la_grille_officielle():
+    """La copie exacte 2.4.1 ne contient aucun outil supplémentaire."""
     mine = {
         "type": "function",
         "function": {
@@ -103,17 +127,13 @@ def test_les_outils_du_client_sont_conserves_apres_la_grille_officielle():
     }
     wire, _ = oc._free_wire_body(body, force_stream=True)
     names = [t["function"]["name"] for t in wire["tools"]]
-    assert names == OFFICIAL_TOOL_NAMES + ["get_weather"]
-    assert wire["tools"][-1] == mine
-    assert wire["tool_choice"] == "auto"
+    assert names == OFFICIAL_TOOL_NAMES
+    assert "get_weather" not in names
+    assert "tool_choice" not in wire
 
 
-def test_le_read_du_client_est_conserve_tel_quel():
-    """Si le client fournit `read`, on garde SA définition (son schéma).
-
-    Le gate ne vérifie que le nom ; remplacer le schéma (filePath vs
-    file_path) casserait l'exécuteur du client.
-    """
+def test_le_read_du_client_est_remplace_par_le_schema_officiel():
+    """La copie exacte 2.4.1 utilise uniquement les schémas capturés."""
     mine = {
         "type": "function",
         "function": {"name": "read", "description": "x", "parameters": {"type": "object"}},
@@ -123,28 +143,14 @@ def test_le_read_du_client_est_conserve_tel_quel():
     names = [t["function"]["name"] for t in wire["tools"]]
     assert names == OFFICIAL_TOOL_NAMES
     read_index = OFFICIAL_TOOL_NAMES.index("read")
-    assert wire["tools"][read_index] == mine
+    assert wire["tools"][read_index] == oc._official_free_payload()["tools"][read_index]
 
 
 V2_SYSTEM = (
     "You are an AI agent running in OpenCode, a coding agent harness. Help the user.\n\n"
     "<env>\n  Working directory: /workspace\n</env>"
 )
-V2_TOOLS = [
-    "edit",
-    "experimental_image_generate",
-    "glob",
-    "grep",
-    "question",
-    "read",
-    "shell",
-    "skill",
-    "subagent",
-    "webfetch",
-    "websearch",
-    "write",
-    "execute",
-]
+V2_TOOLS = OFFICIAL_TOOL_NAMES
 
 
 def _tool(name):
@@ -154,13 +160,8 @@ def _tool(name):
     }
 
 
-def test_corps_officiel_v2_traverse_tel_quel():
-    """Client 2.1.4 : prompt v2 + 12 outils, dont `read`.
-
-    Mesuré : système v2 + read -> 200. On ne doit PAS injecter le jeu v1,
-    sinon le modèle appelle `bash`/`task`/`todowrite`, que le client v2 ne
-    sait pas exécuter.
-    """
+def test_corps_officiel_v2_recoit_la_copie_241():
+    """Même un client 2.x est normalisé sur la capture 2.4.1 active."""
     body = {
         "model": "m",
         "messages": [
@@ -174,7 +175,8 @@ def test_corps_officiel_v2_traverse_tel_quel():
     }
     wire, forced = oc._free_wire_body(body, force_stream=True)
     assert forced is False
-    assert wire == body
+    assert wire["messages"][0] == _masked_official_system()
+    assert wire["messages"][-1] == {"role": "user", "content": "salut"}
     assert [t["function"]["name"] for t in wire["tools"]] == V2_TOOLS
 
 
@@ -187,17 +189,13 @@ def test_systeme_v2_sans_read_recoit_les_outils_officiels():
     }
     wire, _ = oc._free_wire_body(body, force_stream=True)
     names = [t["function"]["name"] for t in wire["tools"]]
-    # La grille officielle est ajoutée ; l'outil `edit` du client est conservé
-    # à sa place officielle (son schéma reste exécutable côté client).
     assert names == OFFICIAL_TOOL_NAMES
-    assert wire["tools"][OFFICIAL_TOOL_NAMES.index("edit")] == body["tools"][0]
-    # Le prompt v2 est conservé : pas de prompt v1 ajouté par-dessus.
-    assert wire["messages"][0]["content"].startswith(V2_SYSTEM)
+    assert wire["tools"][OFFICIAL_TOOL_NAMES.index("edit")] == oc._official_free_payload()["tools"][0]
+    assert wire["messages"][0] == _masked_official_system()
 
 
-def test_systeme_custom_avec_read_recoit_le_prompt_officiel():
-    """Mesuré : système court + read -> 429. Il faut donc le prompt officiel,
-    et la consigne d'outils est ajoutée à la fin du système du client."""
+def test_systeme_custom_est_remplace_par_le_prompt_officiel():
+    """La copie exacte n'envoie que le prompt système capturé."""
     body = {
         "model": "m",
         "messages": [{"role": "system", "content": "Tu es bref."}, {"role": "user", "content": "salut"}],
@@ -205,13 +203,11 @@ def test_systeme_custom_avec_read_recoit_le_prompt_officiel():
         "stream": True,
     }
     wire, _ = oc._free_wire_body(body, force_stream=True)
+    assert wire["messages"][0] == _masked_official_system()
     assert SYSTEM_MARKER in wire["messages"][0]["content"]
-    client_system = wire["messages"][1]["content"]
-    assert client_system.startswith("Tu es bref.")
-    assert "Call ONLY these client tools" in client_system
-    # Le read du client est conservé à sa place officielle.
+    assert wire["messages"][1] == {"role": "user", "content": "salut"}
     read_index = OFFICIAL_TOOL_NAMES.index("read")
-    assert wire["tools"][read_index] == body["tools"][0]
+    assert wire["tools"][read_index] == oc._official_free_payload()["tools"][read_index]
 
 
 def test_l_ordre_des_cles_reste_celui_du_client():

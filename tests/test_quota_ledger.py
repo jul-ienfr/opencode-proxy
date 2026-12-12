@@ -268,3 +268,37 @@ def test_200_persists_immediately():
     ledger.note_result("10.0.0.30", MODEL, 200)
     assert calls[-1] is True
     assert ledger.is_exhausted("10.0.0.30", MODEL) is False
+
+
+def test_recent_200_then_no_retry_after_429_is_a_short_rate_limit():
+    """Un 200 suivi d'un 429 sans Retry-After ne doit pas parquer 24 h."""
+    ledger = QuotaLedger(persist=False, clock=lambda: NOW)
+    ledger.note_result("10.0.0.40", MODEL, 200)
+    ledger.clock = lambda: NOW + 5
+    ledger.note_result(
+        "10.0.0.40",
+        MODEL,
+        429,
+        error_type="FreeUsageLimitError",
+        body=FREE_BODY,
+    )
+    assert ledger.is_exhausted("10.0.0.40", MODEL) is True
+    assert ledger.reset_at("10.0.0.40", MODEL) == NOW + 5 + 120
+    ledger.clock = lambda: NOW + 126
+    assert ledger.is_exhausted("10.0.0.40", MODEL) is False
+    assert ledger.usable("10.0.0.40", MODEL) == (True, None)
+
+
+def test_old_200_then_no_retry_after_429_still_parks_to_midnight():
+    """Passé la fenêtre de 5 min, un 429 sans RA reste un bucket quotidien."""
+    ledger = QuotaLedger(persist=False, clock=lambda: NOW)
+    ledger.note_result("10.0.0.41", MODEL, 200)
+    ledger.clock = lambda: NOW + 400
+    ledger.note_result(
+        "10.0.0.41",
+        MODEL,
+        429,
+        error_type="FreeUsageLimitError",
+        body=FREE_BODY,
+    )
+    assert ledger.reset_at("10.0.0.41", MODEL) == next_utc_midnight(NOW + 400)

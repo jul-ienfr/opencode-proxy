@@ -14,6 +14,8 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from free.station_evidence import MAX_AGE_S, ip_key
+
 from .watchdog import StationObservation
 
 
@@ -36,10 +38,10 @@ class HttpStationProbe:
     async def probe(self, station: int) -> StationObservation:
         payload = await asyncio.to_thread(self._payload)
         if not isinstance(payload, dict):
-            return StationObservation(station=int(station), error="status-unavailable")
+            return StationObservation(station=int(station), error="status-unavailable", reason="status-unavailable")
         rows = payload.get("stations")
         if not isinstance(rows, list):
-            return StationObservation(station=int(station), error="status-unavailable")
+            return StationObservation(station=int(station), error="status-unavailable", reason="status-unavailable")
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -49,6 +51,8 @@ class HttpStationProbe:
                 continue
             if sid != int(station):
                 continue
+            if payload.get("stale") is True:
+                return StationObservation(station=int(station), error="status-stale", reason="status-unavailable")
             return self._observe(int(station), row)
         return StationObservation(station=int(station), error="station-missing")
 
@@ -73,7 +77,7 @@ class HttpStationProbe:
             vpn.get("status") or row.get("status") or row.get("vpn_status") or ""
         ).strip().lower()
         error = str(row.get("error") or vpn.get("error") or "").strip()
-        connected = status in ("connected", "degraded")
+        connected = status in ("connected", "degraded") and row.get("egress_state") != "tunnel_down"
         auth_failed = bool(vpn.get("auth_failed")) or "auth" in status or "auth" in error.lower()
         egress_ip = str(
             row.get("ip")
@@ -96,18 +100,34 @@ class HttpStationProbe:
             or row.get("transport")
             or ""
         ).strip()
-        # [024 Phase 1.5 / T319] `client_usable` exige une preuve 200 réelle
-        # (`model_usable`), jamais le seul état du tunnel : `connected` +
-        # `egress_ip` ne prouvent pas qu'une requête modèle aboutit (principe I,
-        # « connected n'est jamais synonyme de client_usable »).
-        raw_usable = row.get("model_usable")
-        client_usable = bool(raw_usable)
+        evidence = row.get("last_evidence")
+        evidence_at = None
+        now = self._clock()
+        if (
+            isinstance(evidence, dict)
+            and evidence.get("status") == 200
+            and evidence.get("source") == "free-client"
+            and evidence.get("model") == row.get("model")
+            and evidence.get("model")
+            and ip_key(egress_ip)
+            and ip_key(evidence.get("egress_ip")) == ip_key(egress_ip)
+        ):
+            at = evidence.get("at")
+            if type(at) in (float, int) and 0 <= now - at <= MAX_AGE_S:
+                evidence_at = float(at)
+        client_usable = row.get("client_usable") is True and evidence_at is not None
         reason = str(
-            row.get("model_usable_reason")
+            row.get("client_usable_reason")
+            or row.get("non_routable_reason")
+            or row.get("model_usable_reason")
             or vpn.get("model_usable_reason")
             or ""
-        ).strip()
-        dns_ok = bool(connected and "dns" not in error.lower())
+        ).strip().removeprefix("quota=")
+        if connected and egress_ip and not client_usable and not reason:
+            reason = "awaiting-client-proof"
+        dns_ok = row.get("dns_ok")
+        if not isinstance(dns_ok, bool):
+            dns_ok = False if connected and "dns" in error.lower() else None
         return StationObservation(
             station=int(station),
             connected=bool(connected),
@@ -122,6 +142,7 @@ class HttpStationProbe:
             container=str(row.get("container") or vpn.get("container") or ""),
             error=error,
             reason=reason,
+            last_200_at=evidence_at,
         )
 
 

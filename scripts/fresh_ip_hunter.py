@@ -32,7 +32,7 @@ INTERVAL_S = float(os.getenv("OPENCODE_HUNTER_INTERVAL_S", "600") or 600)
 MAX_ATTEMPTS = max(1, int(os.getenv("OPENCODE_HUNTER_MAX_ATTEMPTS", "36") or 36))
 LOG_PATH = ROOT / "logs" / "fresh_ip_hunter.log"
 
-IMP, FP = oc._get_free_fp_kwargs("1.19.5")
+IMP, FP = oc._get_free_fp_kwargs("2.4.1")
 
 
 def log(msg: str) -> None:
@@ -64,7 +64,7 @@ def probe(proxy: str):
         "hunter",
         base_project="global",
         forced_client="desktop",
-        forced_version="1.19.5",
+        forced_version="2.4.1",
         generation=1,
         persist=False,
     )

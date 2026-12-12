@@ -56,6 +56,10 @@ x-gluetun-multi-env: &gluetun-multi-env
   #   python scripts/make_credentials_env.py  # also writes SERVER_COUNTRIES from config.yaml
   # No inline fallback (audit F-H5): the single source is config.yaml.
   VPN_SERVICE_PROVIDER: nordvpn
+  # [2026-12-10] La flotte epingle des hotes tires de l'API NordVPN live,
+  # plus recente que le manifeste embarque : sans cette porte Gluetun rejette
+  # l'hote et la station boucle en 'hostname specified is not valid'.
+  SERVER_VALIDATION_ALLOW_UNKNOWN: 'on'
   OPENVPN_VERBOSITY: '4'   # hostname in logs (see vpn-gluetun comment)
   SERVER_COUNTRIES: ${SERVER_COUNTRIES:-}
   # [PC-8 audit 2026-09-08] source UNIQUE de fraîcheur = le refresh
@@ -69,7 +73,8 @@ x-gluetun-multi-env: &gluetun-multi-env
   # redémarre le tunnel en boucle. DoT et plain ont été validés live sur le
   # même serveur NordVPN ; DoT garde le chiffrement, plain est le repli si
   # TCP/853 est bloqué.
-  DNS_UPSTREAM_RESOLVER_TYPE: plain
+  DNS_UPSTREAM_RESOLVER_TYPE: doh
+  DNS_UPSTREAM_RESOLVERS: cloudflare
   DNS_UPSTREAM_PLAIN_ADDRESSES: 103.86.96.100:53,103.86.99.100:53,1.1.1.1:53
   # [2026-11-05] Do NOT force 1.1.1.1/8.8.8.8 as health targets: several
   # NordVPN servers drop TCP/443 to those addresses while cloudflare.com /
@@ -212,10 +217,12 @@ services:
         required: false
     environment:
       - VPN_SERVICE_PROVIDER=nordvpn
+      - SERVER_VALIDATION_ALLOW_UNKNOWN=on
       # [plan 18/08 §3a] stack per station, driven by the .env next to this
       # compose file (VPN_TYPE_STATION{1,2}); defaults to openvpn so the
       # file works on a fresh clone (Phase 1 stays armed as fallback).
       - VPN_TYPE=${VPN_TYPE_STATION1:-openvpn}
+      - WIREGUARD_IMPLEMENTATION=${WIREGUARD_IMPLEMENTATION:-userspace}
       # [audit 18/08] the real OpenVPN hostname line is
       # "[<host>] Peer Connection Initiated with [AF_INET]<ip>:1194" — an
       # M_INFO message, visible from the DEFAULT verbosity (1). So extraction
@@ -246,7 +253,8 @@ services:
       - SOCKS5_ENABLED=on
       - SOCKS5_LISTENING_ADDRESS=:1080
       # [2026-11-05] DoH mesuré mort ; DoT validé live (repli plain).
-      - DNS_UPSTREAM_RESOLVER_TYPE=plain
+      - DNS_UPSTREAM_RESOLVER_TYPE=doh
+      - DNS_UPSTREAM_RESOLVERS=cloudflare
       - DNS_UPSTREAM_PLAIN_ADDRESSES=103.86.96.100:53,103.86.99.100:53,1.1.1.1:53
       # [incident v10] blocs littéraux st1/st2 : le MTU de l'ancre partagée
       # n'atteint pas ces services — TLS black-holait au-delà de ~1300 octets.
@@ -319,10 +327,12 @@ services:
         required: false
     environment:
       - VPN_SERVICE_PROVIDER=nordvpn
+      - SERVER_VALIDATION_ALLOW_UNKNOWN=on
       # [plan 18/08 §3a] stack per station, driven by the .env next to this
       # compose file (VPN_TYPE_STATION{1,2}); defaults to openvpn so the
       # file works on a fresh clone (Phase 1 stays armed as fallback).
       - VPN_TYPE=${VPN_TYPE_STATION2:-openvpn}
+      - WIREGUARD_IMPLEMENTATION=${WIREGUARD_IMPLEMENTATION:-userspace}
       # [audit 18/08] the real OpenVPN hostname line is
       # "[<host>] Peer Connection Initiated with [AF_INET]<ip>:1194" — an
       # M_INFO message, visible from the DEFAULT verbosity (1). So extraction
@@ -349,7 +359,8 @@ services:
       - SOCKS5_ENABLED=on
       - SOCKS5_LISTENING_ADDRESS=:1081
       # [2026-11-05] DoH mesuré mort ; DoT validé live (repli plain).
-      - DNS_UPSTREAM_RESOLVER_TYPE=plain
+      - DNS_UPSTREAM_RESOLVER_TYPE=doh
+      - DNS_UPSTREAM_RESOLVERS=cloudflare
       - DNS_UPSTREAM_PLAIN_ADDRESSES=103.86.96.100:53,103.86.99.100:53,1.1.1.1:53
       - OPENVPN_MSSFIX=1280
       - FIREWALL=on
@@ -392,6 +403,7 @@ services:
       SERVER_HOSTNAMES: ${SERVER_HOSTNAMES_STATION3:-}
       SERVER_COUNTRIES: ${SERVER_COUNTRIES_STATION3:-${SERVER_COUNTRIES}}
       VPN_TYPE: ${VPN_TYPE_STATION3:-openvpn}
+      WIREGUARD_IMPLEMENTATION: ${WIREGUARD_IMPLEMENTATION:-userspace}
       OPENVPN_PROTOCOL: ${OPENVPN_PROTOCOL_STATION3:-${OPENVPN_PROTOCOL:-udp}}
       OPENVPN_ENDPOINT_PORT: ${OPENVPN_ENDPOINT_PORT_STATION3:-${OPENVPN_ENDPOINT_PORT:-}}
       HTTPPROXY_LISTENING_ADDRESS: :8890
@@ -415,6 +427,7 @@ services:
       SERVER_HOSTNAMES: ${SERVER_HOSTNAMES_STATION4:-}
       SERVER_COUNTRIES: ${SERVER_COUNTRIES_STATION4:-${SERVER_COUNTRIES}}
       VPN_TYPE: ${VPN_TYPE_STATION4:-openvpn}
+      WIREGUARD_IMPLEMENTATION: ${WIREGUARD_IMPLEMENTATION:-userspace}
       OPENVPN_PROTOCOL: ${OPENVPN_PROTOCOL_STATION4:-${OPENVPN_PROTOCOL:-udp}}
       OPENVPN_ENDPOINT_PORT: ${OPENVPN_ENDPOINT_PORT_STATION4:-${OPENVPN_ENDPOINT_PORT:-}}
       HTTPPROXY_LISTENING_ADDRESS: :8891
@@ -437,6 +450,7 @@ services:
       SERVER_HOSTNAMES: ${SERVER_HOSTNAMES_STATION5:-}
       SERVER_COUNTRIES: ${SERVER_COUNTRIES_STATION5:-${SERVER_COUNTRIES}}
       VPN_TYPE: ${VPN_TYPE_STATION5:-openvpn}
+      WIREGUARD_IMPLEMENTATION: ${WIREGUARD_IMPLEMENTATION:-userspace}
       OPENVPN_PROTOCOL: ${OPENVPN_PROTOCOL_STATION5:-${OPENVPN_PROTOCOL:-udp}}
       OPENVPN_ENDPOINT_PORT: ${OPENVPN_ENDPOINT_PORT_STATION5:-${OPENVPN_ENDPOINT_PORT:-}}
       HTTPPROXY_LISTENING_ADDRESS: :8892
@@ -459,6 +473,7 @@ services:
       SERVER_HOSTNAMES: ${SERVER_HOSTNAMES_STATION6:-}
       SERVER_COUNTRIES: ${SERVER_COUNTRIES_STATION6:-${SERVER_COUNTRIES}}
       VPN_TYPE: ${VPN_TYPE_STATION6:-openvpn}
+      WIREGUARD_IMPLEMENTATION: ${WIREGUARD_IMPLEMENTATION:-userspace}
       OPENVPN_PROTOCOL: ${OPENVPN_PROTOCOL_STATION6:-${OPENVPN_PROTOCOL:-udp}}
       OPENVPN_ENDPOINT_PORT: ${OPENVPN_ENDPOINT_PORT_STATION6:-${OPENVPN_ENDPOINT_PORT:-}}
       HTTPPROXY_LISTENING_ADDRESS: :8893
@@ -481,6 +496,7 @@ services:
       SERVER_HOSTNAMES: ${SERVER_HOSTNAMES_STATION7:-}
       SERVER_COUNTRIES: ${SERVER_COUNTRIES_STATION7:-${SERVER_COUNTRIES}}
       VPN_TYPE: ${VPN_TYPE_STATION7:-openvpn}
+      WIREGUARD_IMPLEMENTATION: ${WIREGUARD_IMPLEMENTATION:-userspace}
       OPENVPN_PROTOCOL: ${OPENVPN_PROTOCOL_STATION7:-${OPENVPN_PROTOCOL:-udp}}
       OPENVPN_ENDPOINT_PORT: ${OPENVPN_ENDPOINT_PORT_STATION7:-${OPENVPN_ENDPOINT_PORT:-}}
       HTTPPROXY_LISTENING_ADDRESS: :8894
@@ -503,6 +519,7 @@ services:
       SERVER_HOSTNAMES: ${SERVER_HOSTNAMES_STATION8:-}
       SERVER_COUNTRIES: ${SERVER_COUNTRIES_STATION8:-${SERVER_COUNTRIES}}
       VPN_TYPE: ${VPN_TYPE_STATION8:-openvpn}
+      WIREGUARD_IMPLEMENTATION: ${WIREGUARD_IMPLEMENTATION:-userspace}
       OPENVPN_PROTOCOL: ${OPENVPN_PROTOCOL_STATION8:-${OPENVPN_PROTOCOL:-udp}}
       OPENVPN_ENDPOINT_PORT: ${OPENVPN_ENDPOINT_PORT_STATION8:-${OPENVPN_ENDPOINT_PORT:-}}
       HTTPPROXY_LISTENING_ADDRESS: :8895
@@ -525,6 +542,7 @@ services:
       SERVER_HOSTNAMES: ${SERVER_HOSTNAMES_STATION9:-}
       SERVER_COUNTRIES: ${SERVER_COUNTRIES_STATION9:-${SERVER_COUNTRIES}}
       VPN_TYPE: ${VPN_TYPE_STATION9:-openvpn}
+      WIREGUARD_IMPLEMENTATION: ${WIREGUARD_IMPLEMENTATION:-userspace}
       OPENVPN_PROTOCOL: ${OPENVPN_PROTOCOL_STATION9:-${OPENVPN_PROTOCOL:-udp}}
       OPENVPN_ENDPOINT_PORT: ${OPENVPN_ENDPOINT_PORT_STATION9:-${OPENVPN_ENDPOINT_PORT:-}}
       HTTPPROXY_LISTENING_ADDRESS: :8896
@@ -547,6 +565,7 @@ services:
       SERVER_HOSTNAMES: ${SERVER_HOSTNAMES_STATION10:-}
       SERVER_COUNTRIES: ${SERVER_COUNTRIES_STATION10:-${SERVER_COUNTRIES}}
       VPN_TYPE: ${VPN_TYPE_STATION10:-openvpn}
+      WIREGUARD_IMPLEMENTATION: ${WIREGUARD_IMPLEMENTATION:-userspace}
       OPENVPN_PROTOCOL: ${OPENVPN_PROTOCOL_STATION10:-${OPENVPN_PROTOCOL:-udp}}
       OPENVPN_ENDPOINT_PORT: ${OPENVPN_ENDPOINT_PORT_STATION10:-${OPENVPN_ENDPOINT_PORT:-}}
       HTTPPROXY_LISTENING_ADDRESS: :8897
@@ -598,6 +617,7 @@ services:
       - vpn_configs/wireguard.env   # NordLynx key — shared by both stations
     environment:
       - VPN_SERVICE_PROVIDER=nordvpn
+      - SERVER_VALIDATION_ALLOW_UNKNOWN=on
       - VPN_TYPE=wireguard
       # [Bug #3] 2-3 countries for canary rotation — if one country's WG
       # endpoint fails, the next country is tried before declaring FAIL.
@@ -609,7 +629,8 @@ services:
       - SOCKS5_ENABLED=on
       - SOCKS5_LISTENING_ADDRESS=:1090
       # [2026-11-05] DoH mesuré mort ; DoT validé live (repli plain).
-      - DNS_UPSTREAM_RESOLVER_TYPE=plain
+      - DNS_UPSTREAM_RESOLVER_TYPE=doh
+      - DNS_UPSTREAM_RESOLVERS=cloudflare
       - DNS_UPSTREAM_PLAIN_ADDRESSES=103.86.96.100:53,103.86.99.100:53,1.1.1.1:53
       - FIREWALL=on
       - PUID=1000
