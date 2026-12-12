@@ -395,3 +395,30 @@ préfixe (plusieurs racines coexistent : station et IP).
 vers le vrai chemin du client. Tests : `tests/test_per_ip_identity.py`
 (2 nouveaux), suite complète **6 817 passed / 59 failed** (les 59 préexistants,
 aucun nouveau).
+
+---
+
+## 11. Mesure live des leviers (2026-12-12, faite)
+
+Le blocage n'était pas le quota : les conteneurs WARP sortent tous par la
+**même IPv4 NAT** (`104.28.230.202`), donc un seul bucket pour toute la
+flotte, et les replis bouclaient dessus. Une IP fraîche répond 200.
+
+Mesure avec le **wire réel** du proxy (`scripts/measure_free_wire.py`, chemin
+station : identité, masquage, empreinte TLS), un levier à la fois, sur trois
+egress distincts :
+
+| État | Egress | Version | HTTP | Contenu |
+|---|---|---|---|---|
+| défaut (0/0) | WARP-11 | 2.4.1 | 200 | oui |
+| identité (1/0) | WARP-12 | 2.3.0 | 200 | oui |
+| TLS (0/1) | WARP-10 | 2.4.1 | 200 | oui |
+
+Les deux leviers sont donc validés séparément, puis allumés ensemble et
+vérifiés dans l'environnement du process (`OPENCODE_FREE_IDENTITY_DIVERSITY=1`,
+`OPENCODE_FREE_TLS_DIVERSITY=1`). Suite complète : 6 817 passed, 59 failed
+(préexistants, aucun nouveau).
+
+À retenir pour la suite : un `429` de la flotte peut venir d'une IPv4 NAT
+partagée, pas du provider. Mesurer sur une IP réellement distincte avant de
+conclure à l'épuisement.

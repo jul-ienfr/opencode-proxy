@@ -13,12 +13,11 @@ if errorlevel 1 (
 )
 
 REM --- Leviers d'identite free ---
-REM Identite : allume (effet verifie en live sur les stations).
-REM TLS : eteint tant qu'il n'a pas ete mesure seul (un levier a la fois,
-REM sinon un format_429 ne dit pas lequel est fautif).
-REM Mesure live au reset UTC : scripts\measure_free_levers.py
+REM Les deux sont allumes et MESURES en live le 2026-12-12 (200 avec contenu
+REM sur trois egress distincts, un levier a la fois puis ensemble).
+REM Remesure : scripts\measure_free_wire.py --proxy ... --label ... --ip ...
 set OPENCODE_FREE_IDENTITY_DIVERSITY=1
-set OPENCODE_FREE_TLS_DIVERSITY=0
+set OPENCODE_FREE_TLS_DIVERSITY=1
 
 REM --- Lancer le proxy (silencieux : pythonw = aucune fenetre MS-DOS) ---
 where pythonw >nul 2>nul

@@ -35,11 +35,11 @@ echo API + Dashboard: http://localhost:4000
 echo.
 
 REM -- Leviers d'identite free.
-REM    Identite allumee (effet verifie en live) ; TLS eteint tant qu'il n'a
-REM    pas ete mesure seul (un levier a la fois).
-REM    Mesure live au reset UTC : scripts\measure_free_levers.py
+REM    Les deux sont allumes et MESURES en live le 2026-12-12 (200 avec
+REM    contenu sur trois egress distincts, un levier a la fois).
+REM    Remesure : scripts\measure_free_wire.py --proxy ... --label ... --ip ...
 set OPENCODE_FREE_IDENTITY_DIVERSITY=1
-set OPENCODE_FREE_TLS_DIVERSITY=0
+set OPENCODE_FREE_TLS_DIVERSITY=1
 
 REM -- Lancement silencieux : pythonw n'ouvre aucune fenetre MS-DOS,
 REM    et les appels docker/curl/wsl internes utilisent CREATE_NO_WINDOW
