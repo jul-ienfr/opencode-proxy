@@ -34,6 +34,11 @@ echo Lancement du proxy OpenCode...
 echo API + Dashboard: http://localhost:4000
 echo.
 
+REM -- Leviers d'identite free (allumes 2026-12-12, demande operateur).
+REM    Mesure live a refaire au reset UTC : scripts\measure_free_levers.py
+set OPENCODE_FREE_IDENTITY_DIVERSITY=1
+set OPENCODE_FREE_TLS_DIVERSITY=1
+
 REM -- Lancement silencieux : pythonw n'ouvre aucune fenetre MS-DOS,
 REM    et les appels docker/curl/wsl internes utilisent CREATE_NO_WINDOW
 REM    (config/settings.py, dashboard/api.py, vpn_manager.py).

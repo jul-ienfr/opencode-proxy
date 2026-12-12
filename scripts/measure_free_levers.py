@@ -75,6 +75,22 @@ def _report(label: str, status: int, body: str) -> bool:
     return ok
 
 
+def _env_file_flag(name: str) -> str:
+    """État du levier dans `.env` — c'est ce que le proxy charge au boot.
+
+    Le script tourne dans son propre process : lire `os.environ` afficherait
+    son état à lui, pas celui du proxy. On lit donc le fichier.
+    """
+    try:
+        for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == name:
+                return value.strip() or "0"
+    except Exception:
+        pass
+    return "0"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Mesure live d'un levier free")
     parser.add_argument("--base", default=DEFAULT_BASE)
@@ -83,8 +99,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=120.0)
     args = parser.parse_args(argv)
 
-    print(f"leviers -> identité={__import__('os').getenv('OPENCODE_FREE_IDENTITY_DIVERSITY', '0')}"
-          f" tls={__import__('os').getenv('OPENCODE_FREE_TLS_DIVERSITY', '0')}")
+    print(f"leviers -> identité={_env_file_flag('OPENCODE_FREE_IDENTITY_DIVERSITY')}"
+          f" tls={_env_file_flag('OPENCODE_FREE_TLS_DIVERSITY')} (état .env)")
 
     chat_status, chat_body = _post(
         f"{args.base}/v1/chat/completions",

@@ -12,6 +12,11 @@ if errorlevel 1 (
     )
 )
 
+REM --- Leviers d'identite free (allumes 2026-12-12, demande operateur) ---
+REM Mesure live a refaire au reset UTC : scripts\measure_free_levers.py
+set OPENCODE_FREE_IDENTITY_DIVERSITY=1
+set OPENCODE_FREE_TLS_DIVERSITY=1
+
 REM --- Lancer le proxy (silencieux : pythonw = aucune fenetre MS-DOS) ---
 where pythonw >nul 2>nul
 if %errorlevel%==0 (

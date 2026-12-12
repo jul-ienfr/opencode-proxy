@@ -197,12 +197,16 @@ def test_build_body_responses_body_has_no_chat_keys():
     assert "SECRET_PROJECT_RULE" not in serialized
 
 
-def test_runtime_policy_keeps_only_the_latest_version():
+def test_runtime_policy_keeps_only_the_latest_version(monkeypatch):
     """[2026-11-30] Une seule version : la plus récente vérifiée.
 
     Mélanger 2.3.0/2.4.1 faisait envoyer un wire que le gate peut refuser
     (format_429) alors que le client officiel est 2.4.1.
+
+    [2026-12-12] Le levier de diversité peut être allumé dans `.env` (donc
+    chargé par les tests) : on le neutralise pour vérifier le défaut.
     """
+    monkeypatch.delenv("OPENCODE_FREE_IDENTITY_DIVERSITY", raising=False)
     registry = ProfileRegistry()
     for profile in (_profile("2.4.1"), _profile("2.3.0")):
         registry.add(profile)
