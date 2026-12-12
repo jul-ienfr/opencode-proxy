@@ -308,3 +308,49 @@ def test_rapport_station_signale_l_ua_partage(monkeypatch):
     report = oc._free_station_correlation_report(["WARP-1", "WARP-2"])
     assert report["known_shared"] == ["ua"]
     assert report["correlated"] == ["project"]
+
+
+def test_station_identity_depend_de_l_ip():
+    """[2026-12-12] Deux IP d'une même station = deux installations.
+
+    Avant ce correctif, `project`/`trace`/`env_cwd` étaient dérivés du seul
+    label : le provider reliait toutes les IP d'une station.
+    """
+    from free.station_identity import StationIdentityVault
+
+    vault = StationIdentityVault(secret=b"x" * 48)
+    a = vault.identity_for("WARP-1", ip="10.9.9.1")
+    b = vault.identity_for("WARP-1", ip="10.9.9.2")
+    assert a is not b
+    assert a.project != b.project
+    assert a.trace != b.trace
+    assert a.env_cwd != b.env_cwd
+    # Stable pour une même (station, IP).
+    assert vault.identity_for("WARP-1", ip="10.9.9.1") is a
+    # Sans IP : comportement historique par label, distinct des faces par IP.
+    label_only = vault.identity_for("WARP-1")
+    assert label_only.project != a.project
+
+
+def test_path_map_couvre_la_racine_factice_par_ip(monkeypatch):
+    """Le client doit pouvoir exécuter les tool calls émis sous la racine par IP."""
+    from free.official_prompt_masking import fake_root_for
+    from free.station_identity import translate_paths
+
+    monkeypatch.setattr(oc, "_workspace_path_masking_enabled", lambda: False)
+    body = {
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "<env>\n  Working directory: C:\\Users\\julie\\projet\n</env>"
+                ),
+            }
+        ]
+    }
+    oc._set_free_path_map(body, None, "10.9.9.1")
+    mapping = oc._free_path_map.get() or {}
+    root = fake_root_for("10.9.9.1")
+    assert root in mapping
+    healed = translate_paths(f"{root}/src/main.py", mapping)
+    assert healed == r"C:\Users\julie\projet\src\main.py"

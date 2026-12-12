@@ -36,6 +36,9 @@ PROJECT_LEN = 40
 TRACE_LEN = 32
 SECRET_LEN = 32
 CONV_LRU_MAX = 128
+#: Plafond du vault d'identités de station. Une identité par (station, IP) :
+#: la rotation d'IP en crée une nouvelle, on évince les plus froides.
+MAX_IDENTITIES = 512
 ENV_PREFIX = "/workspace/oc-"
 ALIAS_ROOT = "/workspace/"
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
@@ -268,6 +271,23 @@ def translate_paths(
     reste un fragment JSON valide dans ``tool_calls[].arguments``.
     """
     out = str(text or "")
+    # [2026-12-12] Plusieurs racines factices coexistent (racine de station et
+    # racine par IP). Une substitution générique doit retirer la racine qui
+    # correspond VRAIMENT au préfixe du token, sinon elle coupe au mauvais
+    # offset et produit un chemin absurde.
+    _keys = sorted(
+        (str(key or "") for key in (mapping or {}) if str(key or "")),
+        key=len,
+        reverse=True,
+    )
+
+    def _suffix(token: str) -> str:
+        for key in _keys:
+            if token.startswith(key):
+                return token[len(key) :]
+        match = re.match(r"^/workspace/oc-[^/]+", token)
+        return token[len(match.group(0)) :] if match else token
+
     for fake, real in (mapping or {}).items():
         fake_s = str(fake or "")
         real_s = str(real or "")
@@ -285,7 +305,7 @@ def translate_paths(
         sep = ("\\\\" if json_escape else "\\") if windows_real else "/"
 
         def _rewrite(token: str, _fake: str = fake_s) -> str:
-            return target + token[len(_fake) :].replace("/", sep)
+            return target + _suffix(token).replace("/", sep)
 
         # Racines factices HISTORIQUES : un tour précédent a pu utiliser un
         # autre suffixe de hash pour la même station (ou aucun suffixe). Toute
@@ -486,6 +506,11 @@ class StationIdentity:
     secret: bytes
     version: str = "2.4.1"
     client: str = "cli"
+    #: [2026-12-12] IP d'egress qui porte cette identité. Deux IP d'une même
+    #: station sont deux installations distinctes : sans ce champ, le project
+    #: et le trace restaient identiques d'une IP à l'autre et le provider
+    #: pouvait les relier.
+    ip: str = ""
     project: str = field(init=False)
     trace: str = field(init=False)
     env_cwd: str = field(init=False)
@@ -497,9 +522,15 @@ class StationIdentity:
         if len(self.secret) < SECRET_LEN:
             raise IdentitySecretError("secret trop court")
         self.label = str(self.label or "").strip() or "station"
-        self.project = _hmac_hex(self.secret, "project", self.label, PROJECT_LEN)
-        self.trace = _hmac_hex(self.secret, "trace", self.label, TRACE_LEN)
+        self.ip = str(self.ip or "").strip()
+        scope = f"{self.label}|{self.ip}" if self.ip else self.label
+        self.project = _hmac_hex(self.secret, "project", scope, PROJECT_LEN)
+        self.trace = _hmac_hex(self.secret, "trace", scope, TRACE_LEN)
         self.env_cwd = ENV_PREFIX + safe_label(self.label)
+        if self.ip:
+            # Suffixe stable par IP : la racine factice du prompt ne doit pas
+            # être réutilisée d'une IP à l'autre.
+            self.env_cwd += "-" + hashlib.sha256(f"ip|{self.ip}".encode()).hexdigest()[:8]
         self._id_state = {"last_ms": 0, "counter": 0, "lock": threading.Lock()}
         self._conv = OrderedDict()
         self._lock = threading.Lock()
@@ -739,14 +770,34 @@ class StationIdentityVault:
         self._identities: dict[str, StationIdentity] = {}
         self._lock = threading.Lock()
 
-    def identity_for(self, label: str, *, version: str = "2.4.1", client: str = "cli") -> StationIdentity:
-        key = str(label or "").strip() or "station"
+    def identity_for(
+        self,
+        label: str,
+        *,
+        version: str = "2.4.1",
+        client: str = "cli",
+        ip: str = "",
+    ) -> StationIdentity:
+        """Identité pour (label, IP). Sans IP, comportement historique par label."""
+        base = str(label or "").strip() or "station"
+        ip_s = str(ip or "").strip()
+        key = f"{base}|{ip_s}" if ip_s else base
         with self._lock:
             existing = self._identities.get(key)
             if existing is not None:
+                # LRU : remonter en fin pour que l'éviction parte des plus froides.
+                self._identities.pop(key, None)
+                self._identities[key] = existing
                 return existing
-            identity = StationIdentity(key, self.secret, version=version, client=client)
+            identity = StationIdentity(base, self.secret, version=version, client=client, ip=ip_s)
             self._identities[key] = identity
+            # [2026-12-12] Une identité par (station, IP) : rotation oblige, le
+            # vault grossirait sans borne. On borne comme `free.identities`.
+            while len(self._identities) > MAX_IDENTITIES:
+                oldest = next(iter(self._identities))
+                if oldest == key:
+                    break
+                self._identities.pop(oldest, None)
             return identity
 
     def all(self) -> list[StationIdentity]:

@@ -99,12 +99,16 @@ def resolve_station_identity(
     *,
     version: str | None = None,
     client: str = "cli",
+    ip: str = "",
 ) -> StationRuntimeIdentity | None:
     label = station_label(station)
     if not label:
         return None
     identity = vault.identity_for(
-        label, version=version or version_for(label), client=client
+        label,
+        version=version or version_for(label),
+        client=client,
+        ip=ip,
     )
     allowed = runtime_profile_versions(registry)
     profile = registry.select_for_station(

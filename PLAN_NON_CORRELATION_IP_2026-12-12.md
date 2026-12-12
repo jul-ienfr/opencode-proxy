@@ -20,6 +20,7 @@ toutes les IP :
 | L3 | Empreinte TLS unique | Un seul JA3 (`1523504b…`), un seul ordre d'extensions, un seul `sigalgs` pour toutes les IP | **mécanisme posé, inerte** (étape 3) — activation après mesure |
 | L4 | UA et corps à 2 valeurs | Chemin station : un seul profil (`oc-2.4.1-cli-14`) pour toutes les stations → un seul UA. Chemin vault : 2 versions | **partiel (étape 2)** — diversité UA en attente de mesure live |
 | L5 | Projet `global` | 6 identités du vault portaient `project: global` | **corrigé (étape 2)** |
+| L5b | Identité de station par label, pas par IP | `x-opencode-project`, `b3`/`traceparent` et racine `<env>` identiques pour **deux IP d'une même station** (mesuré : `7acb45da…` sur 10.9.9.1 et 10.9.9.2) | **corrigé (2026-12-12)** — dérivation `(label, IP)`, vault borné, remap des tool calls aligné |
 | L6 | Chaînage serveur | `previous_response_id` / `conversation` relayés tels quels | **laissé en place** — l'utilisateur mesure d'abord l'impact sur le cache prefix |
 | L7 | Credential console | écraserait l'UA et poserait un `x-opencode-org-id` unique | **corrigé (étape 4)** |
 
@@ -359,3 +360,38 @@ Corrigés en revanche (8 échecs causés par ce plan) : `tests/unit/test_console
 `tests/test_official_wire_e2e.py` (project plus jamais `global`),
 `tests/test_module_size_gate.py` (baseline des 3 monolithes ayant grossi),
 `tests/test_no_hardcoded_urls.py` (littéraux d'URL retirés des rapports).
+
+---
+
+## 10. Identité de station par IP (2026-12-12, correctif L5b)
+
+**Le trou restant** : en production, la jambe free passe par le chemin
+*station* (`free.station_identity: true`). `StationIdentity` dérivait
+`project`, `trace` et `env_cwd` du **label** seul. Deux IP successives d'une
+même station portaient donc le même `x-opencode-project` (mesuré :
+`7acb45da…` pour 10.9.9.1 et 10.9.9.2), même `b3`/`traceparent`, même racine.
+Le provider pouvait les relier — c'était exactement la question posée.
+
+**Correctif** :
+
+- `StationIdentity` porte un champ `ip` ; `project` et `trace` sont dérivés de
+  `"{label}|{ip}"`, et `env_cwd` reçoit un suffixe stable par IP.
+- `StationIdentityVault.identity_for(label, ip=…)` : clé `(label, IP)`, LRU
+  bornée à `MAX_IDENTITIES = 512` (une identité par IP de rotation).
+- `resolve_station_identity(…, ip=…)` et `_station_identity_runtime(station,
+  egress_ip)` : l'IP réellement utilisée pour sortir pilote l'identité.
+- Sans IP, le comportement historique par label est conservé (sondes, tests).
+
+**Effet secondaire corrigé dans la foulée** : le prompt officiel portant
+désormais une racine `<env>` **par IP**, la map de remappage des tool calls
+(`_set_free_path_map`) devait couvrir cette racine même quand
+`free.workspace_path_masking` est à `false`. Elle est construite avec l'IP,
+avec repli sur la racine réelle du gabarit quand le client n'expose pas de cwd,
+et `translate_paths` choisit désormais la racine qui correspond réellement au
+préfixe (plusieurs racines coexistent : station et IP).
+
+**Preuve** : deux IP de `WARP-1` donnent deux `project`, deux `trace`, deux
+`env_cwd` distincts, et un tool call émis sous `/workspace/oc-<ip>` est remappé
+vers le vrai chemin du client. Tests : `tests/test_per_ip_identity.py`
+(2 nouveaux), suite complète **6 817 passed / 59 failed** (les 59 préexistants,
+aucun nouveau).

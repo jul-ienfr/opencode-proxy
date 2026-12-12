@@ -10899,7 +10899,7 @@ def _station_identity_enabled() -> bool:
         return False
 
 
-def _station_identity_runtime(station):
+def _station_identity_runtime(station, egress_ip: str = ""):
     label = str(getattr(station, "label", "") or "").strip() if station is not None else ""
     if not label:
         return None
@@ -10925,6 +10925,7 @@ def _station_identity_runtime(station):
             station,
             _STATION_IDENTITY_VAULT,
             _STATION_PROFILE_REGISTRY,
+            ip=str(egress_ip or "").strip(),
         )
     except Exception as exc:
         _log(f"  [station-identity] résolution impossible: {exc}")
@@ -11074,41 +11075,83 @@ def _free_path_map_for(
     return mapping
 
 
-def _set_free_path_map(body, station_runtime) -> None:
-    """Mémorise la racine factice → la racine réelle pour ce corps free."""
-    if not _workspace_path_masking_enabled():
-        # Mode classique : le free voit le vrai chemin, rien à remapper.
-        _free_path_map.set({})
-        return
+_CAPTURE_WORKSPACE_ROOT: str | None = None
+
+
+def _capture_workspace_root() -> str:
+    """Racine réelle du gabarit officiel — secours quand le client n'en donne pas.
+
+    Le prompt officiel est une capture de la machine ; son ``<env>`` porte le
+    vrai workspace. Quand le corps client n'expose aucun cwd (forme Responses
+    sans bloc ``<env>``), c'est la seule racine réelle que le proxy connaisse
+    pour remapper les tool calls.
+    """
+    global _CAPTURE_WORKSPACE_ROOT
+    if _CAPTURE_WORKSPACE_ROOT is not None:
+        return _CAPTURE_WORKSPACE_ROOT
+    try:
+        system = (_official_free_payload().get("system") or {}).get("content") or ""
+        match = re.search(r"<env>\s*Working directory:\s*([^\n<]+)", system)
+        _CAPTURE_WORKSPACE_ROOT = match.group(1).strip() if match else ""
+    except Exception:
+        _CAPTURE_WORKSPACE_ROOT = ""
+    return _CAPTURE_WORKSPACE_ROOT
+
+
+def _set_free_path_map(body, station_runtime, egress_ip: str = "") -> None:
+    """Mémorise la racine factice → la racine réelle pour ce corps free.
+
+    [2026-12-12] Le prompt officiel porte désormais une racine factice **par
+    IP** (`free.official_prompt_masking`), indépendamment de
+    ``free.workspace_path_masking``. La map doit donc la couvrir même en mode
+    classique : sans elle, le modèle émet ``/workspace/oc-<ip>`` et le client
+    ne sait pas le résoudre.
+    """
     identity = getattr(station_runtime, "identity", None) if station_runtime is not None else None
     base_fake = str(getattr(identity, "env_cwd", "") or "")
-    real_root = ""
-    fake_root = base_fake
-    # [2026-11-13] Extraire le cwd MÊME sans identité de station : les egress
-    # WARP/public n'ont pas de racine factice propre, mais le prompt officiel
-    # fait quand même émettre ``/workspace/...``. Sans cette extraction, la map
-    # restait vide et les tool_calls partaient avec un chemin inexistant chez
-    # le client Windows (« mkdir: Permission denied »).
     try:
-        from free.station_identity import (
-            workspace_env_cwd,
-            workspace_root_from_messages,
-        )
+        from free.station_identity import workspace_root_from_messages
 
         real_root = workspace_root_from_messages(
             body.get("messages") if isinstance(body, dict) else None
         )
-        if base_fake:
-            fake_root = workspace_env_cwd(identity, real_root) if real_root else base_fake
     except Exception:
         real_root = ""
-        fake_root = base_fake
-    _free_path_map.set(_free_path_map_for(fake_root, real_root, base_fake))
-    if fake_root and real_root:
+    if not real_root:
+        real_root = _capture_workspace_root()
+    per_ip_fake = ""
+    try:
+        from free.official_prompt_masking import fake_root_for
+
+        per_ip_fake = fake_root_for(egress_ip) if str(egress_ip or "").strip() else ""
+    except Exception:
+        per_ip_fake = ""
+    if not real_root:
+        _free_path_map.set({})
+        return
+    if per_ip_fake:
+        mapping = _free_path_map_for(per_ip_fake, real_root, base_fake)
+    elif _workspace_path_masking_enabled():
+        station_fake = ""
+        if base_fake:
+            try:
+                from free.station_identity import workspace_env_cwd
+
+                station_fake = workspace_env_cwd(identity, real_root)
+            except Exception:
+                station_fake = base_fake
+        mapping = _free_path_map_for(station_fake, real_root, base_fake)
+    else:
+        _free_path_map.set({})
+        return
+    _free_path_map.set(mapping)
+    # Alias Windows pour la racine de STATION seulement (une par station) :
+    # une jonction par IP ferait grossir C:\workspace sans borne.
+    if base_fake and real_root:
         try:
             from free.station_identity import ensure_workspace_alias
 
-            ensure_workspace_alias(fake_root, real_root)
+            ensure_workspace_alias(base_fake, real_root)
         except Exception:
             pass
 
@@ -11193,7 +11236,7 @@ async def _do_free_request_curl_cffi(
     _egress_ip = (_egress_ip or "").strip() or None
     _station_runtime = None
     if _station_identity_enabled() and station is not None:
-        _station_runtime = _station_identity_runtime(station)
+        _station_runtime = _station_identity_runtime(station, _egress_ip or "")
         if _station_runtime is not None and _station_runtime.profile is None:
             raise RuntimeError("free station identity: aucun profil vérifié")
     if _station_runtime is not None:
@@ -11238,7 +11281,7 @@ async def _do_free_request_curl_cffi(
     _free_fp = _head.fp
     wire_body = _head.wire_body
     _force_wire_stream = _head.force_stream
-    _set_free_path_map(body, _station_runtime)
+    _set_free_path_map(body, _station_runtime, _egress_ip or "")
 
     # Pooled session — [A1 perf] checkout/checkin SANS verrou pendant le
     # transfert : le POST non-streaming ne sérialise plus la station.
@@ -14198,7 +14241,10 @@ async def _open_free_stream(
         # [2026-11-13] Même sans station (free direct), le prompt officiel fait
         # émettre ``/workspace/...`` : la map doit exister avant le premier
         # chunk pour que les tool_calls soient remappés vers le cwd client.
-        _set_free_path_map(body, None)
+        # [2026-12-12] L'IP d'egress n'est pas encore connue ici ; la map est
+        # reposée plus bas avec elle (``_egress_ip_s``) dès que la station est
+        # choisie.
+        _set_free_path_map(body, None, "")
         _slot_token = None
         _wrapped_stream = None
         if proxy_url:
@@ -14234,7 +14280,9 @@ async def _open_free_stream(
                 # Session par conversation quand le corps porte un chaînage.
                 _station_runtime = None
                 if _station_identity_enabled() and station is not None:
-                    _station_runtime = _station_identity_runtime(station)
+                    _station_runtime = _station_identity_runtime(
+                        station, _egress_ip_s or ""
+                    )
                     if _station_runtime is not None and _station_runtime.profile is None:
                         raise RuntimeError("free station identity: aucun profil vérifié")
                 if _station_runtime is not None:
@@ -14273,7 +14321,7 @@ async def _open_free_stream(
                 _free_impersonate = _head.impersonate
                 _free_fp = _head.fp
                 wire_body = _head.wire_body
-                _set_free_path_map(body, _station_runtime)
+                _set_free_path_map(body, _station_runtime, _egress_ip_s or "")
                 # [2026-11-08] Même pin de famille que le POST non-stream :
                 # le flux doit sortir par l'egress IPv4 ou IPv6 de la station,
                 # pas par la famille que le résolveur choisit par défaut.
