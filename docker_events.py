@@ -16,8 +16,9 @@ to its 10 s poll).
 import asyncio
 import json
 import logging
-import subprocess
 import time
+
+from core.process import create_subprocess_hidden
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +131,9 @@ class DockerEventWatcher:
                 raise
 
     async def _spawn(self) -> asyncio.subprocess.Process:
-        return await asyncio.create_subprocess_exec(
+        # Watcher permanent : sans CREATE_NO_WINDOW, docker.exe (console)
+        # ouvrirait une fenêtre MS-DOS durable dès le démarrage du proxy.
+        return await create_subprocess_hidden(
             "docker",
             "events",
             "--type",
@@ -139,7 +142,6 @@ class DockerEventWatcher:
             "{{json .}}",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
-            creationflags=(subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0),
         )
 
     # ── Event handling ─────────────────────────────────────────

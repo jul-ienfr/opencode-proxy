@@ -8,12 +8,12 @@ is the default; live mode is selected only when the operator config disables
 
 from __future__ import annotations
 
-import os
 import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Any
+
+from core.process import popen_hidden, python_executable
 
 
 def launch_qualification_epoch(
@@ -29,7 +29,9 @@ def launch_qualification_epoch(
     logs = Path(log_path) if log_path else base / "logs" / "qualification-operator.log"
     logs.parent.mkdir(parents=True, exist_ok=True)
     command = [
-        sys.executable,
+        # pythonw sibling sur Windows : le démon ne doit jamais hériter
+        # d'une console visible (ancien `creationflags=0` + python.exe).
+        python_executable(),
         str(base / "scripts" / "qualification_daemon.py"),
         "--once",
         "--shadow" if shadow else "--live",
@@ -40,18 +42,13 @@ def launch_qualification_epoch(
     ]
     if db_path:
         command.extend(["--db", str(db_path)])
-    creationflags = 0
-    if os.name == "nt":
-        creationflags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
     with open(logs, "ab") as output:
-        process = subprocess.Popen(
+        process = popen_hidden(
             command,
             cwd=str(base),
-            stdin=subprocess.DEVNULL,
             stdout=output,
             stderr=subprocess.STDOUT,
-            creationflags=creationflags,
-            start_new_session=os.name != "nt",
+            detach=True,
         )
     return {
         "pid": int(process.pid),

@@ -18,6 +18,8 @@ import threading
 import time
 from pathlib import Path
 
+from core.process import python_executable
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "fresh_ip_hunter.py"
 LOG_PATH = ROOT / "logs" / "fresh_ip_hunter.log"
@@ -119,7 +121,9 @@ def start() -> dict:
                 flags = 0x08000000  # CREATE_NO_WINDOW
             global _PROC, _STARTED_AT
             _PROC = subprocess.Popen(
-                [sys.executable, str(SCRIPT)],
+                # pythonw sibling sur Windows : le hunter tourne en
+                # arrière-plan depuis le GUI, jamais de console visible.
+                [python_executable(), str(SCRIPT)],
                 cwd=str(ROOT),
                 env=env,
                 stdout=subprocess.DEVNULL,

@@ -41,16 +41,20 @@ import requests
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from core.process import python_executable, run_hidden  # noqa: E402
 SPEC_PATH = ROOT / "free" / "impersonation.json"
 PAYLOAD_PATH = ROOT / "free" / "official_payload.json"
 LOG_PATH = ROOT / "logs" / "opencode_client_sync.log"
 FEED_URL = "https://opencode.ai/update/api/latest/desktop/opencode/"
+_CLI_SUFFIX = ".exe" if sys.platform == "win32" else ""  # platform-audit: allow suffixe du binaire officiel installé  # platform-audit: allow suffixe d'exécutable du client officiel (adapter)
 DEFAULT_CLI = (
     Path(os.environ.get("LOCALAPPDATA", ""))
     / "Programs"
     / "@opencode-aidesktop"
     / "resources"
-    / "opencode-cli.exe"
+    / f"opencode-cli{_CLI_SUFFIX}"
 )
 FREE_MODEL = "opencode/deepseek-v4.1-flash-free"
 
@@ -83,10 +87,10 @@ def fetch_feed() -> dict[str, Any]:
 
 def installed_version(cli: Path) -> str:
     try:
-        out = subprocess.run(
+        # Le CLI officiel est un exe console : run_hidden lui interdit
+        # d'ouvrir une fenêtre MS-DOS (surtout sous la tâche pythonw 03:00).
+        out = run_hidden(
             [str(cli), "--version"],
-            capture_output=True,
-            text=True,
             timeout=30,
         )
         match = re.search(r"(\d+\.\d+\.\d+)", out.stdout or out.stderr or "")
@@ -246,12 +250,10 @@ def run_capture(cli: Path, timeout: float) -> list[dict[str, Any]]:
             "json",
         ]
         try:
-            subprocess.run(
+            run_hidden(
                 command,
                 cwd=str(ROOT),
                 env=env,
-                capture_output=True,
-                text=True,
                 timeout=timeout,
             )
         except subprocess.TimeoutExpired:
@@ -443,10 +445,10 @@ def update_client(feed: dict[str, Any], install_dir: Path, assume_yes: bool) -> 
 
 
 def install_task() -> int:
-    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    pythonw = Path(python_executable())
     script = Path(__file__).resolve()
     command = f'"{pythonw}" "{script}" --watch --capture --diff --apply'
-    result = subprocess.run(
+    result = run_hidden(
         [
             "schtasks",
             "/Create",

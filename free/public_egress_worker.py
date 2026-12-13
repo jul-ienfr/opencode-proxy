@@ -11,8 +11,9 @@ Le worker est un proxy HTTP CONNECT local. L'upstream est choisi par
 donc plusieurs proxys publics, ce qui permet de garder la rotation du pool
 sans multiplier les processus.
 
-Ce fichier n'importe aucun module du projet : il doit pouvoir être lancé avec
-``python -I`` dans un environnement vidé.
+Ce fichier n'importe aucun module du projet quand il tourne comme worker
+(``python -I``) : le parent peut donc lui passer ``sys.executable`` tel quel
+et se contente de masquer la création (``CREATE_NO_WINDOW`` littéral).
 """
 
 from __future__ import annotations
@@ -480,6 +481,8 @@ def start_worker_process(
         ),
         encoding="utf-8",
     )
+    # Littéral invisible (pas de core.process : worker -I isolé, voir
+    # docstring). sys.executable reste le binaire exact du parent.
     flags = 0x08000000 if os.name == "nt" else 0
     process = subprocess.Popen(
         [

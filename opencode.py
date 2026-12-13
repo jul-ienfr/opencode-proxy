@@ -10375,11 +10375,10 @@ def _free_probe_dispatch(url: str, headers: dict, payload: bytes) -> tuple:
     import subprocess as _subprocess
 
     try:
-        import config.discovery as _disc_curl
-
-        _flags = getattr(_disc_curl, "_CREATE_NO_WINDOW", 0)
+        from core.process import CREATE_NO_WINDOW as _flags
     except Exception:
-        _flags = 0
+        # Repli littéral invisible : jamais 0 sous Windows.
+        _flags = 0x08000000 if _sys.platform == "win32" else 0
     try:
         _cmd = [
             "curl",
@@ -33987,7 +33986,13 @@ class ServerManager:
                     stream.flush()
             except Exception:
                 pass
-        os.execv(sys.executable, [sys.executable] + sys.argv)
+        # pythonw sibling sur Windows : execv remplace l'image courante ;
+        # si le service tournait sous python.exe console, jamais de fenêtre
+        # pythonw. argv[0] suit le nouvel exécutable.
+        from core.process import python_executable as _py_hidden
+
+        _exe = _py_hidden()
+        os.execv(_exe, [_exe] + list(sys.argv[1:]))
 
 
 # ── Mono-instance lock [CRITIC(7)] ────────────────────────────────────

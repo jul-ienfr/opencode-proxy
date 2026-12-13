@@ -26,6 +26,9 @@ import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+from core.process import popen_hidden, python_executable  # noqa: E402
 APP = os.environ.get("OPENCODE_APP_ENTRY") or os.path.join(ROOT, "opencode.py")
 LOG_DIR = os.path.join(ROOT, "logs")
 STDOUT_LOG = os.path.join(LOG_DIR, "app-stdout.log")
@@ -128,19 +131,18 @@ def _terminate(proc: subprocess.Popen, grace_s: float = 10.0) -> None:
 
 
 def _spawn(out: _LineLog, err: _LineLog) -> subprocess.Popen:
-    kwargs: dict = {
-        "cwd": ROOT,
-        "stdout": subprocess.PIPE,
-        "stderr": subprocess.PIPE,
-        "stdin": subprocess.DEVNULL,
-        "text": True,
-        "encoding": "utf-8",
-        "errors": "replace",
-        "bufsize": 1,
-    }
-    if os.name == "nt":
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    proc = subprocess.Popen([sys.executable, "-u", APP], **kwargs)
+    # python_executable() = pythonw sibling sur Windows ; popen_hidden
+    # force CREATE_NO_WINDOW (jamais getattr(..., 0) ni fallback 0).
+    proc = popen_hidden(
+        [python_executable(), "-u", APP],
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
     threading.Thread(target=_pump, args=(proc.stdout, out), daemon=True).start()
     threading.Thread(target=_pump, args=(proc.stderr, err), daemon=True).start()
     return proc

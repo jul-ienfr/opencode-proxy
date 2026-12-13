@@ -4,6 +4,8 @@ import sys
 import threading
 import webbrowser
 
+from core.process import popen_hidden, python_executable
+
 
 class DashboardWindow:
     """Manages a pywebview window launched as a subprocess to avoid threading issues."""
@@ -35,13 +37,13 @@ class DashboardWindow:
         url = f"http://{self.host}:{self.port}"
 
         try:
-            kwargs = {}
-            if sys.platform == "win32":
-                kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-            self._process = subprocess.Popen(
-                [sys.executable, self._script, url],
+            # pythonw sibling + popen_hidden (CREATE_NO_WINDOW forcé) :
+            # sous Windows, python console lancerait une fenêtre visible
+            # derrière le dashboard. Pas de session détachée POSIX ici
+            # (enfant lié au tray, tué par close()).
+            self._process = popen_hidden(
+                [python_executable(), self._script, url],
                 stderr=subprocess.PIPE,
-                **kwargs,
             )
             threading.Thread(target=self._log_stderr, args=(self._process,), daemon=True).start()
         except Exception:

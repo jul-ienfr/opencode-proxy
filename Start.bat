@@ -1,28 +1,15 @@
 @echo off
-chcp 65001 >nul 2>&1
-title OpenCode Proxy
+setlocal
+cd /d "%~dp0"
 
-REM --- Vérifier si OpenVPN est installé ---
-where openvpn >nul 2>&1
-if errorlevel 1 (
-    if exist "C:\Program Files\OpenVPN\bin\openvpn.exe" (
-        set PATH=%PATH%;C:\Program Files\OpenVPN\bin
-    ) else if exist "C:\Program Files (x86)\OpenVPN\bin\openvpn.exe" (
-        set PATH=%PATH%;C:\Program Files (x86)\OpenVPN\bin
-    )
-)
+REM Lanceur silencieux : prepare l'environnement puis delegue au .vbs
+REM cache. Plus de start /B ni de repli interpreteur console visible.
+if not exist "logs" mkdir "logs" >nul 2>nul
+if not exist "logs\boot-error.log" echo Aucune erreur recente.>"logs\boot-error.log"
 
-REM --- Leviers d'identite free ---
-REM Les deux sont allumes et MESURES en live le 2026-12-12 (200 avec contenu
-REM sur trois egress distincts, un levier a la fois puis ensemble).
-REM Remesure : scripts\measure_free_wire.py --proxy ... --label ... --ip ...
+REM --- Leviers d'identite free (mesures live le 2026-12-12) ---
 set OPENCODE_FREE_IDENTITY_DIVERSITY=1
 set OPENCODE_FREE_TLS_DIVERSITY=1
 
-REM --- Lancer le proxy (silencieux : pythonw = aucune fenetre MS-DOS) ---
-where pythonw >nul 2>nul
-if %errorlevel%==0 (
-    start "" /B pythonw opencode.py
-) else (
-    python opencode.py
-)
+start "" /b wscript.exe "%~dp0lancer-silent.vbs"
+exit /b 0

@@ -13,11 +13,14 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
+
+from core.process import run_hidden
 
 ROOT = Path(__file__).resolve().parent.parent
 CLI_CANDIDATES = (
-    ROOT / "_research" / "oc-1.19.3" / "bin" / "opencode.exe",
+    ROOT / "_research" / "oc-1.19.3" / "bin" / "opencode.exe",  # platform-audit: allow binaire officiel du dépôt (adapter)
 )
 
 
@@ -95,10 +98,11 @@ def run(prompt: str, model: str, proxy_port: int, *, timeout_s: float = 120.0,
     if model_arg and "/" not in model_arg:
         model_arg = f"opencode/{model_arg}"
     try:
-        proc = subprocess.run(
+        # Le binaire officiel est un exe console Windows : sans
+        # CREATE_NO_WINDOW, chaque requête free qui passe par ce fast path
+        # ouvrait une fenêtre MS-DOS visible (jusqu'à timeout_s).
+        proc = run_hidden(
             [str(binary), "run", prompt, "--model", model_arg],
-            capture_output=True,
-            text=True,
             timeout=timeout_s,
             env=env,
             cwd=str(ROOT),

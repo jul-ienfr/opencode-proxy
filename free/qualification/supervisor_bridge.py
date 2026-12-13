@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from config.settings import yaml_get
+from core.process import CREATE_NO_WINDOW, run_hidden
 
 from .daemon_control import daemon_once_command
 
@@ -47,7 +48,9 @@ def qualification_tick(
     root: str | Path,
     *,
     last_at: float,
-    no_window: int = 0,
+    # Défaut invisible : omettre l'argument ne doit jamais valoir
+    # creationflags=0 (flash console du démon à chaque tick).
+    no_window: int = CREATE_NO_WINDOW,
     log=print,
     now: float | None = None,
 ) -> float:
@@ -89,13 +92,14 @@ def qualification_tick(
         return float(last_at)
     shadow = _qualified_shadow_mode()
     try:
-        proc = subprocess.run(
+        # run_hidden re-force CREATE_NO_WINDOW : un appelant passant
+        # no_window=0 ne rouvre pas de fenêtre.
+        flags = int(no_window or 0) | (CREATE_NO_WINDOW if CREATE_NO_WINDOW else 0)
+        proc = run_hidden(
             daemon_once_command(root, shadow=shadow, max_hosts=max_hosts),
             cwd=str(Path(root)),
-            capture_output=True,
-            text=True,
             timeout=180,
-            creationflags=int(no_window),
+            creationflags=flags,
         )
         if proc.returncode == 0:
             log(

@@ -40,11 +40,14 @@ REM --- Créer dossiers ---
 if not exist logs mkdir logs
 if not exist vpn_configs mkdir vpn_configs
 
-REM --- Lancer le proxy ---
+REM --- Lancer le proxy (silencieux : aucune fenetre console) ---
 echo.
 echo ========================================
 echo   Lancement du proxy...
 echo   API + Dashboard: http://localhost:4000
 echo ========================================
 echo.
-python opencode.py
+set OPENCODE_FREE_IDENTITY_DIVERSITY=1
+set OPENCODE_FREE_TLS_DIVERSITY=1
+start "" /b wscript.exe "%~dp0lancer-silent.vbs"
+exit /b 0

@@ -15,9 +15,12 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from core.process import create_subprocess_hidden
 
 from ..domain import ProbeResult
 
@@ -42,9 +45,8 @@ def classify_cli_output_line(line: str) -> str:
     return "ok" if clean.strip() == "OK" else ""
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_CLI = ROOT / "_research" / "oc-1.19.3" / "bin" / "opencode.exe"
+DEFAULT_CLI = ROOT / "_research" / "oc-1.19.3" / "bin" / "opencode.exe"  # platform-audit: allow binaire officiel du dépôt (adapter)
 DEFAULT_HOME = ROOT / "logs" / "oc-cli-home"
-_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
 class UnavailableProbe:
@@ -110,7 +112,7 @@ class CliStationProbe:
             return ProbeResult(status=0, tested_at=tested_at, error="cli-unavailable")
         started = time.monotonic()
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await create_subprocess_hidden(
                 str(self._cli),
                 "run",
                 "--model",
@@ -123,7 +125,6 @@ class CliStationProbe:
                 stderr=asyncio.subprocess.STDOUT,
                 env=self._env(station),
                 cwd=str(self._home),
-                creationflags=_NO_WINDOW,
             )
         except Exception as exc:  # noqa: BLE001 - the probe must not crash a chain
             return ProbeResult(

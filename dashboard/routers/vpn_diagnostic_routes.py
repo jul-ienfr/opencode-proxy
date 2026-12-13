@@ -12,6 +12,8 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 
+from core.process import CREATE_NO_WINDOW, run_hidden
+
 
 def register_vpn_diagnostic_routes(
     app: FastAPI,
@@ -28,7 +30,9 @@ def register_vpn_diagnostic_routes(
     config_yaml_mtime: Callable[[], float],
     config_yaml_known_mtime_getter: Callable[[], float],
     root: str,
-    no_window_flag: int = 0,
+    # Défaut invisible : un enregistrement sans cet argument ne doit jamais
+    # retomber sur creationflags=0 (fenêtre wsl.exe visible à chaque diag).
+    no_window_flag: int = CREATE_NO_WINDOW,
 ) -> None:
     @app.post("/api/vpn/discover-and-add")
     async def vpn_discover_and_add(request: Request):
@@ -141,13 +145,14 @@ def register_vpn_diagnostic_routes(
         docker = await asyncio.to_thread(docker_diag)
         wsl2 = {"available": False}
         try:
+            # run_hidden force CREATE_NO_WINDOW même si l'appelant a injecté
+            # no_window_flag=0 : le diag ne doit jamais ouvrir de fenêtre.
+            flags = int(no_window_flag or 0) | (CREATE_NO_WINDOW if CREATE_NO_WINDOW else 0)
             result = await asyncio.to_thread(
-                lambda: subprocess.run(
+                lambda: run_hidden(
                     ["wsl", "--status"],
-                    capture_output=True,
-                    text=True,
                     timeout=5,
-                    creationflags=no_window_flag,
+                    creationflags=flags,
                 )
             )
             wsl2["available"] = result.returncode == 0

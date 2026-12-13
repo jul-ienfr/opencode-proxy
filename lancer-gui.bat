@@ -1,41 +1,32 @@
 @echo off
 setlocal
-
 cd /d "%~dp0"
 
+REM Lanceur GUI silencieux : delegation au .vbs cache (pythonw --gui),
+REM la fenetre cmd se ferme immediatement. Erreurs dans logs\.
+
+if not exist "logs" mkdir "logs" >nul 2>nul
 where python >nul 2>nul
 if errorlevel 1 (
-    echo Python est introuvable. Installe Python 3.11+ puis relance ce fichier.
-    pause
+    echo [%date% %time%] Python introuvable dans le PATH.>>"logs\boot-error.log"
     exit /b 1
 )
 
 if not exist ".env" (
-    if exist ".env.example" (
-        copy ".env.example" ".env" >nul
-        echo Fichier .env cree depuis .env.example.
-        echo Pense a renseigner OPENCODE_API_KEY dans .env si necessaire.
-        echo.
-    )
+    if exist ".env.example" copy ".env.example" ".env" >nul
 )
 
 python -c "import fastapi, uvicorn, httpx, rich, tiktoken, pystray, PIL, webview" >nul 2>nul
 if errorlevel 1 (
-    echo Installation des dependances Python...
-    python -m pip install -r requirements.txt
+    python -m pip install -r requirements.txt >>"logs\boot-pip.log" 2>&1
     if errorlevel 1 (
-        echo Echec de l'installation des dependances.
-        pause
+        echo [%date% %time%] Echec installation des dependances.>>"logs\boot-error.log"
         exit /b 1
     )
 )
 
-echo Lancement du proxy OpenCode (mode GUI)...
-echo L'icone apparait dans la barre des taches.
-echo.
+set OPENCODE_FREE_IDENTITY_DIVERSITY=1
+set OPENCODE_FREE_TLS_DIVERSITY=1
 
-start "" pythonw opencode.py --gui
-REM [2026-11-01] Chaine d'IP fraiches (spares 5/6 uniquement): teste les
-REM candidats WG (429 -> suivant) jusqu'au premier 200, puis reactive la
-REM station. Jamais la station 1 ni les stations servies. Logs: logs\fresh_chain_*.log
-start "" pythonw scripts\fresh_chain_supervisor.py
+start "" /b wscript.exe "%~dp0lancer-silent.vbs" --gui
+exit /b 0

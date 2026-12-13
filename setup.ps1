@@ -85,11 +85,19 @@ if (-not (Test-Path logs)) { New-Item -ItemType Directory logs | Out-Null }
 if (-not (Test-Path vpn_configs)) { New-Item -ItemType Directory vpn_configs | Out-Null }
 Write-Host "[OK] Configuration prete" -ForegroundColor Green
 
-# --- Lancement ---
+# --- Lancement (silencieux : delegation au .vbs cache pythonw) ---
 Write-Host ""
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host "  Lancement du proxy..." -ForegroundColor Cyan
 Write-Host "  API + Dashboard: http://localhost:4000" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host ""
-python opencode.py
+$env:OPENCODE_FREE_IDENTITY_DIVERSITY = "1"
+$env:OPENCODE_FREE_TLS_DIVERSITY = "1"
+$vbs = Join-Path $PSScriptRoot "lancer-silent.vbs"
+if (Test-Path $vbs) {
+    Start-Process -FilePath "wscript.exe" -ArgumentList "`"$vbs`"" -WindowStyle Hidden
+} else {
+    Write-Host "[ERREUR] lancer-silent.vbs introuvable, proxy non lance." -ForegroundColor Red
+    exit 1
+}

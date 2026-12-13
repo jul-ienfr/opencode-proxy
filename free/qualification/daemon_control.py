@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+
+from core.process import python_executable
 
 
 def daemon_once_command(
@@ -18,7 +19,8 @@ def daemon_once_command(
 ) -> list[str]:
     base = Path(root)
     command = [
-        sys.executable,
+        # pythonw sibling sur Windows : jamais d'héritage de console.
+        python_executable(),
         str(base / "scripts" / "qualification_daemon.py"),
         "--once",
         "--shadow" if shadow else "--live",

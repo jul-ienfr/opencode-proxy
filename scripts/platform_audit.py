@@ -32,9 +32,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_DIRS = (
+    "app",
+    "config",
     "core",
     "dashboard",
     "free",
+    "gui",
     "observability",
     "ops",
     "rotation",
@@ -48,9 +51,28 @@ ROOT_MODULES = (
     "opencode.py",
     "vpn_manager.py",
 )
+# Scripts runtime du service (superviseurs/watchdogs lancés en arrière-plan).
+# Les autres scripts/ restent des outils opérateur interactifs, hors audit.
+RUNTIME_SCRIPTS = (
+    "scripts/app_supervisor.py",
+    "scripts/fresh_chain.py",
+    "scripts/fresh_chain_supervisor.py",
+    "scripts/opencode_client_sync.py",
+    "scripts/station_slo_watch.py",
+)
 # Le helper lui-même appelle subprocess : c'est le seul endroit autorisé.
 PROCESS_HELPER = "core/process.py"
 SUBPROCESS_NAMES = {"run", "Popen", "call", "check_output", "check_call"}
+ASYNC_NAMES = {"create_subprocess_exec", "create_subprocess_shell"}
+# Wrappers core.process qui forcent la politique silencieuse.
+HIDDEN_WRAPPERS = {
+    "run_hidden",
+    "popen_hidden",
+    "create_subprocess_hidden",
+    "run_hidden_async",
+    "popen_hidden_async",
+}
+CREATE_NO_WINDOW_BIT = 0x08000000
 WINDOWS_PATH_RE = re.compile(r"^[A-Za-z]:\\")
 EXE_RE = re.compile(r"\.exe\b", re.IGNORECASE)
 ALLOW_MARKER = "# platform-audit: allow"
@@ -95,6 +117,10 @@ def _iter_files(root: Path) -> list[Path]:
         path = root / name
         if path.is_file():
             files.append(path)
+    for name in RUNTIME_SCRIPTS:
+        path = root / name
+        if path.is_file():
+            files.append(path)
     return sorted(set(files))
 
 
@@ -117,6 +143,106 @@ def _is_true(node: ast.AST | None) -> bool:
     return isinstance(node, ast.Constant) and node.value is True
 
 
+def _collect_assigns(tree: ast.AST) -> dict[str, ast.AST]:
+    assigns: dict[str, ast.AST] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Name):
+                assigns[target.id] = node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            if node.value is not None:
+                assigns[node.target.id] = node.value
+    return assigns
+
+
+def _is_invisible_value(node: ast.AST | None, assigns: dict[str, ast.AST]) -> bool:
+    """True si l'expression garantit CREATE_NO_WINDOW sous Windows."""
+
+    if node is None:
+        return False
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, int) and bool(node.value & CREATE_NO_WINDOW_BIT)
+    if isinstance(node, ast.Name):
+        target = assigns.get(node.id)
+        return target is not None and _is_invisible_value(target, assigns)
+    if isinstance(node, ast.Attribute):
+        return node.attr == "CREATE_NO_WINDOW"
+    if isinstance(node, ast.Call):
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id == "getattr"
+            and len(node.args) >= 3
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value == "CREATE_NO_WINDOW"
+        ):
+            return _is_invisible_value(node.args[2], assigns)
+        if isinstance(node.func, ast.Name) and node.func.id == "int" and node.args:
+            return _is_invisible_value(node.args[0], assigns)
+        return False
+    if isinstance(node, ast.IfExp):
+        return _is_invisible_value(node.body, assigns) or _is_invisible_value(
+            node.orelse, assigns
+        )
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _is_invisible_value(node.left, assigns) or _is_invisible_value(
+            node.right, assigns
+        )
+    return False
+
+
+def _is_visible_value(node: ast.AST | None, assigns: dict[str, ast.AST]) -> bool:
+    if node is None:
+        return False
+    if isinstance(node, ast.Constant):
+        return node.value == 0
+    if isinstance(node, ast.Name):
+        target = assigns.get(node.id)
+        return target is not None and _is_visible_value(target, assigns)
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Name) and node.func.id == "getattr" and len(node.args) >= 3:
+            return _is_visible_value(node.args[2], assigns)
+        if isinstance(node.func, ast.Name) and node.func.id == "int" and node.args:
+            return _is_visible_value(node.args[0], assigns)
+        return False
+    if isinstance(node, ast.IfExp):
+        return _is_visible_value(node.body, assigns) and _is_visible_value(
+            node.orelse, assigns
+        )
+    return False
+
+
+def _dict_has_invisible_creationflags(
+    node: ast.AST | None, assigns: dict[str, ast.AST]
+) -> bool:
+    if isinstance(node, ast.Dict):
+        for key, value in zip(node.keys, node.values):
+            if (
+                isinstance(key, ast.Constant)
+                and key.value == "creationflags"
+                and _is_invisible_value(value, assigns)
+            ):
+                return True
+        return False
+    if isinstance(node, ast.Name):
+        return _dict_has_invisible_creationflags(assigns.get(node.id), assigns)
+    return False
+
+
+def _call_is_invisible(node: ast.Call, assigns: dict[str, ast.AST]) -> bool:
+    keywords = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+    shell = keywords.get("shell")
+    if shell is not None and _is_true(shell):
+        return False
+    flags = keywords.get("creationflags")
+    if flags is not None:
+        return _is_invisible_value(flags, assigns) and not _is_visible_value(flags, assigns)
+    for kw in node.keywords:
+        if kw.arg is None and _dict_has_invisible_creationflags(kw.value, assigns):
+            return True
+    return False
+
+
 def _docstrings(tree: ast.AST) -> set[int]:
     ids: set[int] = set()
     for node in ast.walk(tree):
@@ -132,7 +258,9 @@ def _windows_literal(value: str) -> str:
     if WINDOWS_PATH_RE.match(text):
         return "chemin Windows en dur"
     lowered = text.lower()
-    if "python.exe" in lowered:
+    # Interpréteur console/windowless du service : jamais un offender,
+    # ce sont précisément les binaires silencieux attendus sous Windows.
+    if lowered in ("python.exe", "pythonw.exe") or "python.exe" in lowered:
         return ""
     if EXE_RE.search(text):
         return "exécutable .exe en dur"
@@ -155,6 +283,7 @@ def audit(root: str | Path | None = None) -> AuditResult:
             continue
         result.files += 1
         is_helper = relative == PROCESS_HELPER
+        assigns = _collect_assigns(tree)
         docstrings = _docstrings(tree)
         allowed_lines = {
             index
@@ -167,19 +296,24 @@ def audit(root: str | Path | None = None) -> AuditResult:
                 continue
             if isinstance(node, ast.Call):
                 name = _dotted(node.func)
-                if name in {f"subprocess.{item}" for item in SUBPROCESS_NAMES}:
-                    if is_helper:
+                plain_name = node.func.id if isinstance(node.func, ast.Name) else ""
+                is_spawn = (
+                    name in {f"subprocess.{item}" for item in SUBPROCESS_NAMES}
+                    or name
+                    in {f"asyncio.{item}" for item in ASYNC_NAMES}
+                    or plain_name in HIDDEN_WRAPPERS
+                )
+                if is_spawn:
+                    if is_helper or plain_name in HIDDEN_WRAPPERS:
                         continue
-                    if (
-                        _keyword(node, "creationflags") is None
-                        and _keyword(node, "start_new_session") is None
-                    ):
+                    if not _call_is_invisible(node, assigns):
                         result.findings.append(
                             Finding(
                                 relative,
                                 line,
                                 "process-visible",
-                                f"{name} sans création silencieuse (utiliser core.process.run_hidden)",
+                                f"{name} sans CREATE_NO_WINDOW prouvé par valeur "
+                                "(utiliser core.process.run_hidden)",
                             )
                         )
                     shell = _keyword(node, "shell")
