@@ -49,6 +49,9 @@ class HybridBinder:
         self._known: dict[int, str] = {}
         self._known_at: dict[int, float] = {}
         self._credentials_checked: dict[int, bool] = {}
+        # One-shot escape hatch for a crashed loop during an in-place scan:
+        # set once, consumed by the recreate below, never repeated.
+        self._allow_compose_once = False
 
     @property
     def tri_stack(self) -> bool:
@@ -91,6 +94,11 @@ class HybridBinder:
                         # state). A Compose recreate is the only way to get a
                         # real egress proof instead of skipping the candidate.
                         "control-no-egress",
+                        # A crashed fork loop accepts settings but never
+                        # reconnects. Recreating the container restarts the
+                        # loop; leaving it crashed means every later bind
+                        # fails the same way forever.
+                        "control-loop-crashed",
                     )
                 ):
                     # The host itself is unreachable; recreating the same
@@ -98,10 +106,37 @@ class HybridBinder:
                     # failed_degraded station loop is different: a recreate is
                     # the only way to reset it.
                     return result
-        if not self._allow_compose:
+                if error.startswith("control-loop-crashed") and not self._allow_compose:
+                    # Catalog scans stay in place for ordinary failures, but
+                    # a dead loop cannot be fixed in place: recover-loop first,
+                    # then let Compose recreate only this station once.
+                    recovered = False
+                    recover = getattr(self._control, "_recover_loop", None)
+                    if recover is not None:
+                        try:
+                            recovered = bool(await recover())
+                        except Exception:
+                            recovered = False
+                    if recovered:
+                        retry = await self._control.assign(
+                            station,
+                            hostname,
+                            country,
+                            vpn_type=vpn_type,
+                            openvpn_protocol=openvpn_protocol,
+                        )
+                        if retry.ok:
+                            return retry
+                        error = str(retry.error or "")
+                        if not error.startswith("control-loop-crashed"):
+                            return retry
+                    # Fall through to the single Compose recreate below.
+                    self._allow_compose_once = True
+        if not self._allow_compose and not self._allow_compose_once:
             # In-place-only scan: the caller probes the candidate itself and
             # moves on; recreating the container would defeat the sweep.
             return BindResult(False, hostname, error="in-place-only")
+        self._allow_compose_once = False
         result = await self._compose.assign(
             station,
             hostname,

@@ -134,7 +134,12 @@ class GluetunControlV2Binder:
                     mismatch=True,
                 )
             if not egress:
-                return BindResult(False, hostname, error="no-egress")
+                # A crashed fork loop accepts the settings PUT but never
+                # reconnects: public_ip stays empty (or pinned to the old
+                # IP). Report a distinct, repairable failure so the hybrid
+                # binder recovers/restarts the loop instead of silently
+                # burning the whole catalog as "no-egress".
+                return BindResult(False, hostname, error="control-loop-crashed")
             try:
                 from free.hot_settings import save as _save_hot
 
