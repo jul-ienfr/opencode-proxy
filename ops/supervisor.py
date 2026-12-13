@@ -279,13 +279,37 @@ class StationSupervisor:
         # notes it once when the new IP actually lands. The old pre-note
         # double-counted every supervisor rotation against the hourly cap.
         pool = getattr(shared_state, "free_ip_pool", None)
-        if action == "hard":
-            await self.restart(f"latency_hard {decision.get('reason', '')}")
         if station_obj is None and pool is not None:
             for m in getattr(shared_state, "vpn_managers", None) or []:
                 if m._station == self.station:
                     station_obj = m
                     break
+        # [keep-usable 2026-12-13] A latency/quality decision is automatic:
+        # never restart or rotate a tunnel that is currently usable.
+        if station_obj is not None:
+            try:
+                from free.ip_registry.domain import tunnel_must_be_kept
+                from free.station_evidence import has_valid_proof
+
+                _keep, _keep_reason = tunnel_must_be_kept(
+                    {
+                        "vpn_status": getattr(station_obj, "status", ""),
+                        "current_ip": getattr(station_obj, "current_ip", ""),
+                        "egress_state": getattr(station_obj, "_egress_state", ""),
+                        "proof_valid": bool(has_valid_proof(station_obj)),
+                    }
+                )
+            except Exception as exc:
+                _keep, _keep_reason = False, f"guard-error:{type(exc).__name__}"
+            if _keep:
+                logger.info(
+                    "[keep-usable] rotation s%s ignorée: usable (ip=%s)",
+                    self.station,
+                    getattr(station_obj, "current_ip", "?"),
+                )
+                return {"executed": False, "why": "keep-usable"}
+        if action == "hard":
+            await self.restart(f"latency_hard {decision.get('reason', '')}")
         launcher = getattr(pool, "_launch_rotation", None) if pool is not None else None
         if callable(launcher) and station_obj is not None:
             try:

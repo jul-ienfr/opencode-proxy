@@ -16,6 +16,7 @@ from pathlib import Path
 
 from free.identities import version_for
 from free.profile_registry import ProfileRegistry, VerifiedProfile
+from free.tool_exposure import filter_tools
 from free.station_identity import (
     StationIdentity,
     StationIdentityVault,
@@ -243,6 +244,28 @@ def _copy_effort_fields(out: dict, client_body: dict, *, responses_shape: bool) 
         out["reasoning_effort"] = effort
 
 
+def _filter_capture_tools(out: dict) -> dict:
+    """Retire les outils officiels que le client n'a pas déclarés.
+
+    La grille minimale du gate reste toujours exposée ; seuls les noms
+    supplémentaires de la capture (``execute``…) disparaissent quand le client
+    ne les a pas annoncés.
+    """
+    if not isinstance(out, dict) or not isinstance(out.get("tools"), list):
+        return out
+    try:
+        from streaming.tool_paths import CLIENT_TOOL_NAMES
+
+        client_names = CLIENT_TOOL_NAMES.get()
+    except Exception:
+        client_names = None
+    try:
+        tools = filter_tools(out["tools"], client_names)
+    except Exception:
+        return out
+    return {**out, "tools": tools}
+
+
 def _build_capture_body(
     client_body: dict,
     capture: dict,
@@ -319,7 +342,7 @@ def _build_capture_body(
         ):
             out["max_output_tokens"] = client_body["max_output_tokens"]
         _copy_effort_fields(out, client_body, responses_shape=True)
-        return out
+        return _filter_capture_tools(out)
     system = None
     for message in capture.get("messages") or []:
         if isinstance(message, dict) and message.get("role") == "system":
@@ -337,7 +360,7 @@ def _build_capture_body(
         if isinstance(capture.get(key), int) and not isinstance(capture.get(key), bool):
             out[key] = capture[key]
     _copy_effort_fields(out, client_body, responses_shape=False)
-    return out
+    return _filter_capture_tools(out)
 
 
 def build_body(
@@ -357,10 +380,14 @@ def build_body(
             source, capture, runtime.identity, mask_paths=mask_paths
         )
     if profile is None:
-        return template_official_body(body, runtime.identity, mask_paths=mask_paths)
+        return _filter_capture_tools(
+            template_official_body(body, runtime.identity, mask_paths=mask_paths)
+        )
     capture = _capture_body(profile)
     if capture is None:
-        return template_official_body(body, runtime.identity, mask_paths=mask_paths)
+        return _filter_capture_tools(
+            template_official_body(body, runtime.identity, mask_paths=mask_paths)
+        )
     return _build_capture_body(
         source, capture, runtime.identity, mask_paths=mask_paths
     )

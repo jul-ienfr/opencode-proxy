@@ -40,6 +40,7 @@ from free.chain_state import (  # noqa: E402
 )
 from free.ip_registry.adapters.egress import host_public_ip  # noqa: E402
 from free.ip_registry.config import load_registry_config  # noqa: E402
+from free.ip_registry.domain import tunnel_must_be_kept  # noqa: E402
 from free.qualification.supervisor_bridge import qualification_tick  # noqa: E402
 from free.repair_queue import RepairQueue  # noqa: E402
 from scripts.warm_pool_gate import (  # noqa: E402,F401
@@ -280,6 +281,8 @@ MAX_CHAIN_AGE_S = 1200.0
 # to WireGuard until it wins again.
 _TRANSPORT_FAILURES: dict[int, int] = {}
 _TRANSPORT_OVERRIDE: dict[int, str] = {}
+# One log line per (station, egress) instead of every 20 s poll.
+_KEEP_USABLE_LOGGED: set[tuple[int, str]] = set()
 
 
 def _lock_state(station: int, transport: str = "wireguard") -> tuple[Path, int]:
@@ -1151,6 +1154,12 @@ def _repair_requested(station: dict) -> bool:
 
 def _network_repair_needed(station: dict) -> bool:
     """Only a positive data-plane failure merits an in-place VPN restart."""
+    try:
+        keep_usable, _keep_reason = tunnel_must_be_kept(station)
+    except Exception:
+        keep_usable = False
+    if keep_usable:
+        return False
     if not _repair_requested(station) or station.get("routable") or station.get("client_usable"):
         return False
     vpn = station.get("vpn") if isinstance(station.get("vpn"), dict) else {}
@@ -1226,6 +1235,21 @@ def _needs_chain(station: dict) -> bool:
     probing a station, the allocator must not recreate the same container:
     doing so was the main source of mass ``no-egress`` failures.
     """
+    # [keep-usable 2026-12-13] A station that can serve right now must never
+    # be rebound: the supervisor only repairs error/down/exhausted/unproven
+    # stations. Unknown quota keeps the tunnel (no destructive guess).
+    try:
+        keep_usable, _keep_reason = tunnel_must_be_kept(station)
+    except Exception:
+        keep_usable, _keep_reason = False, "guard-error"
+    if keep_usable:
+        sid = int(station.get("station") or 0)
+        ip = str(station.get("current_ip") or "")
+        if (sid, ip) not in _KEEP_USABLE_LOGGED:
+            _KEEP_USABLE_LOGGED.add((sid, ip))
+            log(f"[keep-usable] station {sid} conservée (ip={ip})")
+        return False
+
     health = station.get("health") if isinstance(station.get("health"), dict) else {}
     hstate = str(health.get("state") or "")
     vpn_status = str(station.get("vpn_status") or "")
@@ -1928,6 +1952,12 @@ def _quota_scan_must_skip(
     a proven bucket as soon as one probe model returned 429.
     """
 
+    try:
+        keep_usable, _keep_reason = tunnel_must_be_kept(station)
+    except Exception:
+        keep_usable = False
+    if keep_usable:
+        return True
     if not bool(station.get("model_usable")):
         return False
     if _winner_protected(station, winner):

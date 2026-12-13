@@ -6,8 +6,10 @@ in isolation and safe to use from any adapter.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from typing import Any
 
 
 class IpState(StrEnum):
@@ -222,3 +224,178 @@ def can_transition(
     if source is IpState.ERROR and target is IpState.CANDIDATE:
         return record is not None and record.error_until is not None and now >= record.error_until
     return True
+
+
+def _station_field(state: Any, *names: str, default: Any = None) -> Any:
+    """Read the first present value from a mapping or an object.
+
+    ``None`` is treated as "unknown" and falls through to the next alias;
+    explicit ``False``/``0`` are kept so a caller can veto a keep decision.
+    """
+
+    for name in names:
+        if isinstance(state, Mapping):
+            if name in state and state[name] is not None:
+                return state[name]
+        else:
+            value = getattr(state, name, None)
+            if value is not None:
+                return value
+    return default
+
+
+def _as_float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _valid_client_evidence(evidence: Any, ip: str) -> bool:
+    """A proof is a real 200 tied to this egress IP, never a mere tunnel-up."""
+
+    if evidence is True:
+        return True
+    if not isinstance(evidence, Mapping):
+        return False
+    status = evidence.get("status")
+    if status is not None:
+        try:
+            if int(status) != 200:
+                return False
+        except (TypeError, ValueError):
+            return False
+    evidence_ip = str(evidence.get("egress_ip") or evidence.get("ip") or "").strip()
+    if evidence_ip and ip and evidence_ip != ip:
+        return False
+    at = evidence.get("at")
+    if at is not None and _as_float(at) is None:
+        return False
+    # A 200 without a timestamp is still a persisted proof (older rows);
+    # any explicit status/source/model marker is enough to accept it.
+    return bool(at is not None or evidence.get("source") or evidence.get("model") or status == 200)
+
+
+def tunnel_must_be_kept(
+    station_state: Any,
+    *,
+    proven_ips: set[str] | None = None,
+) -> tuple[bool, str]:
+    """Un tunnel utilisable est conservé tel quel (pas de rebind ni rotation).
+
+    A station is kept only when *all* observable conditions say it can serve:
+    tunnel status up (``connected``/``degraded``), an egress IP, a client proof
+    (live ``client_usable``, recorded evidence, or a persisted proven IP), and
+    no known quota exhaustion. Unknown quota stays conservative: the tunnel is
+    kept rather than restarted.
+
+    Returns ``(True, "usable")`` when the caller must leave the station alone,
+    otherwise ``(False, reason)`` so the normal repair path may run.
+    """
+
+    vpn = _station_field(station_state, "vpn", default={})
+    vpn = vpn if isinstance(vpn, Mapping) else {}
+
+    status = str(
+        _station_field(
+            station_state,
+            "vpn_status",
+            "status",
+            default=vpn.get("status") or vpn.get("vpn_status") or "",
+        )
+        or ""
+    ).strip().lower()
+    ip = str(
+        _station_field(
+            station_state,
+            "current_ip",
+            "ip",
+            "egress_ip",
+            default=vpn.get("current_ip") or vpn.get("ip") or vpn.get("egress_ip") or "",
+        )
+        or ""
+    ).strip()
+    egress = str(
+        _station_field(
+            station_state,
+            "egress_state",
+            default=vpn.get("egress_state") or "",
+        )
+        or ""
+    ).strip().lower()
+
+    if _station_field(station_state, "tunnel_down", default=False):
+        return False, "tunnel_down"
+    if status in ("error", "disconnected", "stopped", "tunnel_down", "dead"):
+        return False, f"status={status or 'unknown'}"
+    if status not in ("connected", "degraded"):
+        return False, f"status={status or 'unknown'}"
+    if egress == "tunnel_down":
+        return False, "tunnel_down"
+    if not ip or ip.lower() in ("none", "unknown", "null"):
+        return False, "no-ip"
+
+    # Authoritative exhaustion markers beat an optimistic counter.
+    for key in ("quota_exhausted", "quota_spent", "spent"):
+        if bool(_station_field(station_state, key, default=False)):
+            return False, "quota-exhausted"
+    ip_state = str(_station_field(station_state, "ip_state", default="") or "").strip().lower()
+    if ip_state in ("spent", "exhausted", "burned"):
+        return False, f"ip-state={ip_state}"
+
+    reasons = " ".join(
+        str(_station_field(station_state, key, default="") or "")
+        for key in (
+            "non_routable_reason",
+            "client_usable_reason",
+            "model_usable_reason",
+            "quota_reason",
+        )
+    ).lower()
+    exhausted_markers = (
+        "daily-bucket-exhausted",
+        "quota=quota-blocked",
+        "quota=exhausted",
+        "quota=bad-ip",
+        "quota-blocked",
+    )
+    if any(marker in reasons for marker in exhausted_markers):
+        return False, "quota-exhausted"
+
+    # Any known zero headroom (station quota or (model, IP) lease) means the
+    # station may rotate. ``quota=reserve``/``draining`` stay usable: the
+    # reserve is not an exhausted bucket.
+    quota_values: list[float] = []
+    for key in (
+        "remaining",
+        "quota_remaining",
+        "remaining_quota",
+        "headroom",
+        "quota_headroom",
+    ):
+        value = _as_float(_station_field(station_state, key))
+        if value is not None:
+            quota_values.append(value)
+    lease = _station_field(station_state, "quota_lease")
+    if isinstance(lease, Mapping):
+        value = _as_float(lease.get("headroom"))
+        if value is not None:
+            quota_values.append(value)
+    if any(value <= 0 for value in quota_values):
+        return False, "quota-exhausted"
+
+    client_usable = bool(_station_field(station_state, "client_usable", default=False))
+    proof_valid = bool(
+        _station_field(station_state, "proof_valid", "has_client_proof", default=False)
+    )
+    evidence = _station_field(
+        station_state,
+        "last_evidence",
+        "client_evidence",
+        "evidence",
+    )
+    if not (client_usable or proof_valid or _valid_client_evidence(evidence, ip)):
+        if not (proven_ips and ip in {str(item).strip() for item in proven_ips if item}):
+            return False, "no-client-proof"
+
+    return True, "usable"

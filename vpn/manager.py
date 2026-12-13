@@ -2097,6 +2097,29 @@ class VPNManager:
 
     # ── Lifecycle ──────────────────────────────────────────────
 
+    def _keep_usable_verdict(self) -> tuple[bool, str]:
+        """Apply the single keep-usable guard to this station's live state."""
+        try:
+            from free.ip_registry.domain import tunnel_must_be_kept
+            from free.station_evidence import has_valid_proof
+        except Exception as exc:  # pragma: no cover — import failure is fail-open
+            return False, f"guard-import-error:{type(exc).__name__}"
+        proven: set[str] = set()
+        try:
+            from free.client_reserve import reserved_ips
+
+            proven = {str(ip) for ip in reserved_ips() if ip}
+        except Exception:
+            pass
+        state = {
+            "vpn_status": self._status,
+            "current_ip": self._current_ip,
+            "egress_state": getattr(self, "_egress_state", ""),
+            "proof_valid": bool(has_valid_proof(self)),
+            "quota_exhausted": False,
+        }
+        return tunnel_must_be_kept(state, proven_ips=proven)
+
     async def start(self) -> None:
         """Startup: load persisted state, reconcile with container reality,
         and bring the tunnel up automatically when it is expected to be up.
@@ -2133,10 +2156,29 @@ class VPNManager:
         # saine — d'où la rafale de 6 AUTH + throttle compte à chaque
         # restart du proxy alors que les 6 tunnels étaient montés.
         _up = VPNState.is_up(self._status) and bool(self._current_ip)
+        _keep_usable = False
+        if _up:
+            try:
+                _keep_usable, _keep_reason = self._keep_usable_verdict()
+            except Exception as _e_guard:
+                _keep_usable, _keep_reason = False, f"guard-error:{type(_e_guard).__name__}"
+            if _keep_usable:
+                logger.info(
+                    "[keep-usable] station %s conservée (ip=%s)",
+                    self._station,
+                    self._current_ip,
+                )
+            else:
+                logger.debug(
+                    "[keep-usable] station %s non conservée au boot (%s)",
+                    self._station,
+                    _keep_reason,
+                )
         if (
             self._enabled
             and self._proxy_mode == "vpn"
             and not _up
+            and not _keep_usable
             and getattr(self, "_repair_owner", "manager") != "supervisor"
         ):
             # Startup must NOT block the HTTP server: compose up +
@@ -2170,6 +2212,24 @@ class VPNManager:
         """Background boot connect (see start()). Failure is recorded by
         connect() itself (ERROR status, circuit/backoff) — the server stays
         up and the watchdog / lazy ensure_connected retries."""
+        if VPNState.is_up(self._status) and bool(self._current_ip):
+            try:
+                _keep, _why = self._keep_usable_verdict()
+            except Exception as exc:
+                _keep, _why = False, f"guard-error:{type(exc).__name__}"
+            if _keep:
+                logger.info(
+                    "[keep-usable] station %s conservée (ip=%s)",
+                    self._station,
+                    self._current_ip,
+                )
+                self._startup_connect_started_at = None
+                return
+            logger.debug(
+                "[keep-usable] station %s non conservée avant startup connect (%s)",
+                self._station,
+                _why,
+            )
         try:
             await self.connect()
         except Exception as e:

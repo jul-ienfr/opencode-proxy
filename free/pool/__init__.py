@@ -7136,6 +7136,57 @@ class FreeIPPool:
 
         self._pin_escape_tasks[sid] = asyncio.create_task(_run())
 
+    def _keep_usable_verdict(self, station: VPNManager) -> tuple[bool, str]:
+        """Single guard input for a station: tunnel, proof and quota truth."""
+        try:
+            from free.ip_registry.domain import tunnel_must_be_kept
+            from free.station_evidence import has_valid_proof
+        except Exception as exc:  # pragma: no cover — import failure is fail-open
+            return False, f"guard-import-error:{type(exc).__name__}"
+
+        per = self._per_station(station)
+        model = self._last_model
+        try:
+            verdict = self.client_station_verdict(station, model)
+        except Exception:
+            verdict = {}
+        model = verdict.get("model") or model
+        lease = None
+        if model:
+            try:
+                lease = self._quota.lease_for(model, station)
+            except Exception:
+                lease = None
+        try:
+            quota = int(getattr(station, "_quota_per_ip", 0) or 0)
+        except (TypeError, ValueError):
+            quota = 0
+        remaining = (
+            max(0, quota - int(per.get("request_count", 0) or 0)) if quota > 0 else None
+        )
+        ip = str(getattr(station, "current_ip", "") or "")
+        try:
+            spent = bool(ip) and ip in self._spent_egress_ips()
+        except Exception:
+            spent = False
+        try:
+            non_routable = self._non_routable_reason(station, model)
+        except Exception:
+            non_routable = None
+        state = {
+            "vpn_status": getattr(station, "status", ""),
+            "current_ip": ip,
+            "egress_state": getattr(station, "_egress_state", ""),
+            "client_usable": bool(verdict.get("client_usable")),
+            "proof_valid": bool(has_valid_proof(station)),
+            "last_evidence": verdict.get("last_evidence"),
+            "remaining": remaining,
+            "quota_headroom": getattr(lease, "headroom", None) if lease is not None else None,
+            "quota_exhausted": spent,
+            "non_routable_reason": non_routable or "",
+        }
+        return tunnel_must_be_kept(state)
+
     def _launch_rotation(self, station: VPNManager, forced_pool: set | None = None, priority: int = 0) -> bool:
         """Queue a background rotation for one station (C4/C5).
 
@@ -7171,6 +7222,21 @@ class FreeIPPool:
         l'IP neuve mourrait de la même cause commune. Refus honnête
         (log), pas de churn. Le cooldown/bad-mark posé par l'appelant
         suffit ; la prochaine rotation part à la fin de l'événement."""
+        # [keep-usable 2026-12-13] Un tunnel réellement utilisable ne doit
+        # jamais être tourné par une décision automatique (seuil quota,
+        # qualité, duplicate, retry). Seules les stations non utilisables
+        # (erreur, tunnel down, quota épuisé/spent, pas de preuve) passent.
+        try:
+            _keep_usable, _keep_reason = self._keep_usable_verdict(station)
+        except Exception as _e_keep:
+            _keep_usable, _keep_reason = False, f"guard-error:{type(_e_keep).__name__}"
+        if _keep_usable:
+            logger.info(
+                "[keep-usable] rotation s%s ignorée: usable (ip=%s)",
+                getattr(station, "_station", "?"),
+                getattr(station, "current_ip", "?"),
+            )
+            return False
         try:
             # [2026-11-05] Single repair owner: when station_repair is off,
             # the allocator/supervisor owns rotation. The pool only marks the

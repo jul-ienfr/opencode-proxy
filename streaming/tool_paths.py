@@ -18,6 +18,8 @@ PATH_TOOL_NAMES = frozenset(
 PATH_ARG_ALIASES = ("filePath", "file_path", "filepath", "filename", "file")
 
 #: Noms officiels du gate free -> outil réellement déclaré par le client.
+#: Un alias n'est appliqué que si sa cible est déclarée par le client ; sans
+#: cible exécutable, le nom brut est conservé (jamais de nom inventé).
 TOOL_NAME_ALIASES = {
     "bash": "shell",
     "task": "subagent",
