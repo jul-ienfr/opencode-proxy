@@ -16746,6 +16746,25 @@ def _mark_actual_stream(use_free: bool, body, resp) -> None:
         pass
 
 
+def _official_cli_fast_path_applies(
+    original_model: str, target: str | None, body: dict
+) -> bool:
+    """Décide si la requête peut partir par le fast path `official_cli`.
+
+    Le CLI officiel ne transporte que le dernier message utilisateur en texte
+    brut : il ne transmet ni outils, ni historique, ni paramètres de génération.
+    Une requête agentique (avec `tools`) doit donc suivre le chemin HTTP free
+    complet pour produire de vrais `tool_calls`."""
+    if not isinstance(body, dict):
+        return False
+    return (
+        str(original_model or "").strip().lower().endswith("-free")
+        and bool(target)
+        and not str(target).lower().startswith("jev-")
+        and not body.get("tools")
+    )
+
+
 async def _official_cli_free_attempt(body, free_model):
     """[2026-12-10] Opt-in `free.official_cli` : émettre la requête free via le
     client officiel à travers une station, pour un format réellement client.
@@ -17564,10 +17583,18 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                     # identity, not the egress IP. Try the opt-in official
                     # client once, with its real format/session, before the
                     # normal rotation/fallback path.
+                    # Même limite que le fast path : le CLI ne transporte pas
+                    # les outils, donc une requête agentique ne doit pas
+                    # dégrader un 429 en réponse texte sans tool_calls.
                     if (
                         not _cli_tried
                         and protocol == "openai"
                         and not str(free_model).startswith("jev-")
+                        and not (
+                            free_body.get("tools")
+                            if isinstance(free_body, dict)
+                            else None
+                        )
                     ):
                         _cli_tried = True
                         try:
@@ -27499,11 +27526,9 @@ async def chat_completions(request: Request):
             _oc_target = _resolve_free_model(_oc_original)
         except Exception:
             _oc_target = None
-        if (
-            _oc_original.lower().endswith("-free")
-            and _oc_target
-            and not str(_oc_target).lower().startswith("jev-")
-        ):
+        # Le CLI ne transporte que le dernier message texte : une requête à
+        # outils doit suivre le chemin HTTP free complet pour garder tool_calls.
+        if _official_cli_fast_path_applies(_oc_original, _oc_target, body):
             try:
                 _oc_result = await _official_cli_free_attempt(body, _oc_target)
             except Exception:
