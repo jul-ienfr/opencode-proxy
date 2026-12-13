@@ -4241,6 +4241,16 @@ async def lifespan(app):
         app.state._free_idle_probe_task = asyncio.create_task(_free_idle_probe_loop())
         _debug("  [lifespan] free idle-probe loop started")
 
+    # [connexion 2026-12-13] Une preuve client par tunnel, au moment où il se
+    # connecte : le badge « utilisable » ne dépend plus d'un trafic continu ni
+    # d'une expiration à 3 min. Aucun re-sondage tant que l'identité du tunnel
+    # (IP + démarrage + epoch) ne change pas.
+    if yaml_get("ip_rotation", "ip_quota.connection_probe_enabled", True):
+        app.state._free_connection_probe_task = asyncio.create_task(
+            _free_connection_probe_loop()
+        )
+        _debug("  [lifespan] free connection-probe loop started")
+
     # [2026-10-25] Préchauffage TLS : le pool évince une session après 10 min
     # d'inactivité (TTL 600 s) ; la requête suivante repayait ~600 ms de
     # handshake TCP+TLS à travers le tunnel. Un GET minuscule (robots.txt,
@@ -8243,6 +8253,39 @@ def _sanitize_free_messages(messages):
     return out, changed
 
 
+def _free_exposed_tools(tools):
+    """Filtre une liste d'outils selon les noms déclarés par le client.
+
+    L'amont free ne doit jamais recevoir un outil que le client ne sait pas
+    exécuter : le modèle répondrait par un nom rejeté (incident ``execute``).
+    La grille minimale du gate reste toujours exposée.
+    """
+    try:
+        from streaming.tool_paths import CLIENT_TOOL_NAMES
+
+        client_names = CLIENT_TOOL_NAMES.get()
+    except Exception:
+        client_names = None
+    try:
+        from free.tool_exposure import filter_tools
+
+        return filter_tools(tools, client_names)
+    except Exception:
+        return tools
+
+
+def _free_filter_exposed_tools(wire):
+    """Applique ``_free_exposed_tools`` à la liste ``tools`` d'un corps."""
+    if not isinstance(wire, dict) or not isinstance(wire.get("tools"), list):
+        return wire
+    tools = _free_exposed_tools(wire["tools"])
+    if tools is wire["tools"]:
+        return wire
+    out = dict(wire)
+    out["tools"] = tools
+    return out
+
+
 def _strict_official_chat_body(body, version: str | None = None, egress_ip: str | None = None):
     payload = _official_free_payload(version)
     if not isinstance(payload, dict):
@@ -8291,7 +8334,12 @@ def _strict_official_chat_body(body, version: str | None = None, egress_ip: str 
             # [2026-12-12] Corps déjà conforme : il porte le prompt officiel
             # TEL QUEL, donc le chemin hôte de la capture. Le masque s'applique
             # aussi sur ce retour anticipé.
-            return _free_mask_official_prompt(body, egress_ip), False
+            return (
+                _free_filter_exposed_tools(
+                    _free_mask_official_prompt(body, egress_ip)
+                ),
+                False,
+            )
     messages = []
     if isinstance(body.get("messages"), list):
         messages, _ = _sanitize_free_messages(body["messages"])
@@ -8344,6 +8392,9 @@ def _strict_official_chat_body(body, version: str | None = None, egress_ip: str 
     # machine hôte (chemin de disque + date figée) : on le rend dépendant de
     # l'IP d'egress avant l'envoi.
     wire = _free_mask_official_prompt(wire, egress_ip)
+    # La capture expose 14 outils ; seuls ceux du gate et ceux déclarés par le
+    # client doivent partir (sinon l'amont appelle ``execute``).
+    wire = _free_filter_exposed_tools(wire)
     return wire, not bool(body.get("stream"))
 
 
@@ -8401,7 +8452,7 @@ def _free_wire_body(
     if is_chat and _free_is_title_request(body):
         # Petit modèle de titre : copie officielle dédiée, jamais la grille
         # principale (mesuré : 2 477 octets, 0 outil).
-        return body, False
+        return _free_filter_exposed_tools(body), False
     if is_chat and not _free_is_summary_request(body):
         _version = str(version or "2.4.1")
         return _strict_official_chat_body(body, _version, egress_ip)
@@ -8508,7 +8559,10 @@ def _free_wire_body(
         # [2026-12-12] Corps « signature OK » : rien à reconstruire, mais le
         # prompt officiel qu'il porte peut encore exposer le chemin de la
         # capture. Le masque s'applique avant l'envoi.
-        return _free_mask_official_prompt(body, egress_ip), False
+        return (
+            _free_filter_exposed_tools(_free_mask_official_prompt(body, egress_ip)),
+            False,
+        )
     wire = dict(body)
     if need_summary_tokens:
         # Le summary Hermes n'a pas de max_tokens ; le gate/officiel en attend
@@ -8782,6 +8836,9 @@ def _free_wire_body(
         _ensure_ds_reasoning(wire.get("messages") or [], str(wire.get("model") or ""))
     except Exception:
         pass  # jamais bloquant : un corps sans défaut vaut mieux qu'un 500 local
+    # Toute liste d'outils qui part en amont passe par le même filtre, y
+    # compris la grille officielle reconstruite pour un summary.
+    wire = _free_filter_exposed_tools(wire)
     wire = _free_mask_official_prompt(wire, egress_ip)
     return wire, forced
 
@@ -26119,6 +26176,159 @@ async def _free_idle_probe_loop() -> None:
         except Exception as exc:
             _debug(f"  [idle-probe] error: {type(exc).__name__}: {exc}")
             await asyncio.sleep(30.0)
+
+
+# ── Connexion : une seule preuve client par tunnel ──────────────────────────
+
+_CONNECTION_PROOFS: dict[int, dict] = {}
+_CONNECTION_PROOF_MAX_ATTEMPTS = 3
+_CONNECTION_PROOF_RETRY_S = 30.0
+
+
+def _connection_proof_state(station: int) -> dict:
+    state = _CONNECTION_PROOFS.get(station)
+    if state is None:
+        state = {"identity": None, "attempts": 0, "last_at": 0.0}
+        _CONNECTION_PROOFS[station] = state
+    return state
+
+
+async def _prove_connected_stations_once(
+    *, limit: int = 2, timeout: float = 20.0
+) -> dict:
+    """Prouve une fois chaque tunnel qui vient de se connecter.
+
+    Un tunnel n'est sondé qu'à l'apparition d'une identité nouvelle (IP +
+    démarrage + epoch), au plus ``_CONNECTION_PROOF_MAX_ATTEMPTS`` fois pour
+    cette identité, puis plus jamais tant qu'elle ne change pas. Le succès
+    écrit la preuve client qui vaut pour toute la vie du tunnel ; un 429 réel
+    alimente le ledger. Aucun sondage périodique d'un tunnel déjà prouvé.
+    """
+    import shared_state
+
+    from free import station_evidence as _se
+    from free.egress_probes import DEFAULT_PROBE_MODEL, probe_proxy_free_gate
+
+    managers = list(getattr(shared_state, "vpn_managers", None) or [])
+    model = DEFAULT_PROBE_MODEL
+    try:
+        limit = max(1, min(6, int(limit)))
+    except (TypeError, ValueError):
+        limit = 2
+    now_m = time.monotonic()
+    probed: list[dict] = []
+    for mgr in managers:
+        if len(probed) >= limit:
+            break
+        try:
+            station = int(getattr(mgr, "_station", 0) or 0)
+            status = str(
+                (mgr.get_status() or {}).get("status")
+                or (mgr.get_status() or {}).get("vpn_status")
+                or ""
+            ).strip().lower()
+        except Exception:
+            continue
+        if station <= 0 or status not in ("connected", "degraded"):
+            continue
+        identity = _se.tunnel_identity(mgr)
+        if identity is None:
+            continue
+        if _se.get(mgr, model) is not None:
+            continue
+        state = _connection_proof_state(station)
+        if state["identity"] != identity:
+            state.update(identity=identity, attempts=0, last_at=0.0)
+        if state["attempts"] >= _CONNECTION_PROOF_MAX_ATTEMPTS:
+            continue
+        if now_m - float(state["last_at"] or 0.0) < _CONNECTION_PROOF_RETRY_S:
+            continue
+        state["attempts"] += 1
+        state["last_at"] = now_m
+        try:
+            outcome = await probe_proxy_free_gate(
+                str(getattr(mgr, "socks5_url", "") or ""),
+                provider=str(getattr(mgr, "provider", "") or "nordvpn"),
+                egress_ip=identity.ip,
+                label=f"connect:s{station}",
+                model=model,
+                timeout=timeout,
+            )
+        except Exception as exc:
+            probed.append({"station": station, "status": 0, "error": str(exc)[:160]})
+            continue
+        proof = _idle_probe_outcome_status(outcome)
+        if proof == 200:
+            try:
+                _se.record(mgr, identity, model)
+            except Exception:
+                pass
+        try:
+            pool = _free_ip_pool
+            if pool is not None and proof:
+                kwargs = {
+                    "ip": identity.ip,
+                    "body": getattr(outcome, "body", None) or None,
+                }
+                if proof == 429:
+                    kwargs["error_type"] = "FreeUsageLimitError"
+                    kwargs["retry_after"] = 1200.0
+                pool.note_model_ip(model, mgr, proof, **kwargs)
+        except Exception:
+            pass
+        probed.append(
+            {
+                "station": station,
+                # proof (0/200/429), never the raw HTTP status: a 200 that
+                # carries an error frame is not a proof (principe VII).
+                "status": proof,
+            }
+        )
+    return {"ok": True, "model": model, "probed": probed}
+
+
+async def _free_connection_probe_loop() -> None:
+    """Une preuve par tunnel, au moment où il se connecte, puis silence."""
+    while True:
+        try:
+            interval = float(
+                yaml_get("ip_rotation", "ip_quota.connection_probe_interval_s", 15)
+                or 15
+            )
+        except (TypeError, ValueError):
+            interval = 15.0
+        if interval <= 0:
+            return
+        await asyncio.sleep(interval)
+        if not bool(
+            yaml_get("ip_rotation", "ip_quota.connection_probe_enabled", True)
+        ):
+            continue
+        try:
+            limit = int(
+                yaml_get("ip_rotation", "ip_quota.connection_probe_max_per_cycle", 2)
+                or 2
+            )
+        except (TypeError, ValueError):
+            limit = 2
+        try:
+            result = await _prove_connected_stations_once(limit=limit)
+            if result.get("probed"):
+                _debug(
+                    "  [conn-probe] %d tunnel(s): %s"
+                    % (
+                        len(result["probed"]),
+                        ", ".join(
+                            f"s{row['station']}={row['status']}"
+                            for row in result["probed"]
+                        ),
+                    )
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _debug(f"  [conn-probe] error: {type(exc).__name__}: {exc}")
+            await asyncio.sleep(10.0)
 
 
 def _free_quota_states(limit: int = 200) -> list:

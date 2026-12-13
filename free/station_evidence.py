@@ -1,10 +1,17 @@
-"""Recent client evidence, scoped to the observed NordVPN tunnel."""
+"""Client proof, scoped to the observed NordVPN tunnel.
+
+A proof is made once, right after a tunnel comes up, and stays valid while
+the tunnel identity (egress IP + container start + evidence epoch) does not
+change. There is no wall-clock expiry: re-proving an unchanged tunnel on a
+timer only burns free quota without telling anything new. Any identity change
+invalidates the proof, so a stale IP or a restarted container can never be
+served as proven.
+"""
 
 import time
 from dataclasses import dataclass
 from ipaddress import ip_address
 
-MAX_AGE_S = 180.0
 
 
 @dataclass(frozen=True)
@@ -107,7 +114,9 @@ def record(station, identity: TunnelIdentity, model: str, *, now: float | None =
     previous = getattr(station, "_client_evidence", {})
     proofs = dict(previous) if getattr(station, "_client_evidence_identity", None) == identity else {}
     ts = time.time() if now is None else now
-    proofs = {key: value for key, value in proofs.items() if 0 <= ts - value <= MAX_AGE_S}
+    # No age pruning: the proof lives as long as this tunnel identity. An
+    # identity change (IP, container start or epoch) resets the map here and
+    # is rejected again in `get`, so the badge cannot outlive its tunnel.
     proofs[model] = max(ts, proofs.get(model, ts))
     station._client_evidence_identity = identity
     station._client_evidence = proofs
@@ -118,7 +127,19 @@ def get(station, model: str, *, now: float | None = None) -> dict | None:
     if identity is None or getattr(station, "_client_evidence_identity", None) != identity:
         return None
     timestamp = getattr(station, "_client_evidence", {}).get(model)
-    ts = time.time() if now is None else now
-    if timestamp is None or not 0 <= ts - timestamp <= MAX_AGE_S:
+    if timestamp is None:
         return None
     return {"status": 200, "source": "free-client", "model": model, "at": timestamp, "egress_ip": identity.ip}
+
+
+def has_valid_proof(station) -> bool:
+    """True when at least one real client 200 belongs to the current tunnel.
+
+    Used by the keep-usable guard at boot/rotation time: a proof recorded for
+    an earlier IP or container start no longer counts.
+    """
+
+    identity = tunnel_identity(station)
+    if identity is None or getattr(station, "_client_evidence_identity", None) != identity:
+        return False
+    return bool(getattr(station, "_client_evidence", {}) or {})

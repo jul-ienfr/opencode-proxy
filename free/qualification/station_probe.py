@@ -14,7 +14,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from free.station_evidence import MAX_AGE_S, ip_key
+from free.station_evidence import ip_key
 
 from .watchdog import StationObservation
 
@@ -102,7 +102,6 @@ class HttpStationProbe:
         ).strip()
         evidence = row.get("last_evidence")
         evidence_at = None
-        now = self._clock()
         if (
             isinstance(evidence, dict)
             and evidence.get("status") == 200
@@ -113,7 +112,9 @@ class HttpStationProbe:
             and ip_key(evidence.get("egress_ip")) == ip_key(egress_ip)
         ):
             at = evidence.get("at")
-            if type(at) in (float, int) and 0 <= now - at <= MAX_AGE_S:
+            # The proof follows the tunnel identity (egress IP here, plus the
+            # started_at/epoch check server-side); no wall-clock expiry.
+            if type(at) in (float, int):
                 evidence_at = float(at)
         client_usable = row.get("client_usable") is True and evidence_at is not None
         reason = str(

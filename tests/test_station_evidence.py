@@ -56,7 +56,9 @@ def test_pool_verdict_separates_dispatch_and_recent_proof(monkeypatch):
     }
     evidence.record(st, evidence.tunnel_identity(st), MODEL, now=100)
     assert verdict()["client_usable"] is True
-    assert evidence.get(st, MODEL, now=281) is None
+    # The proof follows the tunnel identity: it survives age, and only an
+    # identity change invalidates it (covered above).
+    assert evidence.get(st, MODEL, now=281) is not None
     assert evidence.get(st, "other-free", now=110) is None
     pool.station_usable = lambda st, model: False
     assert verdict()["client_usable"] is False
@@ -78,13 +80,13 @@ async def test_watchdog_never_refreshes_proof_by_polling(tmp_path):
     store = QualificationStore(tmp_path / "qualification.db")
     try:
         service = WatchdogService(store, probe, NoRepair(), config=WatchdogConfig(stations=(1,)))
-        for now in (110, 170):
+        # Past the old 180 s window the proof is still valid: it is bound to
+        # the tunnel identity, not to a wall-clock TTL.
+        for now in (110, 170, 281):
             assert (await service.run_once(now=now)).healthy == 1
             assert store.station_state(1)["last_200_at"] == 100
         now = 281
-        await service.run_once(now=now)
-        assert store.station_state(1)["state"] == "PROBING"
-        assert store.station_state(1)["last_200_at"] is None
+        row["client_usable"] = False
         row["client_usable_reason"] = "quota=daily-bucket-exhausted"
         assert (await service.run_once(now=now)).draining == 1
         payload["stale"] = True
