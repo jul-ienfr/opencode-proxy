@@ -4184,6 +4184,21 @@ class FreeIPPool:
         eps = self._socks5_enabled_eps()
         if not eps:
             return None
+        # Respecter la sélection de providers : un pool limité à `proxies`
+        # ne doit jamais retomber sur un endpoint WARP (et inversement).
+        _providers = [
+            str(p or "").strip().lower()
+            for p in (getattr(self, "_egress_providers", None) or [])
+            if str(p or "").strip() in ("warp", "proxies")
+        ]
+        if _providers:
+            eps = [
+                ep
+                for ep in eps
+                if any(self._provider_matches(ep, p) for p in _providers)
+            ]
+            if not eps:
+                return None
         excluded = excluded or set()
         n = len(eps)
         start = (self._socks5_rr + 1) % n
@@ -4308,7 +4323,7 @@ class FreeIPPool:
         return ep
 
     def _socks5_next(self, excluded=None, model: str | None = None) -> Socks5Endpoint | None:
-        """Next static proxy in round-robin order.
+        """Next static proxy in round-robin order, provider-scoped.
 
         Two passes (like ``_best_station_excluding``): the preferred pass
         skips proxies at/over their rotation threshold, the second pass
@@ -4322,6 +4337,21 @@ class FreeIPPool:
         eps = self._socks5_enabled_eps()
         if not eps:
             return None
+        # Respecter la sélection de providers : un pool limité à `proxies`
+        # ne doit jamais retomber sur un endpoint WARP (et inversement).
+        _providers = [
+            str(p or "").strip().lower()
+            for p in (getattr(self, "_egress_providers", None) or [])
+            if str(p or "").strip() in ("warp", "proxies")
+        ]
+        if _providers:
+            eps = [
+                ep
+                for ep in eps
+                if any(self._provider_matches(ep, p) for p in _providers)
+            ]
+            if not eps:
+                return None
         excluded = excluded or set()
         n = len(eps)
         start = (self._socks5_rr + 1) % n
@@ -5093,7 +5123,13 @@ class FreeIPPool:
         if provider == "warp":
             return name == "warp" or (not name and bool(getattr(endpoint, "managed", False)))
         if provider == "proxies":
-            return name != "warp"
+            # Un endpoint WARP sans `provider` explicite ne doit jamais être
+            # servi comme proxy public : forcer `proxies` renvoyait du WARP.
+            if name == "warp":
+                return False
+            if not name and bool(getattr(endpoint, "managed", False)):
+                return False
+            return True
         return True
 
     def duplicate_egress_groups(self, endpoints: list | None = None) -> dict[str, list[str]]:
@@ -6814,11 +6850,21 @@ class FreeIPPool:
                 if len(distinct) >= threshold:
                     logger.info(
                         "[free-ip] socks5 %s timeout — %d couples distincts/%0.fs "
-                        "(événement amont) : pas de bad-mark",
+                        "(événement amont) : cooldown court par endpoint",
                         getattr(target, "pid", "?"),
                         len(distinct),
                         win,
                     )
+                    # Pas de bad-mark de flotte, mais CE proxy ne doit pas être
+                    # re-striké à chaque requête : cooldown court local.
+                    try:
+                        _per_ep = self._per_station(target)
+                        _per_ep["bad_until"] = now + float(
+                            getattr(self, "_socks5_timeout_cooldown_s", 120.0)
+                            or 120.0
+                        )
+                    except Exception:
+                        pass
                     return
             except Exception:
                 pass

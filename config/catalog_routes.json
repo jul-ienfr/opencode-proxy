@@ -1309,15 +1309,6 @@
      "output": 64000
     }
    },
-   "iceman-contributor-free": {
-    "family": "chat",
-    "protocol": "openai",
-    "base_url": "https://opencode.ai/inference/go/openai/v1",
-    "limit": {
-     "context": 262144,
-     "output": 131072
-    }
-   },
    "kimi-k2.7-code": {
     "family": "chat",
     "protocol": "openai",

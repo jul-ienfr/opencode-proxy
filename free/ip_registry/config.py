@@ -95,7 +95,6 @@ def _defaults() -> dict[str, Any]:
                     "allocator.probe_models",
                     [
                         "deepseek-v4.1-flash-free",
-                        "glm-5.3-flash-free",
                         "mimo-v2.6-flash-free",
                     ],
                 )

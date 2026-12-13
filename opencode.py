@@ -17413,8 +17413,26 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
             # hedge consumed 1 logical attempt; shared handling below will treat resp
             _free_used = 1
             tried = set(_hedge_cands)  # mark all hedged candidates as tried to avoid re-strike in fallback
-        while not _hedge_done and resp is None and _free_used < free_max:
-            if (
+        # [cross-provider] Quand toutes les stations Docker sont épuisées
+        # (429/quota), la MÊME requête doit pouvoir essayer WARP/proxys avant
+        # de rendre un 429 alors qu'un autre egress est sain.
+        _cross_provider = False
+        _free_budget = free_max
+        while not _hedge_done and resp is None and _free_used < _free_budget:
+            if _cross_provider and _free_ip_pool is not None:
+                try:
+                    _dead = _trial_dead_stations(free_model)
+                except Exception:
+                    _dead = set()
+                _excl = (set(tried) if tried else set()) | _dead
+                attempt = _free_ip_pool._socks5_next(
+                    excluded=_excl, model=free_model
+                )
+                if attempt is None and _dead:
+                    attempt = _free_ip_pool._socks5_next(
+                        excluded=tried, model=free_model
+                    )
+            elif (
                 _free_used == 0
                 and station is not None
                 and not _preselected_skipped
@@ -17483,6 +17501,17 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
             else:
                 attempt = None
             if attempt is None:
+                if (
+                    not _cross_provider
+                    and _free_ip_pool is not None
+                    and _free_proxy_mode() != "direct"
+                    and not getattr(_free_ip_pool, "socks5_mode", False)
+                ):
+                    # Toutes les stations Docker sont épuisées : deux essais
+                    # WARP/proxys dans la même requête, puis repli normal.
+                    _cross_provider = True
+                    _free_budget = _free_used + 2
+                    continue
                 break  # no station left → direct fallback below
             # [P0 2026-11-10] Garde ledger AU DISPATCH : une IP dont le bucket
             # journalier est déjà 429 n'est jamais re-strikée, même si la
@@ -17614,6 +17643,18 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                                 free_model,
                                 (_cli_ip or free_ip),
                             )
+                    # 429 sur la première station : ne pas brûler tout le
+                    # budget sur les autres stations du même provider alors
+                    # que WARP/proxys peuvent servir CE modèle. La boucle
+                    # bascule sur _socks5_next au prochain tour.
+                    if (
+                        not _cross_provider
+                        and _free_used >= 1
+                        and _free_proxy_mode() != "direct"
+                        and not getattr(_free_ip_pool, "socks5_mode", False)
+                    ):
+                        _cross_provider = True
+                        _free_budget = _free_used + 2
                     resp = None
                     # [reliability P0] 429 sur plusieurs IP = limite modèle
                     # globale : arrêter d'essayer les stations restantes.
@@ -17622,6 +17663,7 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                             _free_ip_pool is not None
                             and hasattr(_free_ip_pool, "model_global_remaining")
                             and _free_ip_pool.model_global_remaining(free_model) > 0
+                            and not _cross_provider
                         ):
                             break
                     except Exception:
