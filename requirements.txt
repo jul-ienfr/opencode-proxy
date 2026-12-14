@@ -13,14 +13,14 @@ httpx[socks,http2]==0.28.1
 rich==14.3.3
 tiktoken==0.12.0
 pystray==0.19.5
-Pillow==12.3.0
+Pillow==13.0.0
 pywebview==6.1
 pyyaml==6.0.2
 duckduckgo-search==7.5.5
 beautifulsoup4==4.12.3
 trafilatura==2.0
 curl_cffi==0.16.1
-orjson==3.11.7
+orjson==3.13.0
 uvloop==0.22.1; sys_platform != "win32"
 httptools==0.7.1
 # [P6] lock fichier .env en mode gunicorn multi-worker (importé config/settings.py)
@@ -29,7 +29,7 @@ gunicorn==22.0.0
 # [Phase 5 boot] brotli : pré-compression des assets statiques AU BUILD
 # (scripts/precompress.py, servi par dashboard/routes/static.py). Optionnel :
 # sans lui, gzip seul (repli runtime) — le proxy reste fonctionnel.
-brotli==1.2.0
+brotli==1.2.1
 # [P1 2026-11-20] T142 — nettoyage des workers de probe orphelins : sans
 # psutil, les processus (~30/15 h documentés) ne sont jamais récoltés.
 psutil>=5.9

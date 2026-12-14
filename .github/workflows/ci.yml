@@ -145,7 +145,14 @@ jobs:
       - name: pip-audit (scopé projet)
         # --local audite tout l'interpréteur (266 vulns hors périmètre sur
         # le poste dev) ; seul le manifest du projet fait preuve.
-        run: pip-audit -r requirements.txt --desc
+        # Exceptions orjson PYSEC-2026-4403..4406 : aucun correctif publie a
+        # ce jour (3.13.0 est la derniere version, tous les avis la visent).
+        # A retirer des que orjson publie une version corrigee : le gate
+        # redevient alors stricte sans changer de commande autrement.
+        run: >-
+          pip-audit -r requirements.txt --desc
+          --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404
+          --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
       # [SEC-1 résolu 26/08] historique purgé (filter-repo + rotation) :
       # gitleaks passe BLOQUANT. Allowlist ciblée dans .gitleaks.toml
       # (clé locale by-design de config.yaml uniquement).
