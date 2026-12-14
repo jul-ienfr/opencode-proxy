@@ -311,7 +311,7 @@ class QualifierManager:
             self._config = config
             if self._persist is not None:
                 try:
-                    await asyncio.to_thread(self._persist, config.as_mapping())
+                    await asyncio.to_thread(self._persist, config.as_mapping())  # type: ignore[arg-type]
                 except Exception as exc:
                     self._log(
                         "qualifiers: persistance impossible: "

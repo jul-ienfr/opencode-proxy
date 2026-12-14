@@ -102,6 +102,12 @@ QUALIFICATION_TESTS = [
     "tests/test_manager_characterization.py",
     "tests/test_qualification_module_size.py",
     "tests/test_qualification_architecture.py",
+    # pins.py et slo_samples.py sont couverts par ces suites dediees : sans
+    # elles, la couverture free/qualification tombait a ~82% (seuil 85%).
+    "tests/test_pins_registry.py",
+    "tests/test_slo_samples.py",
+    "tests/test_qualification_chain_bridge.py",
+    "tests/test_qualification_qualifiers.py",
     "tests/test_option_map.py",
     "tests/test_rotation_schema.py",
 ]
@@ -136,7 +142,12 @@ def main() -> int:
     args = parser.parse_args()
 
     steps: list[tuple[str, bool]] = []
-    steps.append(("pytest", run("pytest", [sys.executable, "-m", "pytest", *QUALIFICATION_TESTS, "-q"])))
+    # `-p no:homeassistant` : le plugin HA installe sur le poste remplace la
+    # policy asyncio par ProactorEventLoop et casse _ssock en teardown
+    # (exit 1 meme avec tous les tests verts). Sur CI le plugin n'existe
+    # pas : desactiver un plugin absent est sans effet.
+    PYTEST_BASE = [sys.executable, "-m", "pytest", *QUALIFICATION_TESTS, "-q", "-p", "no:homeassistant"]
+    steps.append(("pytest", run("pytest", PYTEST_BASE)))
     steps.append(("ruff", run("ruff", [sys.executable, "-m", "ruff", "check", *RUFF_TARGETS])))
     steps.append(
         (
@@ -207,7 +218,7 @@ def main() -> int:
     if not args.skip_coverage:
         coverage_run = run(
             "coverage_run",
-            [sys.executable, "-m", "coverage", "run", "--source=free/qualification", "-m", "pytest", *QUALIFICATION_TESTS, "-q"],
+            [sys.executable, "-m", "coverage", "run", "--source=free/qualification", "-m", "pytest", *QUALIFICATION_TESTS, "-q", "-p", "no:homeassistant"],
             timeout=300,
         )
         coverage_report = run(

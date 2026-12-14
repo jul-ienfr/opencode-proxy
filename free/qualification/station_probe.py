@@ -115,7 +115,7 @@ class HttpStationProbe:
             # The proof follows the tunnel identity (egress IP here, plus the
             # started_at/epoch check server-side); no wall-clock expiry.
             if type(at) in (float, int):
-                evidence_at = float(at)
+                evidence_at = float(at)  # type: ignore[arg-type]
         client_usable = row.get("client_usable") is True and evidence_at is not None
         reason = str(
             row.get("client_usable_reason")

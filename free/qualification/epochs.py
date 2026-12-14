@@ -7,12 +7,25 @@ the mixin expects the concrete store to provide ``_clock``, ``_conn``,
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
 from .domain import CandidateStatus
 
+if TYPE_CHECKING:  # pragma: no cover - typage du mixin seulement
+    import sqlite3
+    import threading
+
 
 class EpochStoreMixin:
+    # Fournis par le store concret (QualificationStore) : declares ici pour
+    # que mypy voie le contrat du mixin sans dependre de l'ordre d'import.
+    _clock: Callable[[], float]
+    _conn: sqlite3.Connection
+    _lock: threading.RLock
+
+    def summary(self) -> dict[str, Any]:  # pragma: no cover - fourni par le store
+        raise NotImplementedError
     def create_epoch(
         self, epoch_id: str, *, total: int = 0, now: float | None = None
     ) -> None:
