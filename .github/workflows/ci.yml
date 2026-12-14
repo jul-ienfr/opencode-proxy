@@ -76,7 +76,9 @@ jobs:
         # [V8.4] `-m "not docker"` : le seul test Docker-marké (chaos kill -9)
         # exige un daemon live et n'a rien à faire dans le gate par défaut —
         # c'est ce qui faisait échouer la CI. Reste exécutable via `-m docker`.
-        run: pytest -q -m "not docker" --cov --cov-report=term-missing --cov-fail-under=60
+        # `python -m pytest` : même raison que le pas zéro 429 (racine dans
+        # sys.path), sinon collection de tests/contract en ModuleNotFoundError.
+        run: python -m pytest -q -m "not docker" --cov --cov-report=term-missing --cov-fail-under=60
         # Palier audit 2026-10-04 (mesuré 62%) — synchronisé avec scripts/gate.ps1
       - name: Qualification release gate (BLOQUANT)
         # Le control plane NordVPN doit rester vert sur Linux : pytest, ruff,
