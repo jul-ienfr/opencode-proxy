@@ -8385,7 +8385,8 @@ def _strict_official_chat_body(body, version: str | None = None, egress_ip: str 
         for message in messages
         if not (isinstance(message, dict) and message.get("role") == "system")
     ]
-    official = payload.get("messages") if isinstance(payload.get("messages"), list) else []
+    _official_raw = payload.get("messages")
+    official: list = _official_raw if isinstance(_official_raw, list) else []
     system = copy.deepcopy(payload.get("system"))
     if not isinstance(system, dict):
         system = next(
@@ -8417,7 +8418,7 @@ def _strict_official_chat_body(body, version: str | None = None, egress_ip: str 
     if _effort_level:
         wire["reasoning_effort"] = _effort_level
     try:
-        from app.protocol.mapping import ensure_deepseek_reasoning
+        from app.protocol.mapping import ensure_deepseek_reasoning  # type: ignore[attr-defined]
 
         ensure_deepseek_reasoning(wire["messages"], str(wire.get("model") or ""))
     except Exception:
@@ -8479,7 +8480,7 @@ def _free_wire_body(
         for _k in ("max_tokens", "max_completion_tokens", "max_output_tokens")
         if isinstance(body.get(_k), int)
         and not isinstance(body.get(_k), bool)
-        and body.get(_k) > _FREE_MAX_OUTPUT_TOKENS
+        and (body.get(_k) or 0) > _FREE_MAX_OUTPUT_TOKENS
     }
     need_clamp = bool(_clamped)
     is_resp = "input" in body
@@ -8777,13 +8778,13 @@ def _free_wire_body(
                     # faux 429 (mesure 2026-10-30).
                     _sys_copy = dict(_sys_msg)
                     if _last_sys_idx == 0:
-                        _sys_copy["content"] = _replace_free_tools_note(_sys_content, _gate_note)
+                        _sys_copy["content"] = _replace_free_tools_note(_sys_content or "", _gate_note)  # type: ignore[arg-type]
                     _new_sys_messages.append(_sys_copy)
                     continue
                 if _max_sys > 0 and isinstance(_sys_content, str) and len(_sys_content) > _max_sys:
                     _sys_content = _sys_content[:_max_sys].rstrip()
                 _sys_copy = dict(_sys_msg)
-                _sys_copy["content"] = _replace_free_tools_note(_sys_content, _gate_note)
+                _sys_copy["content"] = _replace_free_tools_note(_sys_content or "", _gate_note)  # type: ignore[arg-type]
                 _new_sys_messages.append(_sys_copy)
             wire["messages"] = _new_sys_messages
     if is_chat and need_order and not need_tools:
@@ -8868,7 +8869,7 @@ def _free_wire_body(
     # vide, il voyage TEL QUEL (vérifié : `_free_wire_body` ne touche pas aux
     # messages au-delà de cette règle).
     try:
-        from app.protocol.mapping import ensure_deepseek_reasoning as _ensure_ds_reasoning
+        from app.protocol.mapping import ensure_deepseek_reasoning as _ensure_ds_reasoning  # type: ignore[attr-defined]
 
         _ensure_ds_reasoning(wire.get("messages") or [], str(wire.get("model") or ""))
     except Exception:
@@ -9257,7 +9258,7 @@ def _free_wire_head(
         from free import wire_admission as _wire_admission
 
         decision = _wire_admission.admit_ip(
-            wire_fp,
+            wire_fp or "",  # type: ignore[arg-type]
             _egress_ip or "",
             mode=_free_wire_mode(),
         )
@@ -9561,7 +9562,7 @@ class _ChatToolCallHealer:
         # déclarés par le client (``bash`` → ``Bash`` / ``shell`` / …).
         self._aliases = build_tool_alias_map(self._tools)
         self._states: dict[int, dict] = {}
-        self._template = None
+        self._template: dict | None = None
         self.used_names: list[str] = []
         self.emitted_indices: set[int] = set()
         self.dropped_calls = 0
@@ -9633,7 +9634,7 @@ class _ChatToolCallHealer:
             return []
         self.saw_content = True
         note = dropped_tool_call_text(*self.dropped_tool_names[0])
-        base = {
+        base: dict = {
             k: v
             for k, v in (self._template or {}).items()
             if k not in ("choices", "usage") and not str(k).startswith("_")
@@ -11231,7 +11232,7 @@ def _set_free_path_map(body, station_runtime, egress_ip: str = "") -> None:
             try:
                 from free.station_identity import workspace_env_cwd
 
-                station_fake = workspace_env_cwd(identity, real_root)
+                station_fake = workspace_env_cwd(identity, real_root)  # type: ignore[arg-type]
             except Exception:
                 station_fake = base_fake
         mapping = _free_path_map_for(station_fake, real_root, base_fake)
@@ -11421,7 +11422,7 @@ async def _do_free_request_curl_cffi(
             _variant = f"{_variant}-ipv4" if _variant else "free-ipv4"
         # N'ajoute `curl_options` que lorsqu'il y en a : les doubles de test
         # historiques n'acceptent pas ce kwarg (rétro-compatibilité).
-        _pool_kwargs = {"egress_ip": _egress_ip, "variant": _variant}
+        _pool_kwargs: dict = {"egress_ip": _egress_ip, "variant": _variant}
         if _curl_options:
             _pool_kwargs["curl_options"] = _curl_options
         pool, slot = await _get_pooled_curl_session(
@@ -13285,6 +13286,7 @@ class _CurlCffiResponse:
         self._resp = resp
         self.status_code = resp.status_code
         self.headers = dict(resp.headers)
+        self.station_tunnel = None  # type: ignore[assignment]
 
     @property
     def text(self) -> str:
@@ -13387,6 +13389,7 @@ class _CurlCffiStreamResponse:
         self._resp = resp
         self.status_code = resp.status_code
         self.headers = dict(resp.headers)
+        self.station_tunnel = None  # type: ignore[assignment]
         # [v10 §3.6.1 Lot 5] TTFB streaming : contexte (station, t0, model)
         # posé par _open_free_stream ; la PREMIÈRE lecture du consommateur
         # déclenche le record moteur (warm-up/anti-flap inclus).
@@ -14453,7 +14456,7 @@ async def _open_free_stream(
                 _debug(
                     f"  [free-stream] creating curl_cffi session proxy={_safe_proxy_label(_curl_proxy_url(proxy_url))} (pooled)"
                 )
-                _pool_kwargs = {
+                _pool_kwargs: dict = {
                     "egress_ip": _egress_ip_s or None,
                     "variant": _stream_variant,
                 }
@@ -20485,45 +20488,44 @@ async def _handle_web_fetch(body: dict, model_id: str, protocol: str) -> bool:
 # This block was deduplicated: all conversions live in app/protocol/mapping.py
 # ([Phase 4] déplacé depuis protocol_mapping.py — shim conservé). Imported
 # here to preserve 'from opencode import ...' compatibility for tests.
-from app.protocol.mapping import (  # noqa: E402,I001  # re-export after function defs for compat
-    THINKING_MODELS,
-    ResponsesSseState,
-    _HAS_SYNTHETIC_REASONING_KEY,
-    _TOOL_NAME_MAP_KEY,
-    _anthropic_to_responses_request,
-    _chat_to_responses_request,
-    _drop_orphan_responses_input,
-    _drop_orphan_tool_messages,
-    _ensure_encrypted_content_include,
-    _extract_cache_creation_tokens,
-    _extract_cache_tokens,
-    _extract_text,
-    _json_dumps,
-    _json_dumps_str,
-    _json_loads,
-    _local_signature,
-    _relay_responses_optional_fields,
-    _relay_responses_storage_fields,
-    _responses_sse_to_chat_deltas,
-    _responses_to_anthropic_response,
-    _responses_to_chat_response,
-    _sanitize_native_responses_request,
-    _sorted_chat_tools,
-    responses_stream_events,
-    responses_stream_sse,
-    restore_chat_response_tool_names,
-    sanitize_chat_tool_names,
-    anthropic_input_tokens,
-    anthropic_to_openai,
-    anthropic_to_openai_response,
-    anthropic_to_openai_responses,
-    openai_chat_to_responses,
-    openai_responses_to_anthropic,
-    openai_to_anthropic,
-    openai_to_anthropic_request,
-    restore_tool_name,
-    strip_synthetic_thinking,
+from app.protocol import (  # noqa: E402
+    mapping as _mapping_facade,  # facade injection dynamique (globals()[_name]) : invisible pour mypy
 )
+
+THINKING_MODELS = _mapping_facade.THINKING_MODELS  # type: ignore[attr-defined]  # noqa: E402
+ResponsesSseState = _mapping_facade.ResponsesSseState  # type: ignore[attr-defined]  # noqa: E402
+_HAS_SYNTHETIC_REASONING_KEY = _mapping_facade._HAS_SYNTHETIC_REASONING_KEY  # type: ignore[attr-defined]  # noqa: E402
+_TOOL_NAME_MAP_KEY = _mapping_facade._TOOL_NAME_MAP_KEY  # type: ignore[attr-defined]  # noqa: E402
+_anthropic_to_responses_request = _mapping_facade._anthropic_to_responses_request  # type: ignore[attr-defined]  # noqa: E402
+_chat_to_responses_request = _mapping_facade._chat_to_responses_request  # type: ignore[attr-defined]  # noqa: E402
+_drop_orphan_responses_input = _mapping_facade._drop_orphan_responses_input  # type: ignore[attr-defined]  # noqa: E402
+_drop_orphan_tool_messages = _mapping_facade._drop_orphan_tool_messages  # type: ignore[attr-defined]  # noqa: E402
+_ensure_encrypted_content_include = _mapping_facade._ensure_encrypted_content_include  # type: ignore[attr-defined]  # noqa: E402
+_extract_cache_creation_tokens = _mapping_facade._extract_cache_creation_tokens  # type: ignore[attr-defined]  # noqa: E402
+_extract_cache_tokens = _mapping_facade._extract_cache_tokens  # type: ignore[attr-defined]  # noqa: E402
+_extract_text = _mapping_facade._extract_text  # type: ignore[attr-defined]  # noqa: E402
+_local_signature = _mapping_facade._local_signature  # type: ignore[attr-defined]  # noqa: E402
+_relay_responses_optional_fields = _mapping_facade._relay_responses_optional_fields  # type: ignore[attr-defined]  # noqa: E402
+_relay_responses_storage_fields = _mapping_facade._relay_responses_storage_fields  # type: ignore[attr-defined]  # noqa: E402
+_responses_sse_to_chat_deltas = _mapping_facade._responses_sse_to_chat_deltas  # type: ignore[attr-defined]  # noqa: E402
+_responses_to_anthropic_response = _mapping_facade._responses_to_anthropic_response  # type: ignore[attr-defined]  # noqa: E402
+_responses_to_chat_response = _mapping_facade._responses_to_chat_response  # type: ignore[attr-defined]  # noqa: E402
+_sanitize_native_responses_request = _mapping_facade._sanitize_native_responses_request  # type: ignore[attr-defined]  # noqa: E402
+_sorted_chat_tools = _mapping_facade._sorted_chat_tools  # type: ignore[attr-defined]  # noqa: E402
+responses_stream_events = _mapping_facade.responses_stream_events  # type: ignore[attr-defined]  # noqa: E402
+responses_stream_sse = _mapping_facade.responses_stream_sse  # type: ignore[attr-defined]  # noqa: E402
+restore_chat_response_tool_names = _mapping_facade.restore_chat_response_tool_names  # type: ignore[attr-defined]  # noqa: E402
+sanitize_chat_tool_names = _mapping_facade.sanitize_chat_tool_names  # type: ignore[attr-defined]  # noqa: E402
+anthropic_input_tokens = _mapping_facade.anthropic_input_tokens  # type: ignore[attr-defined]  # noqa: E402
+anthropic_to_openai = _mapping_facade.anthropic_to_openai  # type: ignore[attr-defined]  # noqa: E402
+anthropic_to_openai_response = _mapping_facade.anthropic_to_openai_response  # type: ignore[attr-defined]  # noqa: E402
+anthropic_to_openai_responses = _mapping_facade.anthropic_to_openai_responses  # type: ignore[attr-defined]  # noqa: E402
+openai_chat_to_responses = _mapping_facade.openai_chat_to_responses  # type: ignore[attr-defined]  # noqa: E402
+openai_responses_to_anthropic = _mapping_facade.openai_responses_to_anthropic  # type: ignore[attr-defined]  # noqa: E402
+openai_to_anthropic = _mapping_facade.openai_to_anthropic  # type: ignore[attr-defined]  # noqa: E402
+openai_to_anthropic_request = _mapping_facade.openai_to_anthropic_request  # type: ignore[attr-defined]  # noqa: E402
+restore_tool_name = _mapping_facade.restore_tool_name  # type: ignore[attr-defined]  # noqa: E402
+strip_synthetic_thinking = _mapping_facade.strip_synthetic_thinking  # type: ignore[attr-defined]  # noqa: E402
 
 from app.protocol.tool_aliases import (  # noqa: E402,I001  # re-export after function defs for compat
     adapt_chat_completion,
@@ -21430,7 +21432,9 @@ async def messages(request: Request):
                         # variable locale non liée dans les autres branches
                         # (`UnboundLocalError` mesuré en suite). L'alias préserve
                         # le global ; l'ignore typage couvre le repli `None`.
-                        from app.protocol.mapping import _extract_cache_tokens as _hit_cache_fn
+                        from app.protocol.mapping import (  # type: ignore[attr-defined]  # noqa: I001
+                            _extract_cache_tokens as _hit_cache_fn,  # type: ignore[attr-defined]  # noqa: I001
+                        )
                     except Exception:
                         _hit_cache_fn = None  # type: ignore[assignment]
                     if _hit_cache_fn is not None:
@@ -25201,7 +25205,7 @@ def _reconcile_free_ledger_once(db_path: str) -> int:
     except Exception:
         return 0
     pool = getattr(_ss, "free_ip_pool", None)
-    ledger = pool._get_ledger() if hasattr(pool, "_get_ledger") else None
+    ledger = pool._get_ledger() if pool is not None and hasattr(pool, "_get_ledger") else None
     managers = list(getattr(_ss, "vpn_managers", None) or [])
     if ledger is None or not managers:
         return 0
@@ -25307,7 +25311,7 @@ async def _station_egress_probe_loop() -> None:
             )
             by_sid = {int(getattr(m, "_station", -1)): m for m in targets}
             for res in results:
-                if isinstance(res, Exception):
+                if isinstance(res, BaseException):
                     continue
                 sid = int(res.get("station", -1))
                 mgr = by_sid.get(sid)
@@ -25525,7 +25529,7 @@ async def health(detail: str = "lite"):
     _debug(f"  [health] key pauses: {len(key_pause_status)} active, status={status}")
 
     _debug(f"  [health] overall status={status}")
-    payload = {
+    payload: dict = {
         "status": status,
         "status_reasons": status_reasons,
         "db": "ok" if db_ok else "busy",
@@ -27557,7 +27561,7 @@ def _effective_model_limits(model_id: str, tier: dict | None, own_limit: dict) -
         from config.limits import context_limit as _ctx
         from config.limits import output_limit as _out
     except Exception:
-        _ctx = _out = None
+        _ctx = _out = None  # type: ignore[assignment]
     if not own_in and callable(_ctx):
         own_in = _ctx(model_id)
     if not own_out and callable(_out):
@@ -27566,9 +27570,9 @@ def _effective_model_limits(model_id: str, tier: dict | None, own_limit: dict) -
     if target and target != model_id and bool((tier or {}).get("free_first")):
         _entry = _live_model_entry(target) or {}
         _meta = _entry.get("metadata") if isinstance(_entry.get("metadata"), dict) else {}
-        _limit = _meta.get("limit") if isinstance(_meta.get("limit"), dict) else {}
-        free_in = _limit.get("input") or _limit.get("context")
-        free_out = _limit.get("output")
+        _limit = (_meta or {}).get("limit") if isinstance((_meta or {}).get("limit"), dict) else {}
+        free_in = (_limit or {}).get("input") or (_limit or {}).get("context")  # type: ignore[union-attr]
+        free_out = (_limit or {}).get("output")  # type: ignore[union-attr]
         if not free_in and callable(_ctx):
             free_in = _ctx(target)
         if not free_out and callable(_out):
@@ -27826,7 +27830,7 @@ async def chat_completions(request: Request):
     try:
         from free.official_cli import enabled as _oc_enabled
     except Exception:
-        _oc_enabled = None
+        _oc_enabled = None  # type: ignore[assignment]
     if _oc_enabled is not None and _oc_enabled():
         _oc_original = str(original_model or "").strip()
         _oc_target = None
@@ -33435,7 +33439,7 @@ async def responses(request: Request):
     # produce the structured 500 (falsifiability).
     if not callable(getattr(resp, "aiter_lines", None)):
         return _openai_error(500, "Upstream stream has no SSE interface")
-    from app.protocol.mapping import ResponsesStreamEmitter as _RSE
+    from app.protocol.mapping import ResponsesStreamEmitter as _RSE  # type: ignore[attr-defined]
 
     async def _chat_stream_to_responses():
         _em = _RSE(original_model)

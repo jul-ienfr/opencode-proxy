@@ -93,7 +93,7 @@ def load_yaml_config() -> dict:
     """Load config.yaml as the primary configuration source."""
     global _yaml_data, _config_yaml_mtime
     try:
-        import yaml
+        import yaml  # type: ignore[import-untyped]
     except ImportError:
         logger.warning("[config] pyyaml not installed — falling back to .env only")
         _yaml_data = {}
@@ -295,7 +295,7 @@ def save_yaml_config():
     """Write current config back to config.yaml (atomic tmp+fsync+replace)."""
     global _yaml_data
     try:
-        import yaml
+        import yaml  # type: ignore[import-untyped]
     except ImportError:
         return
     # [plan v10 §14.0.2 v10 — anti-écrasement] Un process démarré AVANT
@@ -733,7 +733,7 @@ def get_server_compaction(key: str | None = None, default=None):
     if key == "buffer":
         v = cfg[key]
         try:
-            value = int(v)
+            value = int(v)  # type: ignore[arg-type]
         except (TypeError, ValueError):
             return default
         return value if value >= 0 else default
@@ -1341,7 +1341,7 @@ for _model_id, _model_data in _models_cfg.items():
             "endpoint": _endpoint,
             "protocol": _proto,
             "api": get_model_api(_model_id, _model_data),
-            "capabilities": get_model_capabilities(_model_id, _model_data),
+            "capabilities": get_model_capabilities(_model_id, _model_data),  # type: ignore[dict-item]
         }
 
 # ── [ALIGNEMENT 2026-10-20] Modèles free vérifiés en direct ─────────────────
@@ -1485,7 +1485,7 @@ for _model_id, _spec in _load_exposed_free_models().items():
         "endpoint": API_BASE_FREE,
         "protocol": "openai",
         "api": "chat",
-        "capabilities": get_model_capabilities(_model_id, {"protocol": "openai"}),
+        "capabilities": get_model_capabilities(_model_id, {"protocol": "openai"}),  # type: ignore[dict-item]
         "source": "free_verified",
     }
     _EXPOSED_VERIFIED_IDS.add(_model_id)
@@ -2204,7 +2204,7 @@ def refresh_live_models_sync(force_catalog: bool = False) -> dict[str, Any]:
             # on les fusionne avec la même source que les entrées config.
             for mid in list(apply_result.get("added") or ()) + list(apply_result.get("migrated") or ()):
                 try:
-                    MODELS[mid]["capabilities"] = get_model_capabilities(mid, MODELS[mid])
+                    MODELS[mid]["capabilities"] = get_model_capabilities(mid, MODELS[mid])  # type: ignore[assignment]
                 except Exception:
                     pass
         _probe_new = globals().get("_FREE_PROBE_NEW")
@@ -2572,7 +2572,7 @@ def maybe_reload_custom_routes():
             # ── yaml_data -> IP_ROTATION -> GEO (atomic) ──
             if cfg_changed:
                 try:
-                    import yaml as _yaml
+                    import yaml as _yaml  # type: ignore[import-untyped]
 
                     with open(CONFIG_PATH, encoding="utf-8") as f:
                         new_yaml = _yaml.safe_load(f) or {}

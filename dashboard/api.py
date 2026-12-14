@@ -206,7 +206,7 @@ _host_for_warning = "0.0.0.0"
 try:
     _host_for_warning = (os.getenv("OPENCODE_HOST", "") or "").strip()
     if not _host_for_warning:
-        import yaml as _yaml_warn
+        import yaml as _yaml_warn  # type: ignore[import-untyped]
 
         try:
             with open(

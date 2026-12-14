@@ -28,77 +28,82 @@ from typing import Any as Any  # noqa: F401
 
 import orjson as _orjson  # noqa: F401
 
-from app.protocol.mapping import _HAS_SYNTHETIC_REASONING_KEY as _HAS_SYNTHETIC_REASONING_KEY
-from app.protocol.mapping import _IS_LOCAL_SIG_CACHE_MAX as _IS_LOCAL_SIG_CACHE_MAX
-from app.protocol.mapping import _JSON_LIB as _JSON_LIB
-from app.protocol.mapping import _P_CLASS_BMP as _P_CLASS_BMP
-from app.protocol.mapping import _REDACTED_THINKING_CACHE_MAX as _REDACTED_THINKING_CACHE_MAX
-from app.protocol.mapping import _SCHEMA_PROFILES as _SCHEMA_PROFILES
-from app.protocol.mapping import _TOOL_NAME_MAP_KEY as _TOOL_NAME_MAP_KEY
-from app.protocol.mapping import _TOOL_NAME_RE as _TOOL_NAME_RE
-from app.protocol.mapping import CACHE_REWRITE_MODELS as CACHE_REWRITE_MODELS
-from app.protocol.mapping import THINKING_MODELS as THINKING_MODELS
-from app.protocol.mapping import TOOL_NAME_MAX_LEN as TOOL_NAME_MAX_LEN
-from app.protocol.mapping import ResponsesSseState as ResponsesSseState
-from app.protocol.mapping import _anthropic_cache as _anthropic_cache
-from app.protocol.mapping import _anthropic_cache_key as _anthropic_cache_key
-from app.protocol.mapping import _anthropic_cache_max as _anthropic_cache_max
-from app.protocol.mapping import _anthropic_to_responses_request as _anthropic_to_responses_request
-from app.protocol.mapping import _cfg_settings as _cfg_settings
-from app.protocol.mapping import _chat_to_responses_request as _chat_to_responses_request
-from app.protocol.mapping import _conversion_epoch as _conversion_epoch
-from app.protocol.mapping import _conversion_hits as _conversion_hits
-from app.protocol.mapping import _conversion_misses as _conversion_misses
-from app.protocol.mapping import _drop_orphan_responses_input as _drop_orphan_responses_input
-from app.protocol.mapping import _drop_orphan_tool_messages as _drop_orphan_tool_messages
-from app.protocol.mapping import _effort_to_reasoning as _effort_to_reasoning
-from app.protocol.mapping import _encoding as _encoding
-from app.protocol.mapping import _extract_cache_creation_tokens as _extract_cache_creation_tokens
-from app.protocol.mapping import _extract_cache_tokens as _extract_cache_tokens
-from app.protocol.mapping import _extract_text as _extract_text
-from app.protocol.mapping import _find_split_point as _find_split_point
-from app.protocol.mapping import _inverse_tool_name_lookup as _inverse_tool_name_lookup
-from app.protocol.mapping import _is_local_sig_cache as _is_local_sig_cache
-from app.protocol.mapping import _is_local_signature as _is_local_signature
-from app.protocol.mapping import _json_dumps as _json_dumps
-from app.protocol.mapping import _json_dumps_str as _json_dumps_str
-from app.protocol.mapping import _json_loads as _json_loads
-from app.protocol.mapping import _local_signature as _local_signature
-from app.protocol.mapping import _looks_encrypted_reasoning as _looks_encrypted_reasoning
-from app.protocol.mapping import _normalize_tool_schema as _normalize_tool_schema
-from app.protocol.mapping import _orig_anthropic_to_openai as _orig_anthropic_to_openai
-from app.protocol.mapping import _reasoning_seen_ids as _reasoning_seen_ids
-from app.protocol.mapping import _redacted_thinking_cache as _redacted_thinking_cache
-from app.protocol.mapping import _register_defensive_short as _register_defensive_short
-from app.protocol.mapping import _remap_responses_history_names as _remap_responses_history_names
-from app.protocol.mapping import _remap_responses_tool_choice as _remap_responses_tool_choice
-from app.protocol.mapping import _resolve_schema_profile as _resolve_schema_profile
-from app.protocol.mapping import _responses_sse_to_chat_deltas as _responses_sse_to_chat_deltas
-from app.protocol.mapping import _responses_to_anthropic_response as _responses_to_anthropic_response
-from app.protocol.mapping import _responses_to_chat_response as _responses_to_chat_response
-from app.protocol.mapping import _responses_tool_cache as _responses_tool_cache
-from app.protocol.mapping import _responses_tool_index_map as _responses_tool_index_map
-from app.protocol.mapping import _restructure_for_cache as _restructure_for_cache
-from app.protocol.mapping import _rewrite_unicode_properties as _rewrite_unicode_properties
-from app.protocol.mapping import _sanitize_native_responses_request as _sanitize_native_responses_request
-from app.protocol.mapping import _short_tool_name as _short_tool_name
-from app.protocol.mapping import _strip_billing_header as _strip_billing_header
-from app.protocol.mapping import _thinking_cfg as _thinking_cfg
-from app.protocol.mapping import anthropic_to_openai as anthropic_to_openai
-from app.protocol.mapping import anthropic_to_openai_response as anthropic_to_openai_response
-from app.protocol.mapping import anthropic_to_openai_responses as anthropic_to_openai_responses
-from app.protocol.mapping import conversion_cache_stats as conversion_cache_stats
-from app.protocol.mapping import openai_chat_to_responses as openai_chat_to_responses
-from app.protocol.mapping import openai_responses_to_anthropic as openai_responses_to_anthropic
-from app.protocol.mapping import openai_to_anthropic as openai_to_anthropic
-from app.protocol.mapping import openai_to_anthropic_request as openai_to_anthropic_request
-from app.protocol.mapping import restore_tool_name as restore_tool_name
-from app.protocol.mapping import sanitize_tool_names as sanitize_tool_names
-from app.protocol.mapping import strip_synthetic_thinking as strip_synthetic_thinking
-from config import CACHE_MIN_PROMPT_SIZE as CACHE_MIN_PROMPT_SIZE  # noqa: F401
-from config import yaml_get as yaml_get  # noqa: F401
-from dashboard.display import debug as _debug  # noqa: F401
-from dashboard.display import log as _log  # noqa: F401
+from app.protocol import (
+    mapping as _mapping_facade,  # facade a injection dynamique (globals()[_name]) : invisible pour mypy
+)
+
+_HAS_SYNTHETIC_REASONING_KEY = _mapping_facade._HAS_SYNTHETIC_REASONING_KEY  # type: ignore[attr-defined]
+_IS_LOCAL_SIG_CACHE_MAX = _mapping_facade._IS_LOCAL_SIG_CACHE_MAX  # type: ignore[attr-defined]
+_JSON_LIB = _mapping_facade._JSON_LIB  # type: ignore[attr-defined]
+_P_CLASS_BMP = _mapping_facade._P_CLASS_BMP  # type: ignore[attr-defined]
+_REDACTED_THINKING_CACHE_MAX = _mapping_facade._REDACTED_THINKING_CACHE_MAX  # type: ignore[attr-defined]
+_SCHEMA_PROFILES = _mapping_facade._SCHEMA_PROFILES  # type: ignore[attr-defined]
+_TOOL_NAME_MAP_KEY = _mapping_facade._TOOL_NAME_MAP_KEY  # type: ignore[attr-defined]
+_TOOL_NAME_RE = _mapping_facade._TOOL_NAME_RE  # type: ignore[attr-defined]
+CACHE_REWRITE_MODELS = _mapping_facade.CACHE_REWRITE_MODELS  # type: ignore[attr-defined]
+THINKING_MODELS = _mapping_facade.THINKING_MODELS  # type: ignore[attr-defined]
+TOOL_NAME_MAX_LEN = _mapping_facade.TOOL_NAME_MAX_LEN  # type: ignore[attr-defined]
+ResponsesSseState = _mapping_facade.ResponsesSseState  # type: ignore[attr-defined]
+_anthropic_cache = _mapping_facade._anthropic_cache  # type: ignore[attr-defined]
+_anthropic_cache_key = _mapping_facade._anthropic_cache_key  # type: ignore[attr-defined]
+_anthropic_cache_max = _mapping_facade._anthropic_cache_max  # type: ignore[attr-defined]
+_anthropic_to_responses_request = _mapping_facade._anthropic_to_responses_request  # type: ignore[attr-defined]
+_cfg_settings = _mapping_facade._cfg_settings  # type: ignore[attr-defined]
+_chat_to_responses_request = _mapping_facade._chat_to_responses_request  # type: ignore[attr-defined]
+_conversion_epoch = _mapping_facade._conversion_epoch  # type: ignore[attr-defined]
+_conversion_hits = _mapping_facade._conversion_hits  # type: ignore[attr-defined]
+_conversion_misses = _mapping_facade._conversion_misses  # type: ignore[attr-defined]
+_drop_orphan_responses_input = _mapping_facade._drop_orphan_responses_input  # type: ignore[attr-defined]
+_drop_orphan_tool_messages = _mapping_facade._drop_orphan_tool_messages  # type: ignore[attr-defined]
+_effort_to_reasoning = _mapping_facade._effort_to_reasoning  # type: ignore[attr-defined]
+_encoding = _mapping_facade._encoding  # type: ignore[attr-defined]
+_extract_cache_creation_tokens = _mapping_facade._extract_cache_creation_tokens  # type: ignore[attr-defined]
+_extract_cache_tokens = _mapping_facade._extract_cache_tokens  # type: ignore[attr-defined]
+_extract_text = _mapping_facade._extract_text  # type: ignore[attr-defined]
+_find_split_point = _mapping_facade._find_split_point  # type: ignore[attr-defined]
+_inverse_tool_name_lookup = _mapping_facade._inverse_tool_name_lookup  # type: ignore[attr-defined]
+_is_local_sig_cache = _mapping_facade._is_local_sig_cache  # type: ignore[attr-defined]
+_is_local_signature = _mapping_facade._is_local_signature  # type: ignore[attr-defined]
+_json_dumps = _mapping_facade._json_dumps  # type: ignore[attr-defined]
+_json_dumps_str = _mapping_facade._json_dumps_str  # type: ignore[attr-defined]
+_json_loads = _mapping_facade._json_loads  # type: ignore[attr-defined]
+_local_signature = _mapping_facade._local_signature  # type: ignore[attr-defined]
+_looks_encrypted_reasoning = _mapping_facade._looks_encrypted_reasoning  # type: ignore[attr-defined]
+_normalize_tool_schema = _mapping_facade._normalize_tool_schema  # type: ignore[attr-defined]
+_orig_anthropic_to_openai = _mapping_facade._orig_anthropic_to_openai  # type: ignore[attr-defined]
+_reasoning_seen_ids = _mapping_facade._reasoning_seen_ids  # type: ignore[attr-defined]
+_redacted_thinking_cache = _mapping_facade._redacted_thinking_cache  # type: ignore[attr-defined]
+_register_defensive_short = _mapping_facade._register_defensive_short  # type: ignore[attr-defined]
+_remap_responses_history_names = _mapping_facade._remap_responses_history_names  # type: ignore[attr-defined]
+_remap_responses_tool_choice = _mapping_facade._remap_responses_tool_choice  # type: ignore[attr-defined]
+_resolve_schema_profile = _mapping_facade._resolve_schema_profile  # type: ignore[attr-defined]
+_responses_sse_to_chat_deltas = _mapping_facade._responses_sse_to_chat_deltas  # type: ignore[attr-defined]
+_responses_to_anthropic_response = _mapping_facade._responses_to_anthropic_response  # type: ignore[attr-defined]
+_responses_to_chat_response = _mapping_facade._responses_to_chat_response  # type: ignore[attr-defined]
+_responses_tool_cache = _mapping_facade._responses_tool_cache  # type: ignore[attr-defined]
+_responses_tool_index_map = _mapping_facade._responses_tool_index_map  # type: ignore[attr-defined]
+_restructure_for_cache = _mapping_facade._restructure_for_cache  # type: ignore[attr-defined]
+_rewrite_unicode_properties = _mapping_facade._rewrite_unicode_properties  # type: ignore[attr-defined]
+_sanitize_native_responses_request = _mapping_facade._sanitize_native_responses_request  # type: ignore[attr-defined]
+_short_tool_name = _mapping_facade._short_tool_name  # type: ignore[attr-defined]
+_strip_billing_header = _mapping_facade._strip_billing_header  # type: ignore[attr-defined]
+_thinking_cfg = _mapping_facade._thinking_cfg  # type: ignore[attr-defined]
+anthropic_to_openai = _mapping_facade.anthropic_to_openai  # type: ignore[attr-defined]
+anthropic_to_openai_response = _mapping_facade.anthropic_to_openai_response  # type: ignore[attr-defined]
+anthropic_to_openai_responses = _mapping_facade.anthropic_to_openai_responses  # type: ignore[attr-defined]
+conversion_cache_stats = _mapping_facade.conversion_cache_stats  # type: ignore[attr-defined]
+openai_chat_to_responses = _mapping_facade.openai_chat_to_responses  # type: ignore[attr-defined]
+openai_responses_to_anthropic = _mapping_facade.openai_responses_to_anthropic  # type: ignore[attr-defined]
+openai_to_anthropic = _mapping_facade.openai_to_anthropic  # type: ignore[attr-defined]
+openai_to_anthropic_request = _mapping_facade.openai_to_anthropic_request  # type: ignore[attr-defined]
+restore_tool_name = _mapping_facade.restore_tool_name  # type: ignore[attr-defined]
+sanitize_tool_names = _mapping_facade.sanitize_tool_names  # type: ignore[attr-defined]
+strip_synthetic_thinking = _mapping_facade.strip_synthetic_thinking  # type: ignore[attr-defined]
+
+from config import CACHE_MIN_PROMPT_SIZE as CACHE_MIN_PROMPT_SIZE  # noqa: E402,F401
+from config import yaml_get as yaml_get  # noqa: E402,F401
+from dashboard.display import debug as _debug  # noqa: E402,F401
+from dashboard.display import log as _log  # noqa: E402,F401
 
 __all__ = [
     "CACHE_REWRITE_MODELS",
