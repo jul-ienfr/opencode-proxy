@@ -560,7 +560,7 @@ routé** transforme une machine datacenter en des centaines de buckets.
 3. Vérifier :
    ```bash
    curl -s http://127.0.0.1:8080/healthz | jq .warp
-   curl -s http://127.0.0.1:8080/v1/models -H 'Authorization: Bearer local-test-key'
+   curl -s http://127.0.0.1:8080/v1/models -H 'Authorization: Bearer '"$PREUVE_NON_SECRETE"
    ```
 4. Brancher le proxy : soit les clients pointent directement sur
    `http://<vps>:8080/v1`, soit la jambe free du proxy utilise ce gateway comme

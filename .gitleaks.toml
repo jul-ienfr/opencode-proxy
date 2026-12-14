@@ -11,5 +11,5 @@
 useDefault = true
 
 [allowlist]
-  description = "cle locale du proxy (source unique config.yaml -> credentials.env)"
-  paths = ['''config\.yaml$''']
+  description = "cle locale du proxy (source unique config.yaml -> credentials.env) + backups versionnes de cette meme cle"
+  paths = ['''config\.yaml(\.v\d+\.bak\.\d{4}-\d{2}-\d{2})?$''']

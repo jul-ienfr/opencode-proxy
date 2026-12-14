@@ -13,7 +13,7 @@
 # Token source: dashboard my.nordaccount.com or `nordvpn token`.
 # Exchange (verified against live API 18/08 — auth is basic with the
 # literal username "token", NOT the token as username):
-#   curl -s -u "token:<TOKEN>" "https://api.nordvpn.com/v1/users/services/credentials"
+#   curl -s -u "token:""$TOKEN" "https://api.nordvpn.com/v1/users/services/credentials"  # placeholder, remplacé au runtime
 #   → {"nordlynx_private_key": "<base64>"}
 #
 # Writes vpn_configs/wireguard.env (gitignored, chmod 600, same regime
