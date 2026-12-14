@@ -30,7 +30,7 @@ from .transport_health import refresh_transport_health
 #: concurrents sur une base neuve se disputaient le verrou exclusif.
 _INIT_LOCK = threading.Lock()
 
-from .schema import SCHEMA_SQL
+from .schema import SCHEMA_SQL  # noqa: E402
 
 
 def _candidate_from_row(row: sqlite3.Row) -> Candidate:

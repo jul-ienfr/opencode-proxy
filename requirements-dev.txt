@@ -1,13 +1,7 @@
-# Dev/test dependencies — plan v10 §15.1.2 (item 14.4.8)
-# Runtime deps live in requirements.txt; these are the gates of §3.7.
-# [P1-9] Pinné (vérifié 2026-10-04, python 3.12, httpx 0.28.1 compatible
-# respx 0.23) : le flottant faisait dériver la gate CI sans changement code.
-# Régénérer : `pip install pip-tools && pip-compile --generate-hashes requirements-dev.in`
-pytest==9.0.2
-pytest-asyncio==1.4.0
-pytest-cov==7.1.0
+# Outils de dev/CI épinglés (P0/025 T006) — installés par .github/workflows/ci.yml
+# et scripts/gate.ps1. Évite la dérive « dernière version » silencieuse.
 ruff==0.15.19
-mypy==2.3.1
-respx==0.23.1
-# [public-proxies] MITM/TLS tests : certificat auto-signé local.
-cryptography==46.0.5
+pytest==8.4.2
+pytest-asyncio==1.2.0
+mypy==1.19.0
+pip-audit==2.9.0

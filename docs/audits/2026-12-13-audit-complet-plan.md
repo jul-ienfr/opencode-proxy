@@ -141,7 +141,7 @@ chemin **station** est celui de prod ; `control_plane.mode: active`,
 | Rattrapage des lignes parquées au chargement | Partiel | sqlite uniquement, et remplace le vrai `last_ok_at` par `now` (`:674-683`) — « dernier 200 » fictif au boot |
 | Bascule VPN bornée | Partiel | Retry borné ×3 conforme ; mais POST `wait=true` : timeout HTTP = wait + 135 s rejoué ×3 (`free/control_plane/client.py:454-457,488`) → pas de deadline globale 60 s (pire cas ≈ 3 × 195 s) |
 | Ports de contrôle 8001-8006 | Partiel — **fragile** | Absents du compose principal (8000 non publié, `docker-compose.yml:273-274`) ; présents uniquement dans les 6 overlays `deploy/compose/` (image fork `gluetun-016:local`, `pull_policy: never`). Le runtime les applique via `vpn/compose_layout.py` + `vpn/manager.py:6638`, et les conteneurs live les ont bien (vérifié `docker port`). Mais un `docker compose up` nu sur le compose principal = image upstream **sans `/v1/vpn/switch`** ; stations 7-10 : aucun overlay |
-| DNS échelle fail-open | **Non-conforme — 3 configs contradictoires** | Compose principal force `doh/cloudflare` (`docker-compose.yml:76-78`) alors que son propre commentaire dit DoH mort (`:71-75`) ; overlay control-plane force `dot` ; overlay dns-chain force `plain`. L'échelle `DNS_LADDER=doh,dot,plain` + `DNS_FAIL_CLOSED=false` + plain NordVPN est bien posée dans les overlays — mais le type legacy forcé coexiste, et la priorité (ladder vs type) dépend du fork hors dépôt, invérifiable ici. Conteneurs live : `DNS_LADDER` présent, `HEALTH_RESTART_VPN=off` présent |
+| DNS échelle fail-open | **Partiel — priorité vérifiée dans le fork** | Compose principal force `doh` (`docker-compose.yml:76-78`) alors que son propre commentaire dit DoH mort (`:71-75`) ; overlays control-plane forcent `dot` + échelle `doh,dot,plain`, `DNS_FAIL_CLOSED=false` ; overlay dns-chain force `plain`. **Le fork est présent localement** (`gluetun/`, source Go complète, mais `/gluetun/` est dans `.git/info/exclude` : 0 fichier suivi, aucun `.gitmodules` — copie locale non versionnée) : `cmd/gluetun/main.go:393-398` active l'échelle seulement si `CONTROL_PLANE_ENABLED=true` **et** `DNS_LADDER` non vide ; `internal/dns/settings.go:121-126,79` installe le middleware échelle en **innermost** par-dessus le dialer legacy (construit d'abord `:48-79` selon `DNS_UPSTREAM_RESOLVER_TYPE`) ; `internal/dns/ladder_middleware.go:32-48` : échelle épuisée → `failClosed=false` retombe sur le legacy (`next.ServeDNS`), `failClosed=true` refuse (SERVFAIL). Donc en prod (`DNS_FAIL_CLOSED=false`) : **l'échelle prime, le type legacy ne sert qu'en dernier recours** — mais il reste invoqué à chaque épuisement, et le compose principal seul (sans overlay) n'active jamais l'échelle. Conteneurs live : `DNS_LADDER` présent, `HEALTH_RESTART_VPN=off` présent |
 | Healthcheck indépendant DNS | Partiel | `HEALTH_SMALL_CHECK_TYPE=icmp` + `600s` conformes ; mais cible nommée `HEALTH_ICMP_TARGET_IPS` (pas `HEALTH_TARGET_ADDRESSES`) et **`HEALTH_RESTART_VPN: "off"` présent** dans les overlays — choix documenté anti-boucle, mais il masque un tunnel muet au lieu de le guérir. Healthcheck Docker dépend du DNS (`wget http://api.ipify.org`) |
 | Routage découverte/probe | Partiel | Découverte + sonde bornées conformes (`config/discovery.py:746-923`) ; mais **gate absente/levée → promotion announce-only sans preuve** (`config/settings.py:1863-1869`) : modèles « free » 401/403 au premier appel réel |
 | Tier + fallback pool | Partiel | Classification explicite avec garde anti-faux-free conforme ; mais un seul 200 efface cooldown **et** historique (`free/pool/__init__.py:2428-2434`), et la couche pool peut bloquer 900 s une IP que le ledger libère à 120 s (`:2464-2466` vs `free/quota_ledger.py:468`) — deux horloges divergentes, churn de rotations |
@@ -156,8 +156,11 @@ chemin **station** est celui de prod ; `control_plane.mode: active`,
    restart ; seul le rattrapage heuristique évite le parcage à minuit, avec un
    « dernier 200 » fictif.
 3. **DNS à trois configurations contradictoires** — selon le fichier chargé, DoH
-   (mesuré mort), DoT ou plain ; si le type forcé l'emporte sur l'échelle, retour
-   du tunnel muet en boucle que `HEALTH_RESTART_VPN=off` masque.
+   (mesuré mort), DoT ou plain. Priorité vérifiée dans le fork (`gluetun/`,
+   présent mais non versionné) : avec `DNS_FAIL_CLOSED=false` l'échelle
+   `doh,dot,plain` prime et le type legacy n'est que le dernier recours
+   (`ladder_middleware.go:36-38`) ; sans overlay, l'échelle n'est jamais
+   active. Reste le risque tunnel muet masqué par `HEALTH_RESTART_VPN=off`.
 4. **Bascule VPN dépendante d'overlays manuels, sans deadline globale** — compose
    principal seul = pas de `/v1/vpn/switch` ; switch borné seulement par requête,
    pas globalement.
@@ -199,7 +202,7 @@ puis l'hygiène (P3). Chaque lot se termine par sa preuve ; pas de lot « big ba
 |---|---|---|
 | P1.1 | **Masquage fail-closed** : échec de `_free_mask_official_prompt` → ne jamais renvoyer le corps capture ; masquer aussi le retour anticipé « titre » (`opencode.py:8452-8455,8864-8865,8921-8923`) ; IP vide → refuser de router (ou identité jetable par requête) au lieu de retomber sur la station seule (`free/station_identity.py:784`) | Tests : corps jamais non masqué ; 2 IP d'une même station → project/trace/racine distincts même pendant le rafraîchissement d'IP ; `scripts/audit_ip_correlation.py` vert |
 | P1.2 | **Persister `last_ok_at` en sqlite** : colonne dans `quota_buckets` (`schema.sql:155-171`) + save/load (`free/quota_ledger.py:639-643,760-771`) ; le rattrapage au chargement utilise le vrai champ au lieu de `now` | Test restart : 200 → restart → 429 sans Retry-After < 5 min → cooldown 120 s (pas minuit) |
-| P1.3 | **Une seule config DNS** : supprimer `DNS_UPSTREAM_RESOLVER_TYPE` forcé des trois sources (garder l'échelle fail-open `doh,dot,plain` + plain NordVPN en dernier étage) ; trancher `HEALTH_RESTART_VPN` : soit on le retire (healthcheck icmp par IP + 600 s tenu), soit on documente pourquoi « off » reste et on ajoute un autre signal de tunnel muet ; aligner le healthcheck Docker sur des IP plutôt que `api.ipify.org` | `docker inspect` : aucun type legacy forcé, échelle active, 0 `ladder exhausted` sur 6 min, IP distinctes par station |
+| P1.3 | **Une seule config DNS + versionner le fork** : le fork est présent (`gluetun/`) mais exclu du dépôt (`.git/info/exclude:/gluetun/`) — le versionner (sous-module ou dépôt lié) ou documenter sa livraison, sinon un clone frais ne reproduit ni `/v1/vpn/switch` ni l'échelle. Supprimer `DNS_UPSTREAM_RESOLVER_TYPE` forcé des trois sources (garder l'échelle fail-open `doh,dot,plain` + plain NordVPN en dernier étage ; le type legacy ne doit plus être qu'un filet documenté, voir `ladder_middleware.go:36-38`) ; trancher `HEALTH_RESTART_VPN` : soit on le retire (healthcheck icmp par IP + 600 s tenu), soit on documente pourquoi « off » reste et on ajoute un autre signal de tunnel muet ; aligner le healthcheck Docker sur des IP plutôt que `api.ipify.org` | `docker inspect` : aucun type legacy forcé, échelle active, 0 `ladder exhausted` sur 6 min, IP distinctes par station ; `git ls-files gluetun` non vide ou `.gitmodules` présent |
 | P1.4 | **Bascule bornée globalement** : deadline totale côté client free/control_plane (pas seulement par requête : `client.py:454-457,488`) ; rendre les overlays control-plane obligatoires — soit dans le compose principal, soit avec un garde-fou au boot qui refuse de démarrer sans image fork/ports publiés | Un switch ne dépasse jamais la borne totale ; station sans overlay = erreur explicite au boot, pas échec silencieux |
 | P1.5 | **Unifier les horloges de blocage** : la couche pool ne doit pas bloquer au-delà du verdict du ledger (900 s vs 120 s) ; un seul 200 n'efface pas tout l'historique modèle (confirmation en 2 temps) | Tests : IP libérée par le ledger = routable partout ; 429 global confirmé sur ≥2 IP avant cooldown modèle |
 | P1.6 | **Routage** : promotion announce-only supprimée ou marquée `unproven` non routable tant que la sonde n'a pas parlé (`config/settings.py:1863-1869`) ; activer `stations.quality.enabled` après mesure (sondes légères, pas d'inférence) ; dimensionner la flotte WARP sur les IPv6 distinctes (l'IPv4 NAT partagée = 1 seul bucket) | `/api/free-models` : 0 modèle `served` non prouvé ; capacité affichée = buckets réels |
@@ -254,8 +257,13 @@ baisse ; plus aucun import prod d'`opencode` hors façade.
   IP candidate, jamais sur une IP qui sert). Les preuves ci-dessus sont : statut
   API (`tunnel_up_full`, `client_usable` en attente de preuve client),
   egress IP distincts, corrélation stations, logs healthcheck 6 min.
-- Le fork Gluetun vit hors dépôt (`gluetun-016:local`) : la priorité réelle
-  échelle DNS vs type legacy forcé n'a pas pu être lue dans le code source du fork.
+- Le fork Gluetun est **présent localement** (`gluetun/`, source Go complète,
+  image `gluetun-016:local` construite le 2026-12-13) mais **non versionné**
+  (`/gluetun/` dans `.git/info/exclude`, 0 fichier suivi, pas de `.gitmodules`) :
+  la priorité échelle vs type legacy a pu être lue dans le code (voir §6), mais
+  rien ne garantit que ce dossier local = le code de l'image déployée, ni qu'un
+  clone frais reproduise le fork. À versionner ou à documenter comme livrable
+  séparé (voir P1.3).
 - La ligne de totaux pytest est tronquée dans le log (encodage UTF-16 de
   PowerShell) : le nombre de passed/skipped est estimé (~10 300 items collectés),
   le nombre de FAILED (69) est exact.

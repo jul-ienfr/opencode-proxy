@@ -46,7 +46,9 @@ def test_pool_verdict_separates_dispatch_and_recent_proof(monkeypatch):
     st = station()
     monkeypatch.setattr(evidence.time, "time", lambda: 110)
     pool = SimpleNamespace(station_usable=lambda st, model: True, _non_routable_reason=lambda st, model: "quota=daily-bucket-exhausted")
-    verdict = lambda: FreeIPPool.client_station_verdict(pool, st, MODEL)
+
+    def verdict():
+        return FreeIPPool.client_station_verdict(pool, st, MODEL)
     assert verdict() == {
         "model": MODEL,
         "routable": True,

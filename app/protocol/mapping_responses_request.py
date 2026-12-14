@@ -22,7 +22,6 @@ from .mapping_io import (
     _effort_to_reasoning,
     _normalize_tool_schema,
     _resolve_schema_profile,
-    _set_output_token_limit,
     _tool_id_or_stable,
     anthropic_usage_from_openai,
 )
@@ -35,7 +34,6 @@ from .mapping_relay import (
     _relay_responses_storage_fields,
     _remap_responses_history_names,
     _remap_responses_tool_choice,
-    _relay_anthropic_optional_fields,
     _sanitize_native_responses_request,
     _strip_responses_item_ids,
 )
@@ -48,8 +46,7 @@ def _anthropic_to_openai(body: dict, model: str):
     return anthropic_to_openai(body, model)
 
 
-from dashboard.display import debug as _debug
-
+from dashboard.display import debug as _debug  # noqa: E402
 
 _cfg_settings: Any
 try:

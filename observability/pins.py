@@ -11,8 +11,8 @@ from __future__ import annotations
 import os
 import sqlite3
 import time
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Mapping
 
 __all__ = [
     "MAX_STATION",
@@ -32,16 +32,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DB = os.path.join(ROOT, "logs", "registry.db")
 DEFAULT_ENV = os.path.join(ROOT, ".env")
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS pins (
-    station     INTEGER PRIMARY KEY,
-    hostname    TEXT NOT NULL DEFAULT '',
-    country     TEXT NOT NULL DEFAULT '',
-    egress_ip   TEXT NOT NULL DEFAULT '',
-    source      TEXT NOT NULL DEFAULT '',
-    updated_at  REAL NOT NULL
-)
-"""
+# [P0/025 T003] DDL canonique unique : free.sql_schemas (INV-1). Ce module
+# n'exécute que la constante importée — il ne redéclare plus `pins`.
+from free.sql_schemas import PINS_SCHEMA as _SCHEMA  # noqa: E402
 
 
 def _connect(db_path: str) -> sqlite3.Connection:
@@ -52,7 +45,9 @@ def _connect(db_path: str) -> sqlite3.Connection:
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    conn.execute(_SCHEMA)
+    # executescript : le DDL canonique contient la table + son index
+    # (2 statements — conn.execute n'en accepterait qu'un).
+    conn.executescript(_SCHEMA)
 
 
 def set_pin(

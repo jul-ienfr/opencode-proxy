@@ -1,4 +1,6 @@
-import sqlite3, time, json
+import datetime
+import sqlite3
+import time
 
 DB = 'logs/registry.db'
 now = time.time()
@@ -20,5 +22,5 @@ cur.execute('SELECT COUNT(*) FROM warm_pool WHERE expires_at > ?', (now,))
 print('warm_pool alive:', cur.fetchone()[0])
 cur.execute('SELECT expires_at FROM warm_pool ORDER BY expires_at')
 res = [r[0] for r in cur.fetchall()]
-import datetime
+
 print('expiries (local):', [datetime.datetime.fromtimestamp(x).strftime('%H:%M') for x in res])

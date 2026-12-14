@@ -56,15 +56,29 @@ def test_validate_custom_routes_rejects_bad_payload():
 
 def test_save_custom_routes_no_parallel_json(tmp_path, monkeypatch):
     """[§14.4.11] plus d'écriture custom_routes.json parallèle."""
-    import config.settings as st
-
     # `save_custom_routes` mute les globaux CUSTOM_ROUTES/ROUTES EN PLACE, et
     # la route de test porte SANS clé `model`. Sans restore, tout consommateur
     # ultérieur qui fait `route["model"]` explose (KeyError — constaté en
     # exécution ciblée de ce fichier + test_free_model_map_http). Le disque est
     # déjà hermétique via CONFIG_PATH ; on isole maintenant l'état mémoire.
-    saved_custom = dict(st.CUSTOM_ROUTES)
-    saved_routes = dict(st.ROUTES)
+    # [P0/025 T003] Copie PROFONDE : save_custom_routes mute les dicts de
+    # routes EN PLACE (route["model"] = …) — un dict() superficiel
+    # restaurait des routes déjà mutées sans clé modèle, et
+    # test_systemone_rejects_non_systemone_model recevait 404 au lieu de
+    # 400 en suite complète (pollution d'ordre, isolé par bisect).
+    import copy as _copy
+
+    import config.settings as st
+
+    saved_custom = _copy.deepcopy(st.CUSTOM_ROUTES)
+    saved_routes = _copy.deepcopy(st.ROUTES)
+    saved_sorted = _copy.deepcopy(st.SORTED_ROUTES)
+    saved_sorted_custom = _copy.deepcopy(st.SORTED_CUSTOM_ROUTES)
+    # save_custom_routes écrit AUSSI `_yaml_data["custom_routes"]` (source
+    # des reloads) : sans restore, load_custom_routes() ressuscite la route
+    # de test à chaque rebuild, même avec les dicts restaurés.
+    saved_yaml_data = _copy.deepcopy(st._yaml_data)
+    saved_yaml_custom_routes = _copy.deepcopy(st._yaml_data.get("custom_routes"))
     monkeypatch.setattr(st, "CUSTOM_ROUTES_PATH", str(tmp_path / "custom_routes.json"))
     monkeypatch.setattr(
         st,
@@ -80,6 +94,20 @@ def test_save_custom_routes_no_parallel_json(tmp_path, monkeypatch):
         st.CUSTOM_ROUTES.update(saved_custom)
         st.ROUTES.clear()
         st.ROUTES.update(saved_routes)
+        # save_custom_routes reconstruit aussi SORTED_ROUTES /
+        # SORTED_CUSTOM_ROUTES (lists neuves) et bump ROUTE_VERSION : le
+        # router lit le snapshot trié frais (opencode.py:1980-1984), donc
+        # restaurer les seuls dicts ne suffit pas — la route glm-5.1
+        # disparaissait du snapshot et le handler rendait 404 au lieu de
+        # 400 en suite complète.
+        st.SORTED_ROUTES[:] = saved_sorted
+        st.SORTED_CUSTOM_ROUTES[:] = saved_sorted_custom
+        st._yaml_data.clear()
+        st._yaml_data.update(saved_yaml_data)
+        if saved_yaml_custom_routes is None:
+            st._yaml_data.pop("custom_routes", None)
+        else:
+            st._yaml_data["custom_routes"] = saved_yaml_custom_routes
 
 
 def test_save_custom_routes_invalid_raises(monkeypatch, tmp_path):

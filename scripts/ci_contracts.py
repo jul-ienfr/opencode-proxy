@@ -102,6 +102,13 @@ def _lancer(chemins: list[Path], etiquette: str) -> int:
         "no:cacheprovider",
         "-p",
         "no:warnings",
+        # Sous Windows, le plugin pytest homeassistant remplace la policy
+        # asyncio par une ProactorEventLoop dont _make_self_pipe échoue
+        # (socketpair indisponible) : CHAQUE test async ERROR au setup
+        # (519/519 en local, vérifié 2026-12-13). La commande d'audit
+        # passe déjà `-p no:homeassistant` ; le gate doit faire pareil.
+        "-p",
+        "no:homeassistant",
         "--tb=short",
         "-q",
         f"--junit-xml={xml}",

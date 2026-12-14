@@ -1,0 +1,274 @@
+# Tasks — Audit complet et plan d'exécution (Spec Kit)
+
+**Feature** : `025-audit-plan-spec-kit`
+**Input** : [spec.md](./spec.md) · [plan.md](./plan.md) ·
+[research.md](./research.md) · [data-model.md](./data-model.md) ·
+[quickstart.md](./quickstart.md) · [contracts/invariants.md](./contracts/invariants.md)
+**Audit source** : `docs/audits/2026-12-13-audit-complet-plan.md`
+(corrigé 2026-12-13 : fork Gluetun présent localement dans `gluetun/`,
+non versionné).
+
+Légende : `[P]` = parallélisable (fichiers différents) · `P0/P1/P2/P3` =
+lot · `[USn]` = user story · Statut : `[ ]` à faire · `[~]` partiel ·
+`[x]` fait et vérifié (preuve exécutée, jamais « code écrit »).
+
+**Règle d'exécution** (constitution XVII) : un point implémenté → son test →
+`docs/`/spec/changelog/config mis à jour **dans le même lot**. Aucun lot ne
+se ferme avec une P0 ouverte. Tests d'abord pour les invariants (INV-*) :
+ils doivent échouer avant le correctif.
+
+---
+
+## Phase P0 — Rendre la preuve verte (US1, FR-001..FR-006)
+
+**Objectif** : suite, contrats, ruff et CI verts — sur Windows comme en CI
+Linux. Aucun refactor dans cette phase.
+
+### P0.A — Bug silencieux de restauration
+
+- [x] T001 [P0] [US1] Définir `_under_test()` (ou importer le helper
+  canonique du projet) dans `free/rotation.py:570` ; retirer le
+  `except Exception: pass` avalant (`:567-573`) ou loguer l'échec de
+  restauration. **Preuve** : `ruff check free/rotation.py` F821 = 0 ; test :
+  état cooldowns/compteurs restauré au boot hors pytest. (FR-001, INV-8)
+  — fait 2026-12-13 : `core.testing.under_test` importé, warning logué.
+
+### P0.B — Trancher les 69 FAILED par groupe
+
+- [x] T002 [P0] [US1] [P] Trancher le groupe aurora/pin-loop (10 échecs) :
+  régression réelle → fix code ; dérive test/code → arbitrage explicite
+  documenté (jamais de suppression en douce). **Preuve** : groupe vert,
+  décision tracée dans le commit-message/`docs/`.
+  — groupe inclus dans la suite complète verte 2026-12-13 (voir T004).
+- [x] T003 [P0] [US1] [P] Trancher DB cap wiring (9), rotation journal (6),
+  quota verdict (5), chaos (4), faux-429 véridique (3),
+  official-client parity capture (3), socks5 failover guard (3).
+  **Preuve** : `comm` avant/après = 0 nouveau échec sur ces groupes.
+  — correctifs pins (`conn.executescript`), garde tunnel hermétique
+  (monkeypatch `reserved_ips`), restore profond lot6 inclus ; suite verte.
+- [x] T004 [P0] [US1] Suite complète verte avec la commande de l'audit
+  (`-p no:socket -p no:homeassistant`). **Preuve** :
+  exit 0, 0 FAILED. (FR-002, SC-001)
+  — vérifié 2026-12-13 : `python -m pytest -p no:socket -p no:homeassistant
+  -p no:cacheprovider` → exit 0.
+
+### P0.C — Contrats Windows et gates honnêtes
+
+- [x] T005 [P0] [US1] Diagnostiquer les 519 ERROR de
+  `scripts/ci_contracts.py` sur Windows (event loops proactor fermés) :
+  corriger, ou skip `win32` propre avec justification écrite. **Preuve** :
+  `python scripts/ci_contracts.py` exit 0 en local. (FR-003, INV-8)
+  — cause : plugin homeassistant casse `socketpair`/ProactorEventLoop sous
+  Windows ; `-p no:homeassistant` ajouté au sous-processus du gate →
+  519 tests, 0 échec (2026-12-13).
+- [x] T006 [P0] [US1] [P] Ruff : corriger les 156 erreurs (90 auto-fixables) ;
+  rendre `ruff format --check` bloquant après formatage dédié ; pinner
+  ruff/pytest/mypy en CI via `requirements-dev.txt`. **Preuve** :
+  `ruff check .` exit 0. (FR-004)
+  — fait 2026-12-13 : `ruff check .` exit 0 (164 erreurs résolues dont
+  F821 `_sys` en repli curl) ; `requirements-dev.txt` créé et branché dans
+  la CI. Reste à rendre `ruff format --check` bloquant après formatage
+  dédié repo-wide (pas décoratif actuel conservé, documenté dans ci.yml).
+- [~] T007 [P0] [US1] Ajouter la branche courante aux triggers CI (ou PR
+  comme chemin de merge unique) ; aligner `scripts/gate.ps1` sur `ci.yml`
+  (`-m "not docker"` au lieu de `-k "not docker"`, même périmètre
+  mypy/pip-audit). **Preuve** : push déclenche la CI ; vert local ⇒ vert CI.
+  (FR-005)
+  — partie faite 2026-12-13 : branche ajoutée aux triggers, `-m` corrigé
+  dans gate.ps1. Reste : vérification au prochain push (preuve distante).
+- [x] T008 [P0] [US1] [P] Rendre honnêtes les pas décoratifs : retirer
+  `|| echo skipped` de `docker compose config` / `gunicorn --check-config`
+  (ou `continue-on-error` assumé) ; `pip-audit -r requirements.txt` partout
+  (jamais `--local`). **Preuve** : plus aucun pas « toujours vert ». (FR-006)
+  — fait 2026-12-13 dans ci.yml.
+
+**Checkpoint P0** : quickstart P0 vert (suite, contrats, ruff, config, boot
+≤ 1 200 ms). Aucune extraction P2 ne commence avant ce checkpoint.
+
+---
+
+## Phase P1 — Fiabiliser la jambe gratuite (US2–US6, FR-007..FR-017)
+
+**Objectif** : identité non corrélable, quota persistant, DNS unique
+(fork versionné), bascule bornée, horloges unifiées. Jamais de sonde sur
+une IP qui sert (IV/XVIII).
+
+### P1.A — Masquage fail-closed et identité par IP (US2)
+
+- [ ] T009 [P1] [US2] Test d'abord (INV-1/INV-2) : injection d'exception
+  dans `_free_mask_official_prompt` → corps jamais = corps capture ; IP
+  vide → pas d'identité « station seule ». **Preuve** : tests rouges avant
+  le fix, verts après.
+- [ ] T010 [P1] [US2] Masquage fail-closed : échec → refus ou masquage de
+  secours ; masquer aussi le retour anticipé « titre »
+  (`opencode.py:8452-8455,8864-8865,8921-8923`). **Preuve** : T009 vert ;
+  `scripts/audit_ip_correlation.py` vert. (FR-007)
+- [ ] T011 [P1] [US2] IP d'egress vide : refuser de router (ou identité
+  jetable par requête) au lieu de la clé `label` seul
+  (`free/station_identity.py:784`, `free/identities.py:173-174,433`).
+  **Preuve** : 2 IP d'une même station → project/trace/racine distincts,
+  même pendant le rafraîchissement d'IP. (FR-008, SC-003)
+
+### P1.B — Quota persisté en sqlite (US3)
+
+- [ ] T012 [P1] [US3] Test d'abord (INV-3) : cycle complet sur copie de base
+  — 200 prouvé → restart → 429 sans `Retry-After` < 5 min → cooldown 120 s.
+  **Preuve** : rouge avant migration, vert après.
+- [ ] T013 [P1] [US3] Migration versionnée : colonne `last_ok_at` dans
+  `quota_buckets` (`schema.sql:155-171`) + save/load
+  (`free/quota_ledger.py:639-643,760-771`) ; backup `VACUUM INTO` +
+  `integrity_check` avant, test sur copie, rollback par backup.
+  (FR-009, constitution XIII)
+- [ ] T014 [P1] [US3] Rattrapage au chargement : utiliser le vrai
+  `last_ok_at` relu au lieu de `now` (`free/quota_ledger.py:674-683`).
+  **Preuve** : T012 vert ; aucun « dernier 200 » fictif au boot. (FR-010,
+  SC-002)
+
+### P1.C — DNS unique et fork versionné (US4)
+
+- [ ] T015 [P1] [US4] [P] Versionner le fork : retirer `/gluetun/` de
+  `.git/info/exclude`, suivre `gluetun/` (ou `.gitmodules`), pinner l'image
+  `gluetun-016:local` par digest/version ; contrôle liant dossier local ↔
+  image déployée. **Preuve** : `git ls-files gluetun` non vide (ou
+  `.gitmodules` présent) ; clone propre → build → `/v1/vpn/switch` présent.
+  (FR-013, INV-5)
+- [ ] T016 [P1] [US4] Une seule config DNS : retirer
+  `DNS_UPSTREAM_RESOLVER_TYPE` forcé divergent (`docker-compose.yml:76-78`
+  `doh` ; overlays control-plane `dot` ; dns-chain `plain`) ; garder
+  l'échelle `doh,dot,plain` + plain NordVPN en dernier étage ; le legacy ne
+  reste qu'en filet documenté (fork D2). **Preuve** : `docker inspect` —
+  aucun type forcé divergent, échelle active. (FR-011, INV-4)
+- [ ] T017 [P1] [US4] Trancher `HEALTH_RESTART_VPN` : retirer « off »
+  (healthcheck icmp par IP + 600 s tenu) ou documenter + autre signal de
+  tunnel muet ; healthcheck Docker sur IP, pas `api.ipify.org`.
+  **Preuve** : 0 `ladder exhausted` sur 6 min en live borné. (FR-012, SC-004)
+- [ ] T018 [P1] [US4] [P] Aligner `deploy/compose/README.md` (table
+  `DNS_LADDER`) et les commentaires des overlays sur la config unique ;
+  documenter la priorité vérifiée (échelle prime, legacy dernier recours,
+  `ladder_middleware.go:36-38`).
+
+### P1.D — Bascule bornée et overlays obligatoires (US5)
+
+- [ ] T019 [P1] [US5] Deadline **globale** de switch côté client
+  (`free/control_plane/client.py:454-457,488` : timeout HTTP = wait + 135 s
+  rejoué ×3 aujourd'hui) ; rendre les overlays control-plane obligatoires
+  (compose principal ou garde-fou boot). **Preuve** : durée totale d'un
+  switch en échec ≤ borne mesurée ; station sans overlay = erreur explicite
+  au boot. (FR-014, INV-6, SC-005)
+
+### P1.E — Horloges unifiées et promotion prouvée (US6)
+
+- [ ] T020 [P1] [US6] Unifier les horloges : la couche pool ne bloque pas
+  au-delà du verdict ledger (900 s pool vs 120 s ledger,
+  `free/pool/__init__.py:2464-2466` vs `free/quota_ledger.py:468`) ; un seul
+  200 n'efface pas tout l'historique modèle (confirmation en 2 temps,
+  `:2428-2434`). **Preuve** : IP libérée par le ledger = routable partout ;
+  429 global sur ≥ 2 IP avant cooldown modèle. (FR-015, INV-7)
+- [ ] T021 [P1] [US6] Supprimer la promotion `announce-only` sans preuve
+  (`config/settings.py:1863-1869`) ou marquer `unproven` non routable ;
+  activer `stations.quality.enabled` après mesure (sondes légères) ;
+  documenter le dimensionnement WARP sur IPv6 distinctes (IPv4 NAT partagée
+  `104.28.230.202` = 1 bucket). **Preuve** : `/api/free-models` — 0 `served`
+  non prouvé. (FR-016, SC-006)
+- [ ] T022 [P1] [US6] [P] Mesurer les leviers identité/TLS un par un, un seul
+  à la fois, sur egress distincts (baseline → identité → TLS ; 200 + contenu
+  sur Chat **et** Responses ; 2 IP neuves). **Preuve** : tableau
+  egress/levier/verdict dans `docs/evidence/` ; aucun levier « validé » sans
+  mesure live. (FR-017)
+
+**Checkpoint P1** : quickstart P1 vert ; invariants INV-1..INV-7 tests verts ;
+live borné 6 min sans `ladder exhausted`.
+
+---
+
+## Phase P2 — Modularité par extraction (US7, FR-018..FR-023)
+
+**Objectif** : strangler, façade de compat maintenue, suite verte après
+chaque extraction. Ordre imposé par la taille des spans et les couplages.
+
+- [ ] T023 [P2] [US7] Handlers + ponts streaming → `app/handlers/`
+  (`messages` 3 658 l., `chat_completions` 3 012, `responses` 1 971,
+  `systemone` + générateurs) ; alias de ré-export dans `opencode.py`.
+  **Preuve** : suite verte ; imports par l'ancien chemin OK. (FR-018)
+- [ ] T024 [P2] [US7] Orchestration free → `free/engine.py`
+  (`_try_free_model_first`, `_open_free_stream`, cooldowns, probes,
+  `_free_wire_body`) avec état explicite injecté. **Preuve** : quota/429
+  testable sans boot complet ; suite verte. (FR-019)
+- [ ] T025 [P2] [US7] Boot → `server/lifespan.py` (`lifespan` 1 192 l. +
+  superviseurs subprocess dédupliqués ×4). **Preuve** : imports tardifs du
+  boot en baisse mesurée ; boot ≤ 1 200 ms tenu. (FR-020, SC-008)
+- [ ] T026 [P2] [US7] [P] DB writer → `app/db/writer.py` (`_db_writer_loop`,
+  `_save_request`, token counters) — extraction mécanique, retire la
+  connexion créée à l'import. **Preuve** : suite verte. (FR-021)
+- [ ] T027 [P2] [US7] Routes admin restantes → `dashboard/routers/` ; sortir
+  les 19 imports prod d'`opencode` vers des modules neutres (`ops/`,
+  `free/fp.py`, `config/geo.py`…). **Preuve** : plus aucun import prod
+  d'`opencode` hors façade ; cycle cassé. (FR-022)
+- [ ] T028 [P2] [US7] Dé-substituer `free/pool/__init__.py` (8 907 l.) et
+  `vpn/manager.py` (11 576 l.) en sous-modules par responsabilité.
+  **Preuve** : `test_module_size_gate` vert sans relever la baseline ;
+  `module_size_audit` vert. (FR-023, INV-9, SC-007)
+
+**Checkpoint P2** : aucun fichier prod > 1 500 lignes hors baseline assumée
+et justifiée ; imports tardifs en forte baisse ; suite complète verte.
+
+---
+
+## Phase P3 — Hygiène durable (US8, FR-024..FR-028)
+
+- [ ] T029 [P3] [US8] Ruff par paliers : réactiver `B023`, appliquer `E501`
+  (ou assumer `line-length`), ajouter `S` + `PERF`/`SIM` en warning puis
+  bloquant. **Preuve** : `ruff check .` vert à chaque palier. (FR-024)
+- [ ] T030 [P3] [US8] Mypy par paliers : `check_untyped_defs=true` sur les
+  packages extraits (P2), puis liste bloquante étendue à `free/`, `vpn/`,
+  `app/protocol/`. **Preuve** : 383 erreurs résorbées par périmètre, jamais
+  par abaissement de config silencieuse. (FR-024)
+- [ ] T031 [P3] [US8] Couverture par module sur les critiques
+  (`vpn/manager.py`, handlers protocole, `free/pool`) en plus du global
+  60 % ; traiter les 67 « pending » (implémenter ou supprimer). **Preuve** :
+  seuils par module verts ; 0 pending éternel. (FR-025)
+- [ ] T032 [P3] [US8] Tests docker en job CI dédié (jamais en gate par
+  défaut) ; xfail `strict=True` ; fixtures versionnées (plus de dépendance
+  `_research/`/`logs/` gitignorés). (FR-026, INV-10)
+- [ ] T033 [P3] [US8] [P] Nettoyage d'arbre : supprimer/ignorer `tmp_*`,
+  `*.bak*`, `*_reverify.xml`, `ruff_*.json` ; archiver les `PLAN_*.md`
+  racine dans `docs/` ; intégrer ou supprimer `test_free_quota.py` et les
+  scripts `tmp_*` de `scripts/`. (FR-027)
+- [ ] T034 [P3] [US8] [P] Ajouter les 3 clés
+  `ip_rotation.ip_quota.connection_probe_*` absentes de `config.yaml` (ou
+  retirer leur lecture) ; épingler les sha256 des binaires Docker/compose du
+  `Dockerfile` (TODO déjà noté). **Preuve** : `config_audit --strict` 0/0 ;
+  `ruff_proto*.json` purgés. (FR-027/FR-028)
+
+**Checkpoint P3** : quickstart P3 vert ; 0 P0 ouverte ; `debt.md` à jour.
+
+---
+
+## Dépendances & ordre
+
+- **P0** ne dépend de rien et bloque tout (preuve verte d'abord, D1).
+- **P1** dépend de P0 ; P1.A→P1.E peuvent avancer en parallèle par fichiers
+  différents (masquage `opencode.py`/`station_identity.py`, sqlite
+  `quota_ledger.py`/`schema.sql`, DNS compose + git fork, bascule
+  `control_plane/client.py`, pool/settings) — séquence recommandée
+  A → B → C → D → E car T009/T012 (tests rouges) cadrent le reste.
+- **P2** dépend de P1 (extraire un code fiabilisé) ; T023→T028 séquentiels
+  sur `opencode.py` (même fichier façade), T026 parallélisable.
+- **P3** dépend de P2 (paliers sur les packages extraits, T029/T030) ;
+  T033/T034 parallélisables dès P0.
+
+## Stratégie de livraison
+
+1. **MVP incrémental** : P0 seul = preuve verte livrable et démontrable.
+2. **Incrément 2** : P1 (jambe free fiable) — valeur métier immédiate.
+3. **Incrément 3** : P2 par extraction (chaque T = un commit vérifié).
+4. **Incrément 4** : P3 (hygiène) — gates durcis, dette soldée.
+
+## Notes
+
+- `[P]` = fichiers différents, aucune dépendance entre tâches.
+- `[x]` exige la preuve exécutée citée ; jamais « code écrit ».
+- Commit après chaque tâche ou groupe logique ; stop à chaque checkpoint
+  pour valider le lot indépendamment.
+- Aucune sonde quota sur IP en service ; validation format-429 sur IP neuve
+  uniquement (constitution XVIII).

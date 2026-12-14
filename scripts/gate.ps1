@@ -41,7 +41,7 @@ Step "ruff"   { ruff check . }
 if ($script:failed) { exit 1 }
 Step "mypy"   { mypy . }
 if ($script:failed) { exit 1 }
-Step "pytest" { python -m pytest -k "not docker" --cov=. --cov-fail-under=60 }
+Step "pytest" { python -m pytest -m "not docker" --cov=. --cov-fail-under=60 }
 if ($script:failed) { exit 1 }
 Step "bench"  { python scripts/bench_perf.py --json --fail-threshold 20 }
 if ($script:failed) { exit 1 }

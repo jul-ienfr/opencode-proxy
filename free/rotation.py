@@ -51,8 +51,6 @@ Historicité — docstring latency_rotation.py :
 
 from __future__ import annotations
 
-from core.testing import under_test
-
 import calendar
 import logging
 import os
@@ -61,6 +59,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.testing import under_test
 from ip_latency import IpLatencyTracker
 
 logger = logging.getLogger("shared_rotation")
@@ -564,13 +563,16 @@ class LatencyRotationEngine:
         self._last_engine_persist_at: float = 0.0
         # [audit-2026-10-24] restaure cooldowns/compteurs au boot (évite
         # burst rotations post-restart). Sauf sous pytest (isolation tests).
+        # [P0/025 T001] Avant : `_under_test()` indéfini avalé par
+        # `except: pass` — l'état n'était JAMAIS restauré au boot, en silence.
+        # Helper canonique : core.testing.under_test (déjà importé l.54).
         try:
-            import os as _os
-
-            if not _under_test():
+            if not under_test():
                 self._load_engine_state()
-        except Exception:
-            pass
+        except Exception as exc:  # restauration best-effort, mais visible
+            _lat_logger.warning(
+                "[latency] restauration état moteur KO (boot continue): %s", exc
+            )
 
     # ── config ────────────────────────────────────────────────────────
 

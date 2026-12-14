@@ -161,7 +161,14 @@ def test_manager_guard_reads_the_live_tunnel_proof():
     assert keep is True, reason
 
 
-def test_manager_guard_rejects_a_tunnel_without_proof():
+def test_manager_guard_rejects_a_tunnel_without_proof(monkeypatch):
+    # [P0/025 T003] Hermétique : la garde lit la réserve prouvée réelle
+    # (logs/registry.db) où 1.2.3.4 figurait comme IP prouvée le
+    # 2026-12-14, rendant le test vert-ou-rouge selon la DB locale.
+    # On neutralise la réserve : aucune IP prouvée persistée.
+    monkeypatch.setattr(
+        "free.client_reserve.reserved_ips", lambda *a, **k: set(), raising=False
+    )
     manager = object.__new__(VPNManager)
     manager._station = 2
     manager._status = "connected"

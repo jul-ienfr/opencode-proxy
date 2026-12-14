@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, one, one-nvpn-align]
+    branches: [main, one, one-nvpn-align, "019-audit-optimisation-flotte-free"]
   pull_request:
 
 jobs:
@@ -23,7 +23,8 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install ruff pytest pytest-asyncio pytest-cov httpx mypy pip-audit
+          pip install -r requirements-dev.txt
+          pip install httpx pytest-cov
       - name: Ruff check
         run: ruff check . --output-format=github
       - name: Ruff format
@@ -135,8 +136,10 @@ jobs:
           bad=[m for m in ('httpx','rich','click','pygments','tiktoken') if m in sys.modules]; \
           print('modules charges au boot:', bad or 'aucun'); \
           assert not bad, f'imports lourds charges au boot: {bad}'"
-      - name: pip-audit
-        run: pip-audit --desc --local
+      - name: pip-audit (scopé projet)
+        # --local audite tout l'interpréteur (266 vulns hors périmètre sur
+        # le poste dev) ; seul le manifest du projet fait preuve.
+        run: pip-audit -r requirements.txt --desc
       # [SEC-1 résolu 26/08] historique purgé (filter-repo + rotation) :
       # gitleaks passe BLOQUANT. Allowlist ciblée dans .gitleaks.toml
       # (clé locale by-design de config.yaml uniquement).
@@ -145,6 +148,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: docker compose config
-        run: docker compose config > /dev/null || echo "docker compose config skipped (no docker)"
+        # [P0/025 T008] Pas décoratif retiré : ubuntu-latest a Docker, un
+        # échec doit être rouge, jamais avalé par `|| echo skipped`.
+        run: docker compose config > /dev/null
       - name: gunicorn check
-        run: gunicorn -c gunicorn.conf.py opencode:app --check-config || echo "gunicorn check skipped"
+        run: gunicorn -c gunicorn.conf.py opencode:app --check-config

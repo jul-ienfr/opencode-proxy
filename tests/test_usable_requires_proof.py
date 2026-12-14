@@ -38,9 +38,6 @@ def _payload(pool, *, proven: bool) -> dict:
 
 
 def test_dashboard_never_calls_an_unproven_station_usable():
-    station = SimpleNamespace(
-        _station=4, current_ip="1.2.3.4", status="connected", provider="nordvpn"
-    )
     pool = SimpleNamespace(
         _station_health=SimpleNamespace(snapshot=lambda: {4: {"state": "usable"}}),
         client_station_verdict=lambda manager, model=None: {

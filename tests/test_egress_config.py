@@ -8,8 +8,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from config.settings import (
-    EGRESS,
     CLIENTS,
+    EGRESS,
     _egress_provider_default,
     _egress_provider_weight_default,
     _egress_strategy_default,
@@ -75,9 +75,7 @@ def test_egress_disabled_provider_not_in_runtime():
     assert runtime is not None
     try:
         # Runtime keeps provider configs; disabled providers should not be selectable/enabled.
-        public_cfg = runtime.providers.get(runtime.providers and next(iter(runtime.providers)).__class__("public")) if False else None
         # Direct check via internal provider map keys/policies.
-        from free.egress_catalog import Provider
 
         # Disabled providers are not materialized as selectable runtime policies.
         enabled = {str(p.provider.value if hasattr(p.provider, "value") else p.provider) for p in runtime.policies.values() if getattr(p, "enabled", True)}

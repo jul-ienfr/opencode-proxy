@@ -339,6 +339,18 @@ def save_yaml_config():
             _mem_models = _yaml_data.setdefault("models", {})
             if isinstance(_mem_models, dict):
                 _restore_missing_keys(_disk_models, _mem_models)
+        # [P0/025 T003] Un id tombstoné (purged_ids) retiré de la mémoire par
+        # le persist discovery ne doit JAMAIS revenir via cette fusion
+        # anti-écrasement — sinon la purge est annulée à chaque sauvegarde
+        # (test_persist_drops_purged_id_from_config_models). On retire les
+        # ids tombstonés restaurés ci-dessus, et on ne les restaure pas.
+        try:
+            _purged_now = {str(x).strip().lower() for x in (globals().get("PURGED_IDS") or set()) if isinstance(x, str) and x.strip()}
+        except Exception:
+            _purged_now = set()
+        if _purged_now and isinstance(_yaml_data.get("models"), dict):
+            for _pid in [k for k in _yaml_data["models"] if str(k).strip().lower() in _purged_now]:
+                _yaml_data["models"].pop(_pid, None)
     except Exception:
         pass  # jamais bloquer la sauvegarde pour une fusion manquée
     # _reload_lock may not yet be defined at import time; resolve at call time
