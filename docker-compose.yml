@@ -29,7 +29,8 @@ x-gluetun-multi-base: &gluetun-multi-base
   devices:
     - /dev/net/tun:/dev/net/tun
   env_file:
-    - credentials.env
+    - path: credentials.env
+      required: false
     # [plan 18/08 §2b/3a] NordLynx key — always loaded, inert while
     # VPN_TYPE=openvpn (gluetun ignores settings of the unselected type).
     # required: false — fresh-clone safety (see vpn-gluetun comment).
@@ -123,7 +124,8 @@ services:
     ports:
       - "4000:4000"
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       # [13] gluetun's proxies bind host loopback only — unreachable from
       # this container. Reach them over the compose internal network.
@@ -205,7 +207,8 @@ services:
       - "127.0.0.1:8888:8888"    # HTTP proxy (loopback only)
       - "127.0.0.1:1080:1080"    # SOCKS5 proxy (loopback only)
     env_file:
-      - credentials.env
+      - path: credentials.env
+        required: false
       # [plan 18/08 §2b/3a] NordLynx key — always loaded, inert while
       # VPN_TYPE=openvpn (gluetun ignores settings of the unselected type).
       # required: false — a fresh clone has no vpn_configs/wireguard.env
@@ -319,7 +322,8 @@ services:
       - "127.0.0.1:8889:8889"    # HTTP proxy (loopback only)
       - "127.0.0.1:1081:1081"    # SOCKS5 proxy (loopback only)
     env_file:
-      - credentials.env
+      - path: credentials.env
+        required: false
       # [plan 18/08 §2b/3a] NordLynx key — always loaded, inert while
       # VPN_TYPE=openvpn (gluetun ignores settings of the unselected type).
       # required: false — fresh-clone safety (see vpn-gluetun comment).
@@ -613,7 +617,8 @@ services:
       - "127.0.0.1:8898:8898"    # HTTP proxy (loopback only, test port)
       - "127.0.0.1:1090:1090"    # SOCKS5 proxy (loopback only, test port)
     env_file:
-      - credentials.env
+      - path: credentials.env
+        required: false
       - vpn_configs/wireguard.env   # NordLynx key — shared by both stations
     environment:
       - VPN_SERVICE_PROVIDER=nordvpn
