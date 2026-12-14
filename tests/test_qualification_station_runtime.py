@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from dataclasses import dataclass
 
 import pytest
@@ -25,6 +24,33 @@ class FakeSweepResult:
 
     def snapshot(self):
         return {"promoted": self.promoted}
+
+
+class BarrierSweep:
+    """Fake sweep that proves genuine overlap without wall-clock thresholds.
+
+    Each call records that it entered, flips ``all_entered`` once every
+    expected worker is inside, then blocks until ``release`` is set.  A
+    serial runner can never reach ``all_entered`` (its first call would wait
+    forever), so the parallelism assertion is deterministic on any runner,
+    however loaded.
+    """
+
+    def __init__(self, *, expected: int, promoted: int = 1):
+        self.expected = expected
+        self.promoted = promoted
+        self.calls = []
+        self.inside = []
+        self.all_entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def run_epoch(self, *, epoch_id="", max_hosts=None, shadow=None):
+        self.calls.append((epoch_id, max_hosts, shadow))
+        self.inside.append(len(self.calls))
+        if len(self.calls) == self.expected:
+            self.all_entered.set()
+        await self.release.wait()
+        return FakeSweepResult(self.promoted)
 
 
 class FakeSweep:
@@ -52,14 +78,17 @@ class FakeCutover:
 async def test_two_workers_run_in_parallel_and_persist_state(tmp_path):
     store = QualificationStore(tmp_path / "registry.db")
     try:
-        w1 = StationWorker(1, store, FakeSweep(delay=0.05), clock=lambda: 100.0)
-        w2 = StationWorker(2, store, FakeSweep(delay=0.05), clock=lambda: 100.0)
-        started = time.monotonic()
-        report = await ParallelStationRunner([w1, w2]).run(max_hosts=1)
-        elapsed = time.monotonic() - started
+        sweep = BarrierSweep(expected=2)
+        w1 = StationWorker(1, store, sweep, clock=lambda: 100.0)
+        w2 = StationWorker(2, store, sweep, clock=lambda: 100.0)
+        run = asyncio.ensure_future(ParallelStationRunner([w1, w2]).run(max_hosts=1))
+        # Both workers must be inside their sweep at the same time; a serial
+        # runner would leave the first blocked forever and this would time out.
+        await asyncio.wait_for(sweep.all_entered.wait(), timeout=5.0)
+        sweep.release.set()
+        report = await run
         assert len(report.results) == 2
         assert report.errors == []
-        assert elapsed < 0.15
         assert store.station_runtime(1)["state"] == SERVING
         assert store.station_runtime(2)["state"] == SERVING
     finally:
@@ -70,16 +99,17 @@ async def test_two_workers_run_in_parallel_and_persist_state(tmp_path):
 async def test_six_workers_run_in_parallel_with_unique_stations(tmp_path):
     store = QualificationStore(tmp_path / "registry.db")
     try:
+        sweep = BarrierSweep(expected=6)
         workers = [
-            StationWorker(station, store, FakeSweep(delay=0.05), clock=lambda: 100.0)
+            StationWorker(station, store, sweep, clock=lambda: 100.0)
             for station in range(1, 7)
         ]
-        started = time.monotonic()
-        report = await ParallelStationRunner(workers).run(max_hosts=1)
-        elapsed = time.monotonic() - started
+        run = asyncio.ensure_future(ParallelStationRunner(workers).run(max_hosts=1))
+        await asyncio.wait_for(sweep.all_entered.wait(), timeout=5.0)
+        sweep.release.set()
+        report = await run
         assert len(report.results) == 6
         assert report.errors == []
-        assert elapsed < 0.18
         stations = {item["station"] for item in report.results}
         assert stations == {1, 2, 3, 4, 5, 6}
         for station in range(1, 7):
