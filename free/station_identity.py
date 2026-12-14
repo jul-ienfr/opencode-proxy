@@ -778,10 +778,23 @@ class StationIdentityVault:
         client: str = "cli",
         ip: str = "",
     ) -> StationIdentity:
-        """Identité pour (label, IP). Sans IP, comportement historique par label."""
+        """Identité pour (label, IP).
+
+        Sans IP (FR-008/INV-2) : identité jetable par appel — jamais de clé
+        « station seule » réutilisable entre deux IP inconnues d'une même
+        station. Le jetable n'est pas mis en cache.
+        """
         base = str(label or "").strip() or "station"
         ip_s = str(ip or "").strip()
-        key = f"{base}|{ip_s}" if ip_s else base
+        if not ip_s:
+            return StationIdentity(
+                base,
+                self.secret,
+                version=version,
+                client=client,
+                ip=f"ephemeral:{secrets.token_hex(8)}",
+            )
+        key = f"{base}|{ip_s}"
         with self._lock:
             existing = self._identities.get(key)
             if existing is not None:

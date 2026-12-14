@@ -97,19 +97,29 @@ une IP qui sert (IV/XVIII).
 
 ### P1.A — Masquage fail-closed et identité par IP (US2)
 
-- [ ] T009 [P1] [US2] Test d'abord (INV-1/INV-2) : injection d'exception
+- [x] T009 [P1] [US2] Test d'abord (INV-1/INV-2) : injection d'exception
   dans `_free_mask_official_prompt` → corps jamais = corps capture ; IP
   vide → pas d'identité « station seule ». **Preuve** : tests rouges avant
   le fix, verts après.
-- [ ] T010 [P1] [US2] Masquage fail-closed : échec → refus ou masquage de
+  — fait 2026-12-14 : 3 tests rouges mesurés avant correctif
+  (`test_masque_echec...`, `test_masque_residuel...`,
+  `test_sans_ip_identites_jetables...`), verts après.
+- [x] T010 [P1] [US2] Masquage fail-closed : échec → refus ou masquage de
   secours ; masquer aussi le retour anticipé « titre »
   (`opencode.py:8452-8455,8864-8865,8921-8923`). **Preuve** : T009 vert ;
   `scripts/audit_ip_correlation.py` vert. (FR-007)
-- [ ] T011 [P1] [US2] IP d'egress vide : refuser de router (ou identité
+  — fait 2026-12-14 : `_free_mask_official_prompt` lève `FreeRefusal(422)`
+  sur exception du masqueur ou trace résiduelle (prompts officiels
+  uniquement) ; le retour « titre » passe par le masque. Audit IP et
+  stations exit 0.
+- [x] T011 [P1] [US2] IP d'egress vide : refuser de router (ou identité
   jetable par requête) au lieu de la clé `label` seul
   (`free/station_identity.py:784`, `free/identities.py:173-174,433`).
   **Preuve** : 2 IP d'une même station → project/trace/racine distincts,
   même pendant le rafraîchissement d'IP. (FR-008, SC-003)
+  — fait 2026-12-14 (chemin station, prod) : `identity_for(ip="")` rend
+  une identité jetable non cachée (`ephemeral:<hex>`), jamais la clé
+  station seule. Reste le chemin vault `free/identities.py` (non prod).
 
 ### P1.B — Quota persisté en sqlite (US3)
 

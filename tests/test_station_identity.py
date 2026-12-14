@@ -292,11 +292,25 @@ def test_corrupt_secret_raises(tmp_path):
 
 def test_vault_reuses_identity_and_refuses_short_secret(tmp_path):
     vault = StationIdentityVault(secret=SECRET, secret_path=tmp_path / "secret")
-    first = vault.identity_for("warp-1")
-    second = vault.identity_for("warp-1")
+    first = vault.identity_for("warp-1", ip="10.9.9.1")
+    second = vault.identity_for("warp-1", ip="10.9.9.1")
     assert first is second
     with pytest.raises(IdentitySecretError):
         StationIdentityVault(secret=b"short", secret_path=tmp_path / "secret2")
+
+
+def test_sans_ip_identites_jetables_ne_partagent_pas_la_station(tmp_path):
+    """INV-2/FR-008 : sans IP d'egress, pas d'identité « station seule »
+    réutilisée — chaque appel produit une identité distincte."""
+    vault = StationIdentityVault(secret=SECRET, secret_path=tmp_path / "secret")
+    a = vault.identity_for("warp-1")
+    b = vault.identity_for("warp-1")
+    assert a is not b
+    assert a.project != b.project
+    assert a.trace != b.trace
+    assert a.env_cwd != b.env_cwd
+    # Rien n'est mis en cache sous la seule étiquette de station.
+    assert all(ident.ip for ident in vault.all())
 
 
 def test_safe_label_blocks_path_traversal():

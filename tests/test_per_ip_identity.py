@@ -327,9 +327,10 @@ def test_station_identity_depend_de_l_ip():
     assert a.env_cwd != b.env_cwd
     # Stable pour une même (station, IP).
     assert vault.identity_for("WARP-1", ip="10.9.9.1") is a
-    # Sans IP : comportement historique par label, distinct des faces par IP.
+    # Sans IP : identité jetable par appel (FR-008), jamais réutilisée.
     label_only = vault.identity_for("WARP-1")
     assert label_only.project != a.project
+    assert vault.identity_for("WARP-1") is not label_only
 
 
 def test_path_map_couvre_la_racine_factice_par_ip(monkeypatch):

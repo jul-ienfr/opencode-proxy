@@ -230,3 +230,58 @@ def test_corps_signature_ok_est_masque():
     }
     wire, _forced = oc._free_wire_body(body, force_stream=True, egress_ip="10.9.9.1")
     assert residual_paths(wire["messages"][0]["content"]) == []
+
+
+def test_masque_echec_refuse_jamais_le_corps_capture(monkeypatch):
+    """INV-1/FR-007 : une exception dans le masqueur ne renvoie jamais le
+    corps capture tel quel (fail-closed, pas fail-soft)."""
+    import free.official_prompt_masking as masking
+    from core.errors import FreeRefusal
+
+    def _boom(_content, _ip):
+        raise RuntimeError("masque casse")
+
+    monkeypatch.setattr(masking, "sanitize_prompt_content", _boom)
+    wire = {
+        "model": "m",
+        "messages": [
+            {"role": "system", "content": _official_system()},
+            {"role": "user", "content": "ping"},
+        ],
+    }
+    with pytest.raises(FreeRefusal) as excinfo:
+        oc._free_mask_official_prompt(wire, "10.9.9.1")
+    assert _official_system() not in str(excinfo.value)
+
+
+def test_masque_residuel_refuse_au_lieu_de_laisser_partir(monkeypatch):
+    """Si une trace de chemin hôte survit au masque, la requête est refusée."""
+    import free.official_prompt_masking as masking
+    from core.errors import FreeRefusal
+
+    monkeypatch.setattr(masking, "sanitize_prompt_content", lambda c, _ip: c)
+    wire = {
+        "model": "m",
+        "messages": [
+            {"role": "system", "content": _official_system()},
+            {"role": "user", "content": "ping"},
+        ],
+    }
+    with pytest.raises(FreeRefusal):
+        oc._free_mask_official_prompt(wire, "10.9.9.1")
+
+
+def test_retour_titre_est_masque():
+    """INV-1/FR-007 : le retour anticipé « titre » porte aussi un prompt
+    officiel masqué, jamais la capture brute."""
+    payload = oc._official_free_payload()
+    body = {
+        "model": "deepseek-v4.1-flash-free",
+        "messages": [
+            payload["system"],
+            {"role": "user", "content": "You are a title generator. Generate a brief title."},
+        ],
+        "stream": True,
+    }
+    wire, _forced = oc._free_wire_body(body, force_stream=True, egress_ip="10.9.9.1")
+    assert residual_paths(wire["messages"][0]["content"]) == []

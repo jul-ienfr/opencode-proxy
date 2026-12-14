@@ -5967,7 +5967,7 @@ app.add_middleware(
 
 # Erreurs extraites (phases 3/5/9) : upstream/breaker.py, core/keys.py,
 # core/errors.py — imports regroupés (isort), détails par phase ci-dessus.
-from core.errors import UpstreamError  # noqa: E402
+from core.errors import FreeRefusal, UpstreamError  # noqa: E402
 from core.errors import anthropic_error as _anthropic_error  # noqa: E402
 from core.errors import classify_upstream_error as _classify_upstream_error  # noqa: E402
 from core.errors import extract_upstream_error_type as _extract_upstream_error_type  # noqa: E402
@@ -8489,8 +8489,10 @@ def _free_wire_body(
         return body, False
     if is_chat and _free_is_title_request(body):
         # Petit modèle de titre : copie officielle dédiée, jamais la grille
-        # principale (mesuré : 2 477 octets, 0 outil).
-        return _free_filter_exposed_tools(body), False
+        # principale (mesuré : 2 477 octets, 0 outil). Le masque s'applique
+        # aussi ici (FR-007/INV-1) : le corps titre peut porter le prompt
+        # officiel de capture, jamais envoyé tel quel.
+        return _free_filter_exposed_tools(_free_mask_official_prompt(body, egress_ip)), False
     if is_chat and not _free_is_summary_request(body):
         _version = str(version or "2.4.1")
         return _strict_official_chat_body(body, _version, egress_ip)
@@ -8899,16 +8901,16 @@ def _free_mask_official_prompt(wire: dict, egress_ip: str | None = None) -> dict
     connaissance des fichiers dont on parle, sans supprimer le vecteur
     (le provider voit le contenu de la conversation).
 
-    Fail-soft : un échec du masquage ne doit jamais casser la jambe free —
-    au pire, on logue et on laisse le prompt tel quel.
+    Fail-closed (FR-007/INV-1) : un échec du masquage refuse la requête —
+    jamais le corps capture tel quel sur le fil.
     """
-    try:
-        from free.official_prompt_masking import (
-            is_official_prompt,
-            residual_paths,
-            sanitize_prompt_content,
-        )
+    from free.official_prompt_masking import (
+        is_official_prompt,
+        residual_paths,
+        sanitize_prompt_content,
+    )
 
+    try:
         ip = str(egress_ip or "")
         if not isinstance(wire, dict):
             return wire
@@ -8938,27 +8940,36 @@ def _free_mask_official_prompt(wire: dict, egress_ip: str | None = None) -> dict
                 copy_item["content"] = masked
                 out_items.append(copy_item)
                 changed = True
-            if not changed:
-                continue
-            out = dict(wire)
-            out[field] = out_items
-            wire = out
-            # Garde fail-closed : si une trace de chemin d'utilisateur
-            # subsiste, on le signale (le provider ne doit pas voir le chemin
-            # du serveur).
+            if changed:
+                out = dict(wire)
+                out[field] = out_items
+                wire = out
+            # Garde fail-closed (FR-007/INV-1) : si une trace de chemin
+            # d'utilisateur subsiste dans un prompt OFFICIEL, on refuse —
+            # le provider ne doit jamais voir le chemin du serveur. Un
+            # message système du client reste intact (sa conversation).
             leaks: list[str] = []
-            for item in out_items:
+            for item in wire.get(field) or []:
                 if isinstance(item, dict) and item.get("role") == role:
-                    leaks.extend(residual_paths(item.get("content")))
+                    content = item.get("content")
+                    if is_official_prompt(content):
+                        leaks.extend(residual_paths(content))
             if leaks:
-                _log(
-                    f"  [free] trace de chemin hôte résiduelle dans le prompt "
-                    f"officiel ({len(set(leaks))} motif(s)) — revérifier le gabarit"
+                raise FreeRefusal(
+                    status=422,
+                    body=(
+                        "official prompt masking refused: residual host path "
+                        f"({len(set(leaks))} pattern(s))"
+                    ),
                 )
         return wire
+    except FreeRefusal:
+        raise
     except Exception as exc:
-        _debug(f"  [free] masquage du prompt officiel ignoré: {exc}")
-        return wire
+        raise FreeRefusal(
+            status=422,
+            body=f"official prompt masking refused: {type(exc).__name__}",
+        ) from exc
 
 
 #: Champs volontairement partagés entre IP (documentés, pas des fuites).
@@ -16597,10 +16608,9 @@ def _free_usage_ip(station=None) -> str:
 
 
 # [Phase 9 refonte] Refus free véridiques extraits vers core/errors.py (purs).
-from core.errors import (  # noqa: E402
-    FreeQuotaExhausted,
-    FreeRefusal,
-)
+# `FreeRefusal` est importé une fois en tête (ligne ~5970) : le masque
+# fail-closed en a besoin dès `_free_mask_official_prompt`.
+from core.errors import FreeQuotaExhausted  # noqa: E402
 from core.errors import free_refusal_response as _free_refusal_response_impl  # noqa: E402
 
 
