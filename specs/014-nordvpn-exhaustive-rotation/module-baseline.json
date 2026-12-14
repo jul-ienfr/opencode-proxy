@@ -477,7 +477,7 @@
     "observability/incidents.py": 119,
     "observability/metrics.py": 535,
     "observability/slo.py": 144,
-    "opencode.py": 34471,
+    "opencode.py": 34481,
     "ops/__init__.py": 13,
     "ops/desired_state.py": 132,
     "ops/env_store.py": 128,
