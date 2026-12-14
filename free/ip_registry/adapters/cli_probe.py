@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shutil
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -83,10 +84,34 @@ class CliStationProbe:
     def available(self) -> bool:
         return self._cli.is_file() and (self._home / ".local" / "share" / "opencode").is_dir()
 
+    def _station_home(self, station: int) -> Path:
+        """Home CLI isolé par station.
+
+        [6/6] Les 4-6 chaînes tournent en parallèle sur UN home partagé :
+        le verrou SQLite de ``opencode.db`` (WAL) ne supporte pas l'accès
+        concurrent, chaque sonde mourait en ``unable to open database
+        file`` → ``status=0`` → jamais de 200 → chaînes qui balayent le
+        catalogue à vide. Chaque station prépare sa propre copie du home
+        de référence (auth comprise), une fois, puis réutilise sa base.
+        """
+        station = int(station)
+        target = self._home.parent / f"{self._home.name}-station{station}"
+        marker = target / ".local" / "share" / "opencode"
+        if marker.is_dir():
+            return target
+        try:
+            if target.exists():
+                shutil.rmtree(target, ignore_errors=True)
+            shutil.copytree(self._home, target, ignore=shutil.ignore_patterns("locks", "*.lock"))
+        except Exception:  # noqa: BLE001 - repli : home partagé historique
+            return self._home
+        return target
+
     def _env(self, station: int) -> dict[str, str]:
         env = dict(os.environ)
-        env["HOME"] = str(self._home)
-        env["USERPROFILE"] = str(self._home)
+        _home = self._station_home(station)
+        env["HOME"] = str(_home)
+        env["USERPROFILE"] = str(_home)
         proxy = f"http://127.0.0.1:{8887 + int(station)}"
         env["HTTPS_PROXY"] = proxy
         env["HTTP_PROXY"] = proxy
@@ -123,7 +148,7 @@ class CliStationProbe:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 env=self._env(station),
-                cwd=str(self._home),
+                cwd=str(self._station_home(station)),
             )
         except Exception as exc:  # noqa: BLE001 - the probe must not crash a chain
             return ProbeResult(

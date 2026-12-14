@@ -349,6 +349,15 @@ class ComposeHostnameBinder:
             extra_path = self._root / extra_file
             if extra_path != overlay and extra_path.is_file():
                 command += ["-f", str(extra_path)]
+        # [6/6] Marqueur d'op propre pour le détecteur externe du manager
+        # (process séparé) : sans lui, chaque recreate légitime de la
+        # chaîne était dénoncé « HORS proxy ».
+        try:
+            _marker = self._root / "logs" / f"own_docker_ops_{int(station)}.marker"
+            _marker.parent.mkdir(parents=True, exist_ok=True)
+            _marker.write_text("", encoding="utf-8")
+        except Exception:
+            pass
         command += [
             "up",
             "-d",

@@ -713,7 +713,7 @@ class QuotaLedger:
                 rows = conn.execute(
                     "SELECT ip, day, bucket, used, successes, failures, "
                     "last_status, last_error, reset_at, source, "
-                    "first_seen_at, last_seen_at FROM quota_buckets"
+                    "first_seen_at, last_seen_at, last_ok_at FROM quota_buckets"
                 ).fetchall()
             finally:
                 conn.close()
@@ -739,6 +739,10 @@ class QuotaLedger:
                 exhausted=status == 429 and reset_at > now,
                 first_seen=max(0.0, float(row["first_seen_at"] or 0.0)),
                 last_seen=max(0.0, float(row["last_seen_at"] or 0.0)),
+                # [6/6] Le vrai dernier 200 survit au restart (colonne
+                # additive) : la règle 120 s après 200 redevient appliquable
+                # après reboot au lieu d'être reconstruite au feeling.
+                last_ok_at=max(0.0, float(row["last_ok_at"] or 0.0)),
                 source=str(row["source"] or "observed"),
             )
             # [200-then-429 fix] Old rows parked a 200-followed-by-429 to the
@@ -833,15 +837,16 @@ class QuotaLedger:
                     conn.execute(
                         "INSERT INTO quota_buckets("
                         "ip, model, day, bucket, used, successes, failures, "
-                        "last_status, last_error, reset_at, source, "
+                        "last_status, last_error, reset_at, last_ok_at, source, "
                         "first_seen_at, last_seen_at"
-                        ") VALUES(?,'default',?,?,?,?,?,?,?,?,?,?,?) "
+                        ") VALUES(?,'default',?,?,?,?,?,?,?,?,?,?,?,?) "
                         "ON CONFLICT(ip, model, day, bucket) DO UPDATE SET "
                         "used=excluded.used, successes=excluded.successes, "
                         "failures=excluded.failures, "
                         "last_status=excluded.last_status, "
                         "last_error=excluded.last_error, "
-                        "reset_at=excluded.reset_at, source=excluded.source, "
+                        "reset_at=excluded.reset_at, "
+                        "last_ok_at=excluded.last_ok_at, source=excluded.source, "
                         "last_seen_at=excluded.last_seen_at",
                         (
                             state.ip,
@@ -853,6 +858,7 @@ class QuotaLedger:
                             int(state.last_status),
                             state.last_error,
                             state.reset_at or None,
+                            state.last_ok_at or None,
                             state.source,
                             state.first_seen or saved_at,
                             state.last_seen or saved_at,

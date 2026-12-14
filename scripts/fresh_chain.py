@@ -1427,6 +1427,13 @@ def _clean_station_container(station: int) -> None:
     except Exception:
         return
     names = out.decode("utf-8", "ignore").splitlines()
+    # [6/6] Marqueur d'op propre pour le détecteur externe du manager.
+    try:
+        _marker = ROOT / "logs" / f"own_docker_ops_{int(station)}.marker"
+        _marker.parent.mkdir(parents=True, exist_ok=True)
+        _marker.write_text("", encoding="utf-8")
+    except Exception:
+        pass
     for name in stale_station_containers(names, station):
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60, creationflags=_NO_WINDOW)
 

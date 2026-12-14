@@ -18,7 +18,13 @@ _ADDITIVE_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
         ("quota_axis", "TEXT"),
     ),
     "observations": (("provider", "TEXT NOT NULL DEFAULT ''"),),
-    "quota_buckets": (("provider", "TEXT NOT NULL DEFAULT ''"),),
+    "quota_buckets": (
+        ("provider", "TEXT NOT NULL DEFAULT ''"),
+        # [6/6] Dernier 200 prouvé par IP/modèle : sans lui, la règle
+        # « 429 sans Retry-After < 5 min après un 200 → cooldown 120 s »
+        # est aveugle après restart et parque des IP saines jusqu'à minuit.
+        ("last_ok_at", "REAL"),
+    ),
     "qualification_candidates": (("lease_until", "REAL NOT NULL DEFAULT 0"),),
     "qualification_attempts": (
         ("dns_ms", "REAL NOT NULL DEFAULT 0"),

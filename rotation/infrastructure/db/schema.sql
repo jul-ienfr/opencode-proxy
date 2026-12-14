@@ -164,6 +164,7 @@ CREATE TABLE IF NOT EXISTS quota_buckets (
     last_status   INTEGER,
     last_error    TEXT,
     reset_at      REAL,
+    last_ok_at    REAL,
     source        TEXT NOT NULL DEFAULT 'observed',
     first_seen_at REAL NOT NULL,
     last_seen_at  REAL NOT NULL,

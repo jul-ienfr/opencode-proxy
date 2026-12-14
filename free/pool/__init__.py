@@ -3209,6 +3209,32 @@ class FreeIPPool:
                 except Exception:
                     pass
             return
+        # [6/6] Un timeout pendant que la station prouve encore des 200
+        # (preuves client fraîches, ledger chaud) ne doit JAMAIS la retirer
+        # du routage : les signaux tardifs d'une rafale morte la re-marquent
+        # en boucle après chaque 200 qui lève le marqueur, et elle clignote
+        # non-utilisable alors qu'elle sert. Le compteur d'échecs du ledger
+        # gardera la vérité (3 échecs consécutifs = dead) : ici, un 200
+        # récent sur l'IP courante vaut preuve de vie — on garde le marqueur
+        # traçable mais dégradé (servable en dernier recours), jamais bloquant.
+        if cause == "timeout":
+            try:
+                _cur_ip = str(getattr(target, "current_ip", "") or "").strip()
+                _fresh_proof = False
+                for _m in ("deepseek-v4.1-flash-free", "muse-ember-1.1-free", "mimo-v2.6-flash-free"):
+                    _lok, _lwhy = self._ledger_usable(_m, target)
+                    if _lok:
+                        _fresh_proof = True
+                        break
+                if _fresh_proof and _cur_ip:
+                    per["degraded_override"] = True
+                    try:
+                        self.save_pool_state()
+                    except Exception:
+                        pass
+                    return
+            except Exception:
+                pass
         # Éligibilité APRÈS marque (sans l'override courant : il est recalculé).
         per["degraded_override"] = False
         try:

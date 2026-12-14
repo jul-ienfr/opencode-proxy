@@ -924,6 +924,42 @@ def test_own_recreate_stays_silent(tmp_path, caplog):
     assert "HORS proxy" not in caplog.text
 
 
+def test_supervisor_recreate_via_marker_stays_silent(tmp_path, caplog, monkeypatch):
+    """[6/6] Le superviseur/chaîne recréent depuis d'autres process.
+
+    Leur marqueur ``logs/own_docker_ops_<n>.marker`` (mtime frais) doit
+    suffire à taire la fausse alerte « HORS proxy » : seul un vrai tiers
+    (ni manager, ni superviseur, ni chaîne) doit la déclencher.
+    """
+    import logging
+    import time as _time
+
+    from vpn.manager import _own_ops_marker_path
+
+    mgr = FakeVPNManager(_pc_cfg(tmp_path), tmp_path=tmp_path)
+    monkeypatch.setattr(
+        "vpn.manager._own_ops_marker_path", lambda _sid: _own_ops_marker_path(1)
+    )
+    mgr._detect_external_container_change({"started_at": "2026-09-08T10:00:00Z"})
+    mgr._last_own_docker_op_at = mgr._now_fn() - 500.0  # manager inactif
+    _marker = _own_ops_marker_path(1)
+    _marker.parent.mkdir(parents=True, exist_ok=True)
+    _marker.write_text("", encoding="utf-8")
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="vpn_manager"):
+        mgr._detect_external_container_change({"started_at": "2026-09-08T12:00:00Z"})
+    assert "HORS proxy" not in caplog.text
+    # Marqueur périmé (>120 s) : l'alerte revient.
+    _old = _time.time() - 500.0
+    import os as _os
+
+    _os.utime(_marker, (_old, _old))
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="vpn_manager"):
+        mgr._detect_external_container_change({"started_at": "2026-09-08T13:00:00Z"})
+    assert "HORS proxy" in caplog.text
+
+
 # ── Helpers pool ────────────────────────────────────────────────
 
 

@@ -33,6 +33,37 @@ def test_quota_ledger_persists_buckets_in_registry_db(tmp_path):
     assert not again.is_exhausted("1.1.1.1", "m", now=NOW)
 
 
+def test_last_ok_at_survives_sqlite_restart(tmp_path):
+    """[6/6] Le dernier 200 doit survivre au restart.
+
+    Avant : ``quota_buckets`` n'avait pas la colonne, ``last_ok_at``
+    repartait à 0 et la règle « 429 sans Retry-After < 5 min après un 200
+    → cooldown 120 s » parquait l'IP jusqu'à minuit UTC après chaque reboot.
+    """
+    db = tmp_path / "registry.db"
+    ledger = QuotaLedger(path=str(db), persist=True, clock=lambda: NOW)
+    ledger.note_result("9.9.9.9", "m", 200, now=NOW)
+    ledger.flush()
+    assert ledger.verdict("9.9.9.9", "m", now=NOW)["last_ok_at"] == NOW
+
+    reopened = QuotaLedger(path=str(db), persist=True, clock=lambda: NOW + 60.0)
+    verdict = reopened.verdict("9.9.9.9", "m", now=NOW + 60.0)
+    assert verdict["last_ok_at"] == NOW
+    assert verdict["verdict"] == "hot"
+
+    # 429 sans Retry-After 2 min après le 200 (post-restart) : cooldown 120 s,
+    # pas de parcage jusqu'à minuit.
+    reopened.note_result(
+        "9.9.9.9",
+        "m",
+        429,
+        error_type="FreeUsageLimitError",
+        retry_after=0.0,
+        now=NOW + 120.0,
+    )
+    assert reopened.reset_at("9.9.9.9", "m", now=NOW + 120.0) == NOW + 240.0
+
+
 def test_sqlite_purges_legacy_socks5_station_keys(tmp_path):
     db = tmp_path / "registry.db"
     ledger = QuotaLedger(path=str(db), persist=True, clock=lambda: NOW)

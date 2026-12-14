@@ -1156,6 +1156,19 @@ _MUTATING_DOCKER_VERBS = frozenset(
 )
 
 
+def _own_ops_marker_path(station: int) -> Path:
+    """[6/6] Marqueur partagé supervisor/chaîne ↔ manager.
+
+    Le superviseur et ``fresh_chain`` recréent les conteneurs depuis des
+    process séparés : ``_last_own_docker_op_at`` ne voit que les ops du
+    manager, donc chaque recreate légitime déclenchait une fausse alerte
+    « HORS proxy ». Le superviseur/chaîne horodatant ce fichier (mtime)
+    avant chaque op mutante, le manager le consulte en plus de sa propre
+    mémoire. Lecture seule côté manager, jamais bloquant.
+    """
+    return Path(__file__).resolve().parent.parent / "logs" / f"own_docker_ops_{int(station)}.marker"
+
+
 def _is_mutating_docker_op(args) -> bool:
     """True si la commande docker MUTE un conteneur (restart/recreate...).
 
@@ -9907,6 +9920,23 @@ class VPNManager:
                 own_age = 10**9
             if own_age < 120.0:
                 return  # notre propre op (restart/recreate) encore chaude
+            # [6/6] Le superviseur et fresh_chain tournent dans d'autres
+            # process : ils horodatent un marqueur partagé avant chaque op
+            # mutante. Sans ça, chaque recreate légitime (compose up du
+            # superviseur) était dénoncé « HORS proxy » et masquait les
+            # vraies interventions extérieures.
+            try:
+                _marker = _own_ops_marker_path(int(getattr(self, "_station", 0) or 0))
+                if _marker.is_file():
+                    import datetime as _dt
+
+                    _mtime = _dt.datetime.fromtimestamp(
+                        _marker.stat().st_mtime, tz=_dt.UTC
+                    ).timestamp()
+                    if time.time() - _mtime < 120.0:
+                        return
+            except Exception:
+                pass
             logger.warning(
                 "[extern] s%s conteneur %s (re)créé HORS proxy (started %s) — "
                 "ni watchdog, ni superviseur, ni dashboard ne l'ont ordonné",

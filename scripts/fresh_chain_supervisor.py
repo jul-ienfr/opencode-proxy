@@ -1025,6 +1025,17 @@ def _station_container(station: dict) -> str:
 def _docker_action(action: str, container: str) -> bool:
     if not container:
         return False
+    # [6/6] Marqueur d'op propre : le manager (process séparé) reconnaît
+    # nos restarts comme les siens au lieu de crier « HORS proxy ».
+    try:
+        _name = str(container)
+        _sid = _name.rsplit("-", 1)[-1]
+        _station_n = int(_sid) if _sid.isdigit() else 1
+        _marker = ROOT / "logs" / f"own_docker_ops_{_station_n}.marker"
+        _marker.parent.mkdir(parents=True, exist_ok=True)
+        _marker.write_text("", encoding="utf-8")
+    except Exception:
+        pass
     try:
         proc = subprocess.run(
             ["docker", action, container],
@@ -2288,6 +2299,9 @@ def _supervise() -> None:
     quota_scan_at: dict[int, float] = {}
     quota_scan_pending: set[int] = set()
     last_failed_at: dict[int, float] = {}
+    # [6/6] Station dont la chaîne vient d'être tuée pour âge maximal :
+    # la relance est immédiate (pas de cooldown d'échec).
+    expired_relaunch: dict[int, float] = {}
     healthy_since: dict[int, float] = {}
     previous_running: dict[int, bool] = {}
     last_mode: str | None = None
@@ -2938,7 +2952,15 @@ def _supervise() -> None:
                 # monopolise un slot : on la coupe pour rendre la main aux
                 # stations down qui attendent. Le compteur d'échecs et le
                 # backoff sont traités par le bloc « chain ended » ci-dessous.
+                # [6/6] Une chaîne TUÉE pour âge n'a pas échoué : elle était
+                # encore en train de balayer le catalogue (6766 candidats,
+                # ~3 min par candidat mort). La marquer « failed » imposait
+                # le cooldown complet avant relance et laissait la station
+                # down sans réparation pendant ce temps. On la relance
+                # immédiatement (tranche suivante, le curseur catalogue est
+                # persisté par la chaîne) et on ne compte pas d'échec.
                 if alive and _chain_expired(path):
+                    _expired_was_alive = True
                     log(
                         f"station {sid} chain exceeded {int(MAX_CHAIN_AGE_S)}s "
                         "— releasing repair slot"
@@ -2948,6 +2970,9 @@ def _supervise() -> None:
                         transport,
                         reason=f"max age {int(MAX_CHAIN_AGE_S)}s",
                     )
+                    if alive:
+                        expired_relaunch[sid] = time.time()
+                    del _expired_was_alive
                 running[sid] = alive
                 running_transport[sid] = transport
             # A scan flag without a live chain (code reload, crash, early
@@ -3045,6 +3070,12 @@ def _supervise() -> None:
                 # must not become a hot loop).
                 if previous_running.get(sid) and not running.get(sid) and sid in broken:
                     refresh_pending.discard(sid)
+                    if sid in expired_relaunch:
+                        # [6/6] Tuée pour âge, pas en échec : pas de cooldown,
+                        # pas d'incrément d'échec transport. La relance
+                        # immédiate est dans le bloc launch ci-dessous.
+                        expired_relaunch.pop(sid, None)
+                        continue
                     last_failed_at[sid] = time.time()
                     _TRANSPORT_FAILURES[sid] = _TRANSPORT_FAILURES.get(sid, 0) + 1
                     _used = str(running_transport.get(sid) or "wireguard")
@@ -3250,9 +3281,15 @@ def _supervise() -> None:
                         observe_logged[sid] = reason
                         log(f"observe: station {sid} would repair ({reason})")
                     continue
-                failed_ago = time.time() - last_failed_at.get(sid, 0.0)
-                if last_failed_at.get(sid) and failed_ago < failure_cooldown:
-                    continue
+                # [6/6] Chaîne tuée pour âge maximal : relance immédiate,
+                # le cooldown d'échec ne s'applique pas (elle balayait
+                # encore le catalogue, elle n'a pas échoué).
+                if sid in expired_relaunch:
+                    expired_relaunch.pop(sid, None)
+                else:
+                    failed_ago = time.time() - last_failed_at.get(sid, 0.0)
+                    if last_failed_at.get(sid) and failed_ago < failure_cooldown:
+                        continue
                 # [P0 2026-11-11] Ne jamais prendre la réserve de stations qui
                 # servent encore. Un refresh proactif doit laisser >=3 usables ;
                 # une réparation d'une station déjà down ne consomme aucune
