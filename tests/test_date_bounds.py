@@ -76,8 +76,12 @@ class TestNormalizeDateBound:
     """Pass-through rule: only a bare YYYY-MM-DD is treated as a local day."""
 
     def test_bare_date_is_converted(self):
+        # Local day → UTC bound : offset positif (Paris +1/+2) → le jour
+        # commence la veille en UTC ; offset nul (runner CI UTC) → le 16.
         out = _normalize_date_bound("2026-08-16", end_of_day=False)
-        assert isinstance(out, str) and out.endswith("Z") and out.startswith("2026-08-15")
+        assert isinstance(out, str) and out.endswith("Z")
+        expected_prefix = "2026-08-15" if GMTOFF > 0 else "2026-08-16"
+        assert out.startswith(expected_prefix), out
 
     def test_z_timestamp_passes_through(self):
         assert _normalize_date_bound("2026-08-16T15:21:29Z", end_of_day=False) == "2026-08-16T15:21:29Z"

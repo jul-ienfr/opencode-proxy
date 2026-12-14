@@ -66,6 +66,7 @@ def test_python_executable_posix_passthrough(monkeypatch):
 # ── core.process : hidden_kwargs / run_hidden forcent le bit ─────────────
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="CREATE_NO_WINDOW bit: Windows only")
 def test_hidden_kwargs_or_forces_bit(monkeypatch):
     monkeypatch.setattr(process, "IS_WINDOWS", True)
     kwargs = process.hidden_kwargs(creationflags=0)
@@ -76,6 +77,7 @@ def test_hidden_kwargs_or_forces_bit(monkeypatch):
     assert kwargs["creationflags"] & 0x00000200
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="CREATE_NO_WINDOW bit: Windows only")
 def test_run_hidden_forces_bit_and_rejects_shell(monkeypatch):
     calls = []
 
@@ -110,6 +112,7 @@ def test_run_hidden_detach_posix_forces_session(monkeypatch):
     assert calls[-1][1]["start_new_session"] is True
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="CREATE_NO_WINDOW bit: Windows only")
 def test_async_helpers_force_flag(monkeypatch):
     seen = {}
 
@@ -126,6 +129,7 @@ def test_async_helpers_force_flag(monkeypatch):
     assert callable(process.popen_hidden_async)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="CREATE_NO_WINDOW bit: Windows only")
 def test_run_hidden_async_forces_flag(monkeypatch):
     seen = {}
 

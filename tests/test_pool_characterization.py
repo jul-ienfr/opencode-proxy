@@ -193,9 +193,17 @@ def _station(sid: int):
     return SimpleNamespace(_station=sid, _geo_forced_pool=None)
 
 
-def test_launch_rotation_delegates_to_supervisor():
+def test_launch_rotation_delegates_to_supervisor(monkeypatch):
     station = _station(1)
     pool = _rotation_pool(station, repair_owner="supervisor")
+    # La delegation exige un superviseur vivant : sans lockfile live, le pool
+    # reprend la main (comportement P0 voulu). On simule donc le superviseur
+    # vivant ET non bloque, sinon le test depend de logs/ local (CI propre).
+    import free.pool as _fp
+
+    monkeypatch.setattr(_fp, "_fresh_chain_supervisor_alive", lambda: True)
+    monkeypatch.setattr(_fp, "_fresh_chain_supervisor_paused", lambda: False)
+    monkeypatch.setattr(_fp, "_supervisor_stalled", lambda station: False)
     pool._launch_rotation(station)
     assert pool.repairs == [(station, "rotation-delegated")]
     assert pool._pending == set()

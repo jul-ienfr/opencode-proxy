@@ -89,6 +89,12 @@ def test_docstrings_are_not_flagged(tmp_path):
 
 
 def test_hidden_kwargs_enforce_no_window_on_windows(monkeypatch):
+    # Sur Linux, CREATE_NO_WINDOW vaut 0 : le bit ne peut pas être forcé.
+    # Le test simule Windows via IS_WINDOWS mais la constante reste POSIX.
+    if sys.platform != "win32":
+        import pytest
+
+        pytest.skip("CREATE_NO_WINDOW bit: Windows only")
     from core import process
 
     monkeypatch.setattr(process, "IS_WINDOWS", True)
@@ -142,6 +148,9 @@ def test_python_executable_is_not_hardcoded(tmp_path, monkeypatch):
 def test_run_hidden_forces_no_window_and_rejects_shell(monkeypatch):
     import pytest
 
+    if sys.platform != "win32":
+        pytest.skip("CREATE_NO_WINDOW bit: Windows only")
+
     from core import process
 
     calls = []
@@ -172,6 +181,9 @@ def test_hidden_kwargs_and_async_helpers_exist():
 def test_assert_hidden_kwargs_rejects_visible_kwargs(monkeypatch):
     import pytest
 
+    if sys.platform != "win32":
+        pytest.skip("CREATE_NO_WINDOW bit: Windows only")
+
     from core import process
 
     monkeypatch.setattr(process, "IS_WINDOWS", True)
@@ -200,6 +212,10 @@ def test_hidden_kwargs_rejects_posix_start_new_session_false(monkeypatch):
 
 
 def test_hidden_kwargs_input_drops_stdin_default(monkeypatch):
+    if sys.platform != "win32":
+        import pytest
+
+        pytest.skip("CREATE_NO_WINDOW bit: Windows only")
     from core import process
 
     monkeypatch.setattr(process, "IS_WINDOWS", True)
@@ -209,6 +225,10 @@ def test_hidden_kwargs_input_drops_stdin_default(monkeypatch):
 
 
 async def test_run_hidden_async_forces_no_window(monkeypatch):
+    if sys.platform != "win32":
+        import pytest
+
+        pytest.skip("CREATE_NO_WINDOW bit: Windows only")
     import asyncio
 
     from core import process

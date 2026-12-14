@@ -111,6 +111,12 @@ def test_strict_health_rejects_auth_failed_and_stale_egress():
     assert pool.model_usable("m", st1)[0] is False
     st1._auth_failed = False
     st1._last_effective_ok_at = time.monotonic() - 600.0
+    # Le contrat prend aussi health.last_ok_at en compte (preuve watchdog) :
+    # sur un pool neuf il vaut 0.0, donc stale doit rejeter. Si un etat
+    # restaure a laisse une preuve recente, on la neutralise explicitement.
+    _h = pool._station_health.get(1)
+    if _h is not None:
+        _h.last_ok_at = 0.0
     assert pool.station_usable(st1) is False
     # st2 reste sain.
     assert pool.station_usable(st2) is True

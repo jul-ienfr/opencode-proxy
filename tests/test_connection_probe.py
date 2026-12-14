@@ -74,6 +74,14 @@ def _manager(*, station: int = 1, ip: str = "1.2.3.4", started: str = "boot-1", 
 def _isolated(monkeypatch):
     oc._CONNECTION_PROOFS.clear()
     monkeypatch.setattr(oc, "_free_ip_pool", _FakePool())
+    # Horloge fixturee : les seeds valent last_*=0.0, donc « du » des que
+    # monotonic() depasse le retry (300 s). Sur une machine dont l'uptime
+    # depasse 300 s ca passe tout seul ; sur un runner CI fraichement boote
+    # (monotonic < 300) les re-sondes restaient silencieuses. On fige donc
+    # le temps a une valeur large et deterministe pour tous ces tests.
+    import time as _time
+
+    monkeypatch.setattr(_time, "monotonic", lambda: 10_000_000.0)
     yield
     oc._CONNECTION_PROOFS.clear()
 
