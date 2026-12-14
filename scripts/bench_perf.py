@@ -343,13 +343,13 @@ HOT_PATH_BUDGETS = {
 def run_benches() -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, object]] = {}
     for name, (fn, budget, desc) in BUDGETS.items():
-        value = round(fn(), 3)
+        value = round(fn(), 3)  # type: ignore[operator]
         out[name] = {"value": value, "budget": budget, "desc": desc}
     for name, r in bench_conversion_cache().items():
         out[name] = {"value": float(r), "budget": None, "desc": "cache conversion hit/miss (référence)"}
     for name, (fn, budget, desc) in HOT_PATH_BUDGETS.items():
         try:
-            value = round(fn(), 3)
+            value = round(fn(), 3)  # type: ignore[operator]
         except Exception as e:
             out[name] = {"value": 9999.0, "budget": budget, "desc": f"{desc} — ERREUR: {e}"}
             continue

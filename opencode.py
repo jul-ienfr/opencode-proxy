@@ -3477,7 +3477,7 @@ async def lifespan(app):
         _boot_sync_ck()
         # fail-closed: si control_enabled mais clé divergente après sync, WARN (boot refuse si fichier manquant)
         try:
-            import yaml as _yboot
+            import yaml as _yboot  # type: ignore[import-untyped]
 
             _ck_yaml = str(
                 (
@@ -3960,7 +3960,7 @@ async def lifespan(app):
     _config_watch_state: dict = {"mtime": None}
 
     async def _periodic_config_watch():
-        import yaml as _yaml
+        import yaml as _yaml  # type: ignore[import-untyped]
 
         from config import settings as _cfg
 
