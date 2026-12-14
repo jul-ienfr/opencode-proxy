@@ -14,7 +14,12 @@ jobs:
     # trop court).
     timeout-minutes: 25
     steps:
+      # fetch-depth: 0 obligatoire pour gitleaks : sans historique complet,
+      # le périmètre `before^..after` du step gitleaks est introuvable
+      # (échec "unknown revision" sur push multi-commits, run 49412252792).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

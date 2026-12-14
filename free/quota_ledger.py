@@ -758,7 +758,10 @@ class QuotaLedger:
                     state.reset_at, max(state.last_seen, now) + 120.0
                 )
                 state.source = "grace-after-200"
-                state.last_ok_at = max(state.last_seen, now)
+                # [P1.B/T014] Ne pas fabriquer un dernier 200 : on garde le
+                # vrai last_ok_at relu (ou 0 si inconnu). Le rattrapage
+                # ne fait que raccourcir le reset des lignes deja
+                # prouvees (successes > 0), il n'invente pas de preuve.
             self._items[(state.ip, state.day, state.bucket)] = state
         self._enforce_cap_locked()
         self._prune_locked(now)

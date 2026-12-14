@@ -64,6 +64,68 @@ def test_last_ok_at_survives_sqlite_restart(tmp_path):
     assert reopened.reset_at("9.9.9.9", "m", now=NOW + 120.0) == NOW + 240.0
 
 
+def test_migration_last_ok_at_sur_copie_sans_perte(tmp_path):
+    """[P1.B/T013] Migration additive testée sur copie (constitution XIII).
+
+    Une base ancienne (``quota_buckets`` sans ``last_ok_at``) est migrée
+    par ``apply_schema`` sur une copie backupée via ``VACUUM INTO`` :
+    colonne ajoutée, lignes préservées, ``integrity_check`` ok, et le
+    cycle 200 → restart → 429 sans Retry-After < 5 min donne 120 s.
+    """
+    import sqlite3
+
+    from rotation.infrastructure.db.migrate import apply_schema, connect
+
+    src = tmp_path / "before.db"
+    conn = sqlite3.connect(src)
+    conn.execute(
+        "CREATE TABLE quota_buckets ("
+        " ip TEXT, model TEXT, day TEXT, bucket TEXT, used INTEGER,"
+        " successes INTEGER, failures INTEGER, last_status INTEGER,"
+        " last_error TEXT, reset_at REAL, source TEXT,"
+        " first_seen_at REAL, last_seen_at REAL,"
+        ' PRIMARY KEY(ip, model, day, bucket))'
+    )
+    conn.execute(
+        "INSERT INTO quota_buckets VALUES"
+        "('9.9.9.7','m','20261214','default',3,2,1,429,'FreeUsageLimitError',"
+        f"{NOW + 86000},'observed',{NOW - 600},{NOW - 60})"
+    )
+    conn.commit()
+    conn.close()
+
+    backup = tmp_path / "backup.db"
+    conn = sqlite3.connect(src)
+    conn.execute("VACUUM INTO ?", (str(backup),))
+    conn.close()
+
+    conn = connect(src)
+    apply_schema(conn)
+    conn.close()
+
+    conn = sqlite3.connect(src)
+    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(quota_buckets)")]
+    assert "last_ok_at" in cols
+    n = conn.execute("SELECT COUNT(*) FROM quota_buckets").fetchone()[0]
+    assert n == 1
+    conn.close()
+
+    ledger = QuotaLedger(path=str(src), persist=True, clock=lambda: NOW)
+    ledger.note_result("9.9.9.7", "m", 200, now=NOW + 10.0)
+    ledger.flush()
+    reopened = QuotaLedger(path=str(src), persist=True, clock=lambda: NOW + 70.0)
+    reopened.note_result(
+        "9.9.9.7",
+        "m",
+        429,
+        error_type="FreeUsageLimitError",
+        retry_after=0.0,
+        now=NOW + 130.0,
+    )
+    assert reopened.reset_at("9.9.9.7", "m", now=NOW + 130.0) == NOW + 250.0
+
+
 def test_sqlite_purges_legacy_socks5_station_keys(tmp_path):
     db = tmp_path / "registry.db"
     ledger = QuotaLedger(path=str(db), persist=True, clock=lambda: NOW)

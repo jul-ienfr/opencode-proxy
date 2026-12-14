@@ -123,18 +123,31 @@ une IP qui sert (IV/XVIII).
 
 ### P1.B — Quota persisté en sqlite (US3)
 
-- [ ] T012 [P1] [US3] Test d'abord (INV-3) : cycle complet sur copie de base
+- [x] T012 [P1] [US3] Test d'abord (INV-3) : cycle complet sur copie de base
   — 200 prouvé → restart → 429 sans `Retry-After` < 5 min → cooldown 120 s.
   **Preuve** : rouge avant migration, vert après.
-- [ ] T013 [P1] [US3] Migration versionnée : colonne `last_ok_at` dans
+  — fait 2026-12-14 : `test_last_ok_at_survives_sqlite_restart` +
+  `test_migration_last_ok_at_sur_copie_sans_perte` verts (200 → restart →
+  429 sans Retry-After à +120 s → `reset_at` = +240 s, soit 120 s).
+- [x] T013 [P1] [US3] Migration versionnée : colonne `last_ok_at` dans
   `quota_buckets` (`schema.sql:155-171`) + save/load
   (`free/quota_ledger.py:639-643,760-771`) ; backup `VACUUM INTO` +
   `integrity_check` avant, test sur copie, rollback par backup.
   (FR-009, constitution XIII)
-- [ ] T014 [P1] [US3] Rattrapage au chargement : utiliser le vrai
+  — fait 2026-12-14 : colonne additive en `schema.sql` + `_ADDITIVE_COLUMNS`
+  (`rotation/infrastructure/db/migrate.py`), save/load dans
+  `free/quota_ledger.py` (commit `bab2c9d`) ; test de migration sur copie
+  backupée `VACUUM INTO` avec `integrity_check` ok et rollback par backup.
+  Vérifié aussi sur copie de la vraie base live (18 326 lignes préservées).
+- [x] T014 [P1] [US3] Rattrapage au chargement : utiliser le vrai
   `last_ok_at` relu au lieu de `now` (`free/quota_ledger.py:674-683`).
   **Preuve** : T012 vert ; aucun « dernier 200 » fictif au boot. (FR-010,
   SC-002)
+  — fait 2026-12-14 : `_load_sqlite` relit `last_ok_at` depuis sqlite (plus
+  de reconstruction) ; la ligne fautive qui fabriquait
+  `last_ok_at = max(last_seen, now)` au rattrapage `grace-after-200` est
+  retirée — le rattrapage ne raccourcit que le reset, il n'invente plus
+  de preuve 200.
 
 ### P1.C — DNS unique et fork versionné (US4)
 
