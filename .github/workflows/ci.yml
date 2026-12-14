@@ -67,8 +67,10 @@ jobs:
         # 022 : réserve client, budget probe/client, TTL, poison, 429
         # raisonné, réglages runtime. Ces tests sont rapides ; un pas dédié
         # les rend visibles au lieu de les noyer dans la couverture.
+        # `python -m pytest` (pas `pytest` nu) : met la racine du dépôt dans
+        # sys.path, sinon `import free`/`dashboard` échoue en checkout propre.
         run: >-
-          pytest -q tests/test_zero_429.py tests/test_client_reserve.py
+          python -m pytest -q tests/test_zero_429.py tests/test_client_reserve.py
           tests/test_reserve_settings.py
       - name: Tests with coverage
         # [V8.4] `-m "not docker"` : le seul test Docker-marké (chaos kill -9)
