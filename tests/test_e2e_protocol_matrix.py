@@ -501,6 +501,10 @@ def _install_seams(monkeypatch, recorder: UpstreamRecorder):
     monkeypatch.setattr(oc, "_estimate_input_tokens", lambda *a, **k: 7, raising=False)
     monkeypatch.setattr(oc, "_alias_for_key", lambda key: "test-alias", raising=False)
     monkeypatch.setattr(oc, "_try_free_model_first", _no_free, raising=False)
+    # [hermeticite CI] La jambe payante simulee exige une cle "utilisable"
+    # factice : sans .env (checkout propre), _has_usable_paid_key() rend
+    # False et le handler coupe en 503 avant meme l'appel a l'amont fake.
+    monkeypatch.setattr(oc, "_has_usable_paid_key", lambda *a, **k: True, raising=False)
     monkeypatch.setattr(oc, "_response_cache", _NullCache(), raising=False)
 
     # [Lot Z, plan §19.5 option A] La matrice veut l'endpoint induit par
