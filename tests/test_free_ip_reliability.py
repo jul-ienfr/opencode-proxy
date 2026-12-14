@@ -7,6 +7,7 @@ minimaux et ``_yaml_get`` est injecté. Aucun modèle n'est substitué.
 from __future__ import annotations
 
 import threading
+import time
 
 import pytest
 
@@ -64,6 +65,44 @@ def test_bad_ip_without_success_is_quarantined(monkeypatch):
     # Un succès sur la même IP lève la quarantaine (early recovery).
     pool.note_model_ip("deepseek-v4.1-flash-free", st, 200)
     assert pool.model_ip_bad("deepseek-v4.1-flash-free", st) is False
+
+
+def test_success_on_current_ip_clears_bad_until(monkeypatch):
+    pool = _pool(monkeypatch)
+    st = _Station()
+    pool._per = {
+        1: {
+            "bad_until": time.monotonic() + 60.0,
+            "bad_cause": "quota",
+            "degraded_override": False,
+            "last_confirmed_ip": "10.0.0.1",
+        }
+    }
+    pool.note_model_ip("deepseek-v4.1-flash-free", st, 200)
+    assert not pool._per[1].get("bad_until")
+    assert pool._per[1].get("bad_cause") is None
+
+
+def test_success_on_other_ip_keeps_bad_until(monkeypatch):
+    pool = _pool(monkeypatch)
+    st = _Station(ip="10.0.0.9")
+    pool._per = {
+        1: {
+            "bad_until": time.monotonic() + 60.0,
+            "bad_cause": "quota",
+            "degraded_override": False,
+            "last_confirmed_ip": "10.0.0.1",
+        }
+    }
+    # `_per_station` ré-ancre `last_confirmed_ip` sur l'IP courante (10.0.0.9)
+    # et lève le marqueur de l'IP précédente : le 200 sur cette IP ne doit pas
+    # lever un marqueur reposé ensuite pour une IP différente.
+    pool.note_model_ip("deepseek-v4.1-flash-free", st, 200, ip="10.0.0.9")
+    pool._per[1]["bad_until"] = time.monotonic() + 60.0
+    pool._per[1]["bad_cause"] = "quota"
+    pool._per[1]["last_confirmed_ip"] = "10.0.0.1"
+    pool.note_model_ip("deepseek-v4.1-flash-free", st, 200, ip="10.0.0.9")
+    assert pool._per[1].get("bad_until")
 
 
 FREE_BODY = (

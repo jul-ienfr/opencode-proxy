@@ -2399,6 +2399,36 @@ class FreeIPPool:
                     st["consecutive_429"] = 0
                     st["last_ok_at"] = now
                     st["blocked_until"] = 0.0
+                    # [stations-fix] Un 200 observé sur l'IP courante lève aussi
+                    # le bad-mark par station (`bad_until`) : sinon une station
+                    # dont le tunnel répond restait affichée non utilisable
+                    # jusqu'à l'expiration du marqueur (34-36 s observés en
+                    # live), alors même que la preuve client venait d'être
+                    # renouvelée. On ne touche pas un marqueur posé pour une
+                    # IP précédente (le 200 porte sur l'IP résolue ici).
+                    try:
+                        _eff_ip = str(
+                            ip or getattr(station, "current_ip", "") or ""
+                        ).strip()
+                        # Lecture directe de l'état par station : `_per_station`
+                        # ré-ancre l'IP et lève lui-même le marqueur d'une IP
+                        # précédente, ce qui masquerait la portée du 200.
+                        _sid = int(getattr(station, "_station", 0) or 0)
+                        _per = (getattr(self, "_per", None) or {}).get(_sid)
+                        if _per is None and _sid:
+                            _per = self._per_station(station)
+                        if (
+                            _eff_ip
+                            and _per is not None
+                            and str(_per.get("last_confirmed_ip") or "") == _eff_ip
+                            and (_per.get("bad_until") or _per.get("bad_cause"))
+                        ):
+                            _per["bad_until"] = 0.0
+                            _per["bad_cause"] = None
+                            _per["degraded_override"] = False
+                            self._dirty_state = True
+                    except Exception:
+                        pass
                     # [fleet-guard 2026-11-03] A real client 200 is the
                     # strongest egress proof there is. It must clear a
                     # ``tunnel_down`` set by a synthetic probe that timed out
@@ -2517,6 +2547,32 @@ class FreeIPPool:
 
     def model_ip_bad(self, model: str, station, *, ip: str | None = None) -> bool:
         return self.model_ip_block_remaining(model, station, ip=ip) > 0.0
+
+    def model_blocked(self, model: str, station, *, ip: str | None = None) -> bool:
+        """Vrai si (modèle, IP) est fermé par un blocage horloge/ledger.
+
+        Couvre la quarantaine pool (``blocked_until``), le lease quota
+        (``quota-blocked``/``bad-ip``) et le bucket journalier épuisé.
+        ``unproven`` (aucune preuve ledger) n'est PAS un blocage : une IP
+        jamais testée doit être sondée par la preuve à la connexion, pas
+        re-sondée en boucle. Fail-soft : toute erreur → ``False`` (la
+        sélection reste autoritaire, ceci ne fait que déclencher une sonde).
+        """
+        try:
+            if self.model_ip_bad(model, station, ip=ip):
+                return True
+            if getattr(self, "_quota_enabled", False):
+                _src = getattr(self, "_quota", None)
+                if _src is not None:
+                    _ok, _why = _src.model_usable(model, station, ip=ip)
+                    if not _ok and _why in ("quota-blocked", "bad-ip", "exhausted"):
+                        return True
+            _lok, _lwhy = self._ledger_usable(model, station, ip=ip)
+            if not _lok and _lwhy == "daily-bucket-exhausted":
+                return True
+        except Exception:
+            return False
+        return False
 
     def note_model_global_cooldown(self, model: str, seconds: float) -> None:
         """Pose/étend un cooldown global pour un modèle.

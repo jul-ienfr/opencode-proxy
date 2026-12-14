@@ -26251,14 +26251,68 @@ async def _free_idle_probe_loop() -> None:
 _CONNECTION_PROOFS: dict[int, dict] = {}
 _CONNECTION_PROOF_MAX_ATTEMPTS = 3
 _CONNECTION_PROOF_RETRY_S = 30.0
+# [stations-fix] Re-sonde bornée des leases bloqués : un 429 pose un blocage
+# horloge (quota 300 s, bad-ip 900 s, ledger plafonné 1200 s) mais aucun
+# mécanisme ne re-testait ces leases — la station restait affichée non
+# utilisable alors que son tunnel répondait 200 en live. On re-sonde le
+# modèle réellement évalué (statut client), espacé de 300 s, au plus
+# _CONNECTION_REPROBE_MAX fois par identité de tunnel. Seul un vrai 200
+# lève le blocage (note_model_ip) ; un 429 réel le repose. Les échecs locaux
+# (0, timeout, « aucun profil vérifié ») ne consomment pas le budget et ne
+# touchent jamais au ledger : seul un 429 amont prouvé réalimente un blocage.
+_CONNECTION_REPROBE_MAX = 5
+_CONNECTION_REPROBE_RETRY_S = 300.0
 
 
 def _connection_proof_state(station: int) -> dict:
     state = _CONNECTION_PROOFS.get(station)
     if state is None:
-        state = {"identity": None, "attempts": 0, "last_at": 0.0}
+        state = {
+            "identity": None,
+            "attempts": 0,
+            "last_at": 0.0,
+            "models": {},
+        }
         _CONNECTION_PROOFS[station] = state
+    elif not isinstance(state.get("models"), dict):
+        state["models"] = {}
     return state
+
+
+def _connection_proof_model_state(state: dict, model: str) -> dict:
+    per_model = state.setdefault("models", {})
+    entry = per_model.get(model)
+    if entry is None:
+        entry = {"attempts": 0, "last_at": 0.0, "reprobe_attempts": 0, "last_reprobe_at": 0.0}
+        per_model[model] = entry
+    return entry
+
+
+def _connection_probe_models(pool) -> list[str]:
+    """Modèles à prouver/re-sonder : celui du statut client, puis le défaut.
+
+    La preuve à la connexion ne sondait que ``deepseek-v4.1-flash-free``
+    alors que le verdict client évalue souvent ``muse-ember-1.1-free`` (ou le
+    premier ``probe_models``) : des tunnels sains restaient « non utilisables »
+    faute de preuve pour le modèle évalué. Ordre dédupliqué, borné à 2.
+    """
+    from free.egress_probes import DEFAULT_PROBE_MODEL
+
+    candidates: list[str] = []
+    try:
+        getter = getattr(pool, "_station_status_model", None)
+        if callable(getter):
+            picked = getter()
+            if picked:
+                candidates.append(str(picked).strip().lower())
+    except Exception:
+        pass
+    candidates.append(DEFAULT_PROBE_MODEL)
+    out: list[str] = []
+    for mid in candidates:
+        if mid and mid not in out:
+            out.append(mid)
+    return out[:2]
 
 
 async def _prove_connected_stations_once(
@@ -26271,6 +26325,14 @@ async def _prove_connected_stations_once(
     cette identité, puis plus jamais tant qu'elle ne change pas. Le succès
     écrit la preuve client qui vaut pour toute la vie du tunnel ; un 429 réel
     alimente le ledger. Aucun sondage périodique d'un tunnel déjà prouvé.
+
+    [stations-fix] Deux déclencheurs bornés par (station, modèle, identité) :
+    la preuve initiale (ci-dessus), et une re-sonde des leases bloqués
+    (``pool.model_blocked``) espacée de ``_CONNECTION_REPROBE_RETRY_S`` et
+    plafonnée à ``_CONNECTION_REPROBE_MAX`` essais concluants (200/429). Un
+    vrai 200 réadmet la station via ``note_model_ip`` (qui lève lease quota,
+    état spent/burned et bad-mark) ; un 429 réel repose le blocage. Les
+    échecs locaux (statut 0) n'écrivent rien et ne consomment pas le budget.
     """
     import shared_state
 
@@ -26278,6 +26340,7 @@ async def _prove_connected_stations_once(
     from free.egress_probes import DEFAULT_PROBE_MODEL, probe_proxy_free_gate
 
     managers = list(getattr(shared_state, "vpn_managers", None) or [])
+    pool = _free_ip_pool
     model = DEFAULT_PROBE_MODEL
     try:
         limit = max(1, min(6, int(limit)))
@@ -26302,56 +26365,105 @@ async def _prove_connected_stations_once(
         identity = _se.tunnel_identity(mgr)
         if identity is None:
             continue
-        if _se.get(mgr, model) is not None:
-            continue
         state = _connection_proof_state(station)
         if state["identity"] != identity:
-            state.update(identity=identity, attempts=0, last_at=0.0)
-        if state["attempts"] >= _CONNECTION_PROOF_MAX_ATTEMPTS:
-            continue
-        if now_m - float(state["last_at"] or 0.0) < _CONNECTION_PROOF_RETRY_S:
-            continue
-        state["attempts"] += 1
-        state["last_at"] = now_m
-        try:
-            outcome = await probe_proxy_free_gate(
-                str(getattr(mgr, "socks5_url", "") or ""),
-                provider=str(getattr(mgr, "provider", "") or "nordvpn"),
-                egress_ip=identity.ip,
-                label=f"connect:s{station}",
-                model=model,
-                timeout=timeout,
+            state.update(
+                identity=identity,
+                attempts=0,
+                last_at=0.0,
+                models={},
             )
-        except Exception as exc:
-            probed.append({"station": station, "status": 0, "error": str(exc)[:160]})
-            continue
-        proof = _idle_probe_outcome_status(outcome)
-        if proof == 200:
+        for mid in _connection_probe_models(pool):
+            if len(probed) >= limit:
+                break
+            if _se.get(mgr, mid) is not None:
+                continue
+            entry = _connection_proof_model_state(state, mid)
+            blocked = False
             try:
-                _se.record(mgr, identity, model)
+                blocked = bool(
+                    pool is not None
+                    and callable(getattr(pool, "model_blocked", None))
+                    and pool.model_blocked(mid, mgr, ip=identity.ip)
+                )
+            except Exception:
+                blocked = False
+            initial_due = (
+                int(state.get("attempts") or 0) < _CONNECTION_PROOF_MAX_ATTEMPTS
+                and now_m - float(state.get("last_at") or 0.0)
+                >= _CONNECTION_PROOF_RETRY_S
+            )
+            reprobe_due = (
+                blocked
+                and int(entry.get("reprobe_attempts") or 0) < _CONNECTION_REPROBE_MAX
+                and now_m - float(entry.get("last_reprobe_at") or 0.0)
+                >= _CONNECTION_REPROBE_RETRY_S
+            )
+            if not initial_due and not reprobe_due:
+                continue
+            try:
+                outcome = await probe_proxy_free_gate(
+                    str(getattr(mgr, "socks5_url", "") or ""),
+                    provider=str(getattr(mgr, "provider", "") or "nordvpn"),
+                    egress_ip=identity.ip,
+                    label=f"connect:s{station}",
+                    model=mid,
+                    timeout=timeout,
+                )
+            except Exception as exc:
+                probed.append({"station": station, "status": 0, "error": str(exc)[:160]})
+                continue
+            proof = _idle_probe_outcome_status(outcome)
+            if proof == 200:
+                try:
+                    _se.record(mgr, identity, mid)
+                except Exception:
+                    pass
+            elif proof == 0:
+                # Échec local (timeout, profil non vérifié, trame d'erreur) :
+                # ce n'est pas un verdict amont. On espace le prochain essai
+                # sans consommer ni le budget initial ni celui de re-sonde,
+                # et on n'écrit rien dans le ledger.
+                entry["last_at"] = now_m
+                entry["last_reprobe_at"] = now_m
+                probed.append(
+                    {
+                        "station": station,
+                        # proof (0/200/429), never the raw HTTP status: a 200 that
+                        # carries an error frame is not a proof (principe VII).
+                        "status": proof,
+                    }
+                )
+                continue
+            # Verdict amont concluant (200 ou 429 réel) : seuls ces essais
+            # consomment les budgets bornés.
+            state["attempts"] = int(state.get("attempts") or 0) + 1
+            state["last_at"] = now_m
+            entry["attempts"] = int(entry.get("attempts") or 0) + 1
+            entry["last_at"] = now_m
+            if blocked:
+                entry["reprobe_attempts"] = int(entry.get("reprobe_attempts") or 0) + 1
+                entry["last_reprobe_at"] = now_m
+            try:
+                if pool is not None and proof:
+                    kwargs = {
+                        "ip": identity.ip,
+                        "body": getattr(outcome, "body", None) or None,
+                    }
+                    if proof == 429:
+                        kwargs["error_type"] = "FreeUsageLimitError"
+                        kwargs["retry_after"] = 1200.0
+                    pool.note_model_ip(mid, mgr, proof, **kwargs)
             except Exception:
                 pass
-        try:
-            pool = _free_ip_pool
-            if pool is not None and proof:
-                kwargs = {
-                    "ip": identity.ip,
-                    "body": getattr(outcome, "body", None) or None,
+            probed.append(
+                {
+                    "station": station,
+                    # proof (0/200/429), never the raw HTTP status: a 200 that
+                    # carries an error frame is not a proof (principe VII).
+                    "status": proof,
                 }
-                if proof == 429:
-                    kwargs["error_type"] = "FreeUsageLimitError"
-                    kwargs["retry_after"] = 1200.0
-                pool.note_model_ip(model, mgr, proof, **kwargs)
-        except Exception:
-            pass
-        probed.append(
-            {
-                "station": station,
-                # proof (0/200/429), never the raw HTTP status: a 200 that
-                # carries an error frame is not a proof (principe VII).
-                "status": proof,
-            }
-        )
+            )
     return {"ok": True, "model": model, "probed": probed}
 
 
