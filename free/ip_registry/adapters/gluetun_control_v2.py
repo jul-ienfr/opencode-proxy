@@ -19,6 +19,7 @@ from free.control_plane.client import GluetunControlClient, legacy_fallback_reas
 from free.control_plane.errors import (
     ActiveJob,
     ControlPlaneError,
+    ControlPlaneTimeout,
     ControlPlaneUnavailable,
     Exhausted,
     UnknownTarget,
@@ -114,39 +115,53 @@ class GluetunControlV2Binder:
             if hot_type == "auto":
                 hot_type = "wireguard"
             body = self._hot_settings_body(hostname, hot_type, openvpn_protocol)
+            egress = ""
+            _hot_failed = False
             try:
                 egress = await self._to_thread(
                     self._hot_settings_bind, hostname, body
                 )
-            except Exception as exc:  # noqa: BLE001 - a hot bind failure is a candidate refusal
-                return BindResult(
-                    False,
-                    hostname,
-                    error=f"hot-settings:{type(exc).__name__}:{exc}",
-                )
-            expected = str(expected_egress_ip or "").strip()
-            if expected and egress and egress != expected:
-                return BindResult(
-                    False,
-                    hostname,
-                    egress_ip=egress,
-                    error="egress-mismatch",
-                    mismatch=True,
-                )
-            if not egress:
-                # A crashed fork loop accepts the settings PUT but never
-                # reconnects: public_ip stays empty (or pinned to the old
-                # IP). Report a distinct, repairable failure so the hybrid
-                # binder recovers/restarts the loop instead of silently
-                # burning the whole catalog as "no-egress".
-                return BindResult(False, hostname, error="control-loop-crashed")
-            try:
-                from free.hot_settings import save as _save_hot
+            except Exception as exc:  # noqa: BLE001 - transport-grade hot failure
+                # [fix assign 2026-12-14] The hot-settings PUT timed out on
+                # every candidate (10 s) while a direct fork ``switch``
+                # committed in ~1.5 s (proven live on station 1). A timeout
+                # here is a transport failure of the settings route, not a
+                # candidate refusal: fall through to the switch path below
+                # instead of burning the host. Genuine 4xx-style rejections
+                # keep the old candidate-refusal behaviour.
+                if isinstance(exc, ControlPlaneTimeout) or "timed out" in str(exc).lower():
+                    self._trace(f"hot-settings-timeout:{type(exc).__name__}")
+                    _hot_failed = True
+                else:
+                    return BindResult(
+                        False,
+                        hostname,
+                        error=f"hot-settings:{type(exc).__name__}:{exc}",
+                    )
+            if not _hot_failed:
+                expected = str(expected_egress_ip or "").strip()
+                if expected and egress and egress != expected:
+                    return BindResult(
+                        False,
+                        hostname,
+                        egress_ip=egress,
+                        error="egress-mismatch",
+                        mismatch=True,
+                    )
+                if not egress:
+                    # A crashed fork loop accepts the settings PUT but never
+                    # reconnects: public_ip stays empty (or pinned to the old
+                    # IP). Report a distinct, repairable failure so the hybrid
+                    # binder recovers/restarts the loop instead of silently
+                    # burning the whole catalog as "no-egress".
+                    return BindResult(False, hostname, error="control-loop-crashed")
+                try:
+                    from free.hot_settings import save as _save_hot
 
-                _save_hot(self._station, hot_type, hostname, openvpn_protocol)
-            except Exception:
-                pass
-            return BindResult(True, hostname, egress_ip=egress)
+                    _save_hot(self._station, hot_type, hostname, openvpn_protocol)
+                except Exception:
+                    pass
+                return BindResult(True, hostname, egress_ip=egress)
 
         target = TunnelTarget(
             hostname=hostname,
@@ -449,6 +464,30 @@ class GluetunControlV2Binder:
             job=job,
         )
         if job.committed:
+            # [fix rotate 2026-12-14] The fork can answer ``committed`` for
+            # the host the station ALREADY sits on (fresh-egress-proof of
+            # the current tunnel, proven live even with foreign-only
+            # candidates + require_new_ip + exclude_hostnames) when its
+            # switch rate-limit window forbids a real move. Reporting that
+            # as ok=True made the chain re-accept the same exhausted IP
+            # forever. A commit whose target is not one of the ordered
+            # candidates is not a move: surface it as a non-moving commit
+            # (ok=False, state="committed-current") so the chain burns the
+            # batch and takes the next one instead of probing the dead
+            # egress as if it were fresh.
+            committed_host = str(job.target_hostname or "").strip()
+            candidate_hosts = {str(c.hostname or "").strip() for c in ordered}
+            if committed_host and committed_host not in candidate_hosts:
+                return RotationOutcome(
+                    station=self._station,
+                    state="committed-current",
+                    ok=False,
+                    hostname=committed_host,
+                    egress_ip=(job.verification.ip if job.verification else None) or None,
+                    attempts=job.attempts,
+                    error=f"rotate committed current host {committed_host} (no move)",
+                    job=job,
+                )
             return RotationOutcome(
                 station=self._station,
                 state=state,
@@ -538,7 +577,17 @@ class GluetunControlV2Binder:
             str(candidate.hostname or "") for candidate in candidates
         )
         digest = hashlib.sha256(hostnames.encode("utf-8")).hexdigest()[:12]
-        return f"rotate-{self._station}-{self._cycle_id}-{digest}"
+        # [anti-replay 2026-12-14] The fork dedupes on this key for the whole
+        # cycle: a batch that re-selects the same hosts (claim churn after a
+        # burned commit) replays the *committed* job back onto the host the
+        # station already sits on, forever — the chain never actually moved
+        # (live loop on tr79/fr1279: "rotate committed" every ~60 s on the
+        # same exhausted IP). A fresh nonce per call keeps idempotency for
+        # transport retries of one request without replaying across cycles.
+        nonce = hashlib.sha256(
+            f"{time.time_ns()}-{id(candidates)}".encode()
+        ).hexdigest()[:8]
+        return f"rotate-{self._station}-{self._cycle_id}-{digest}-{nonce}"
 
     @staticmethod
     def _error_text(error: ControlPlaneError) -> str:

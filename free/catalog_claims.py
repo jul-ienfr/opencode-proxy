@@ -127,6 +127,14 @@ class CatalogClaims:
                 return None
             hostname, country = str(row[0]), str(row[1])
             self._mark_qualification_claimed(hostname, ts)
+            # [anti-loop] The re-claim must not wipe the previous outcome
+            # (status/egress/reset) of a host that just burned: the batch
+            # builder claims up to N hosts in a row, and flipping a '429'
+            # (or 'no_egress') row back to 'claimed' with a cleared egress
+            # made the *next* claim_next call return the very same host
+            # again (live loop: one host x6 per batch, then rate-limited).
+            # Keep the prior egress/reset so the forbidden-IP filter and
+            # the reset gate stay effective across the batch.
             self._conn.execute(
                 """
                 INSERT INTO claims(hostname, station, status, updated_at, lease_until)
@@ -135,11 +143,29 @@ class CatalogClaims:
                     station=excluded.station,
                     status='claimed',
                     updated_at=excluded.updated_at,
-                    lease_until=excluded.lease_until
+                    lease_until=excluded.lease_until,
+                    egress_ip=COALESCE(NULLIF(claims.egress_ip, ''), excluded.egress_ip),
+                    reset_at=CASE WHEN claims.reset_at > excluded.reset_at
+                                  THEN claims.reset_at ELSE excluded.reset_at END
                 """,
                 (hostname, station, ts, ts + self._lease_s),
             )
-        return {"host": hostname, "country": country, "station": station}
+            claim_egress_ip = ""
+            try:
+                found = self._conn.execute(
+                    "SELECT egress_ip FROM claims WHERE hostname=?",
+                    (hostname,),
+                ).fetchone()
+                if found is not None:
+                    claim_egress_ip = str(found[0] or "")
+            except Exception:
+                claim_egress_ip = ""
+        return {
+            "host": hostname,
+            "country": country,
+            "station": station,
+            "ip": claim_egress_ip,
+        }
 
     def _qualification_candidate(
         self,

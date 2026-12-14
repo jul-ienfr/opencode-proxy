@@ -8,6 +8,7 @@ shape stays inspectable in telemetry.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from ipaddress import ip_address
 from typing import Any
 
 from .errors import Exhausted, VerificationFailed
@@ -87,6 +88,30 @@ class ServerCandidate:
         ).to_json()
 
 
+def _canonical_ip_literals(values: tuple[str, ...]) -> tuple[str, ...]:
+    """Return only well-formed IP literals, preserving caller order.
+
+    The fork parses exclusion fields as addresses. One malformed entry
+    (for example a truncated IPv6 value) must not be forwarded: it would
+    reject the entire rotate/switch request before any candidate runs.
+    """
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        text = str(raw or "").strip()
+        if not text or text in seen:
+            continue
+        try:
+            canonical = str(ip_address(text))
+        except ValueError:
+            continue
+        if canonical not in seen:
+            seen.add(canonical)
+            out.append(canonical)
+    return tuple(out)
+
+
 @dataclass(frozen=True, slots=True)
 class Constraints:
     require_new_ip: bool = False
@@ -97,6 +122,12 @@ class Constraints:
     forbidden_ips: tuple[str, ...] = ()
     max_candidates: int = 0
     max_attempts: int = 0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "exclude_ips", _canonical_ip_literals(self.exclude_ips))
+        object.__setattr__(
+            self, "forbidden_ips", _canonical_ip_literals(self.forbidden_ips)
+        )
 
     def to_switch_json(self) -> dict[str, Any]:
         return {

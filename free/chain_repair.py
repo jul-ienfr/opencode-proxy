@@ -98,17 +98,26 @@ def release_lock(path: Path, *, pid: int | None = None) -> None:
 
 
 def exhausted_egress(
-    row: dict[str, Any], exhausted: set[str]
+    row: dict[str, Any], exhausted: set[str], *, claim_egress_ip: str = ""
 ) -> str:
-    """Return the row's last egress when the ledger already burned it.
+    """Return the burned egress for a candidate row, if any.
 
     A hostname can be re-linked to the same NAT IP; binding it again just
-    spends the rebind budget and reaches the same 429.  An empty result means
-    the candidate is still worth a bind (no known IP, or IP not exhausted).
+    spends the rebind budget and reaches the same 429.  The candidate row
+    built from the catalog manifest usually has no ``ip`` field at all, so
+    the freshest known egress is the claims table's last bind result: a
+    skipped burn check there made the chain re-claim the very host whose
+    IP the ledger had just exhausted, forever (live loop on th49/tr79/
+    fr1279/mw1). ``claim_egress_ip`` carries that claims-table egress.
+    An empty result means the candidate is still worth a bind (no known
+    IP, or IP not exhausted).
     """
 
-    ip = str(row.get("ip") or "").strip()
-    return ip if ip and ip in set(exhausted or ()) else ""
+    burned = set(exhausted or ())
+    for candidate in (str(row.get("ip") or "").strip(), str(claim_egress_ip or "").strip()):
+        if candidate and candidate in burned:
+            return candidate
+    return ""
 
 
 def transport_parts(transport: str) -> tuple[str, str | None]:

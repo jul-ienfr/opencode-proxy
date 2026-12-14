@@ -195,6 +195,285 @@ async def test_auto_chain_rejects_an_exhausted_rotate_without_assign(
     assert assign_calls == []
 
 
+@pytest.mark.asyncio
+async def test_committed_current_falls_back_to_per_candidate_bind(
+    tmp_path, monkeypatch
+):
+    """A rotate that re-commits the current tunnel must not burn the batch:
+    the candidates were never tried. The chain falls through to the
+    per-candidate assign/switch path (proven live: direct switch moved
+    station 1 in ~1.5 s while rotate no-oped)."""
+
+    module = _module()
+    assign_calls = []
+
+    class Binder:
+        tri_stack = True
+
+        async def rotate_outcome(self, candidates, constraints=None, *, wait=True):
+            return types.SimpleNamespace(
+                ok=False,
+                state="committed-current",
+                hostname="current.invalid",
+                egress_ip="9.9.9.9",
+                error="rotate committed current host current.invalid (no move)",
+            )
+
+        async def assign(self, station, hostname, country=None, **kwargs):
+            assign_calls.append(hostname)
+            return BindResult(True, hostname, egress_ip="5.5.5.5")
+
+    class Probe:
+        async def probe(self, station, model):
+            return ProbeResult(status=200, tested_at=0.0, valid=True)
+
+    async def probe_with_fallbacks(probe, station, model, fallbacks):
+        return ProbeResult(status=200, tested_at=0.0, valid=True), model
+
+    async def restore(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(module, "_active_hosts", lambda *a, **k: set())
+    monkeypatch.setattr(module, "_active_egress_ips", lambda *a, **k: set())
+    monkeypatch.setattr(module, "_ledger_exhausted_ips", lambda *a, **k: set())
+    monkeypatch.setattr(module, "_clean_station_container", lambda *a, **k: None)
+    monkeypatch.setattr(module, "mark", lambda *a, **k: None)
+    monkeypatch.setattr(module, "_record_registry_winner", lambda *a, **k: None)
+    monkeypatch.setattr(module, "_record_verified_spare", lambda *a, **k: None)
+    monkeypatch.setattr(module, "_persist_env_pin", lambda *a, **k: None)
+    monkeypatch.setattr(module, "_station_snapshot", lambda *a, **k: {})
+    monkeypatch.setattr(module, "_restore_previous_host", restore)
+    monkeypatch.setattr(module, "_probe_with_fallbacks", probe_with_fallbacks)
+    monkeypatch.setattr(
+        module,
+        "yaml_get",
+        lambda section, key, default=None: 1
+        if key == "allocator.rotate_batch_candidates"
+        else False
+        if key == "allocator.scan_audit_enabled"
+        else default,
+    )
+
+    args = argparse.Namespace(
+        station=2,
+        transport="auto",
+        claims_db=str(tmp_path / "claims.db"),
+        rebind_limit=100,
+        delay=0.0,
+        max=1,
+        model="m",
+        probe_models=[],
+        api_base="http://127.0.0.1:4000",
+        claims=True,
+    )
+    candidates = [
+        {"host": "next.invalid", "country": "Germany", "transports": ["wireguard"]}
+    ]
+
+    rc = await module._run_claims(
+        args,
+        candidates,
+        Binder(),
+        Probe(),
+        tmp_path / "state.json",
+        {},
+        set(),
+        {},
+    )
+
+    assert rc == 0
+    assert assign_calls == ["next.invalid"]
+
+
+@pytest.mark.asyncio
+async def test_auto_chain_forwards_burned_ips_to_rotate_constraints(
+    tmp_path, monkeypatch
+):
+    module = _module()
+    rotate_calls = []
+
+    class Binder:
+        tri_stack = True
+
+        async def rotate_outcome(self, candidates, constraints=None, *, wait=True):
+            rotate_calls.append((candidates, constraints, wait))
+            return types.SimpleNamespace(
+                ok=False,
+                state="exhausted",
+                hostname="",
+                egress_ip="",
+                error="all candidates exhausted",
+            )
+
+        async def assign(self, *_args, **_kwargs):  # pragma: no cover - must not run
+            raise AssertionError("exhausted rotate must not fall through to assign")
+
+    class Probe:
+        async def probe(self, station, model):
+            return ProbeResult(status=200, tested_at=0.0, valid=True)
+
+    async def restore(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(module, "_active_hosts", lambda *a, **k: set())
+    monkeypatch.setattr(module, "_active_egress_ips", lambda *a, **k: set())
+    monkeypatch.setattr(module, "_ledger_exhausted_ips", lambda *a, **k: set())
+    monkeypatch.setattr(module, "_clean_station_container", lambda *a, **k: None)
+    monkeypatch.setattr(module, "_station_snapshot", lambda *a, **k: {"host": "current.invalid", "ip": "9.9.9.9"})
+    monkeypatch.setattr(module, "_restore_previous_host", restore)
+    monkeypatch.setattr(
+        module,
+        "yaml_get",
+        lambda section, key, default=None: False
+        if key == "allocator.scan_audit_enabled"
+        else 1
+        if key == "allocator.rotate_batch_candidates"
+        else default,
+    )
+
+    args = argparse.Namespace(
+        station=2,
+        transport="auto",
+        claims_db=str(tmp_path / "claims.db"),
+        rebind_limit=100,
+        delay=0.0,
+        max=1,
+        model="m",
+        probe_models=[],
+        api_base="http://127.0.0.1:4000",
+        claims=True,
+    )
+    candidates = [{"host": "next.invalid", "country": "Germany", "transports": ["wireguard"]}]
+
+    rc = await module._run_claims(
+        args,
+        candidates,
+        Binder(),
+        Probe(),
+        tmp_path / "state.json",
+        {},
+        {"186.247.190.113", "2001:15e8:110:542e"},
+        {},
+    )
+
+    assert rc == 2
+    assert len(rotate_calls) == 1
+    constraints = rotate_calls[0][1]
+    assert constraints.require_new_ip is True
+    assert constraints.exclude_hostnames == ("current.invalid",)
+    assert constraints.exclude_ips == ("186.247.190.113",)
+
+
+@pytest.mark.asyncio
+async def test_auto_chain_batch_fill_skips_filtered_claims(tmp_path, monkeypatch):
+    """Regression: batch size bounds retained hosts, not raw claims read.
+
+    claim_next returns catalog hosts outside this run's snapshot first; the
+    old ``for _ in range(batch)`` loop consumed its whole budget rejecting
+    them and exited "catalog exhausted" with a nearly empty batch.
+    """
+
+    module = _module()
+    rotate_calls = []
+
+    class Binder:
+        tri_stack = True
+
+        async def rotate_outcome(self, candidates, constraints=None, *, wait=True):
+            rotate_calls.append((candidates, constraints, wait))
+            return types.SimpleNamespace(
+                ok=False,
+                state="exhausted",
+                hostname="",
+                egress_ip="",
+                error="all candidates exhausted",
+            )
+
+        async def assign(self, *_args, **_kwargs):  # pragma: no cover - must not run
+            raise AssertionError("exhausted rotate must not fall through to assign")
+
+    class Probe:
+        async def probe(self, station, model):
+            return ProbeResult(status=200, tested_at=0.0, valid=True)
+
+    async def restore(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(module, "_active_hosts", lambda *a, **k: set())
+    monkeypatch.setattr(module, "_active_egress_ips", lambda *a, **k: set())
+    monkeypatch.setattr(module, "_ledger_exhausted_ips", lambda *a, **k: set())
+    monkeypatch.setattr(module, "_clean_station_container", lambda *a, **k: None)
+    monkeypatch.setattr(module, "_station_snapshot", lambda *a, **k: {})
+    monkeypatch.setattr(module, "_restore_previous_host", restore)
+    monkeypatch.setattr(
+        module,
+        "yaml_get",
+        lambda section, key, default=None: 2
+        if key == "allocator.rotate_batch_candidates"
+        else default,
+    )
+
+    args = argparse.Namespace(
+        station=2,
+        transport="auto",
+        claims_db=str(tmp_path / "claims.db"),
+        rebind_limit=100,
+        delay=0.0,
+        max=1,
+        model="m",
+        probe_models=[],
+        api_base="http://127.0.0.1:4000",
+        claims=True,
+    )
+    # Seed stale catalog rows first: claim_next returns them (priority 0,1)
+    # but this run's snapshot only contains the two fresh hosts.
+    from free.catalog_claims import CatalogClaims
+
+    claims = CatalogClaims(str(tmp_path / "claims.db"))
+    claims.seed(
+        [
+            {"host": "stale-a.invalid", "country": "Nowhere"},
+            {"host": "stale-b.invalid", "country": "Nowhere"},
+        ]
+    )
+    claims.close()
+    candidates = [
+        {"host": host, "country": "Germany", "transports": ["wireguard"]}
+        for host in ("fresh-a.invalid", "fresh-b.invalid")
+    ]
+
+    rc = await module._run_claims(
+        args,
+        candidates,
+        Binder(),
+        Probe(),
+        tmp_path / "state.json",
+        {},
+        set(),
+        {},
+    )
+
+    assert rc == 2
+    assert len(rotate_calls) == 1
+    assert [c.hostname for c in rotate_calls[0][0]] == [
+        "fresh-a.invalid",
+        "fresh-b.invalid",
+    ]
+
+
+def test_registry_transport_never_returns_auto():
+    from scripts.fresh_chain import _resolve_winner_transport
+
+    class Binder:
+        def current_transport(self, station):
+            return "openvpn-udp"
+
+    assert _resolve_winner_transport("auto", Binder(), 4) == "openvpn-udp"
+    assert _resolve_winner_transport("AUTO", None, 4) == "wireguard"
+    assert _resolve_winner_transport("openvpn-tcp", None, 4) == "openvpn-tcp"
+    assert _resolve_winner_transport("", None, 4) == "wireguard"
+
+
 @pytest.mark.parametrize("quota_at", [None, "initial", "confirmation"])
 async def test_auto_chain_tries_next_transport_for_same_host(tmp_path, monkeypatch, quota_at):
     module = _module()

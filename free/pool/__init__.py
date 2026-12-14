@@ -155,6 +155,44 @@ def _fresh_chain_supervisor_alive() -> bool:
         return False
 
 
+# [anti-loop watchdog] Un superviseur « vivant » mais improductif (même IP
+# bloquée re-claimée en boucle, aucun changement d'identité) ne doit pas
+# garder le monopole de la rotation indéfiniment : passé ce délai sans
+# changement d'IP sur la station, le pool reprend la main malgré la
+# délégation. Borne simple, mesurée en temps monotonique par station/IP.
+_SUPERVISOR_STALL_S = 600.0
+
+
+def _supervisor_stalled(station) -> bool:
+    """True if this station kept the same blocked IP beyond the stall bound.
+
+    Tracking lives on the pool instance (``_supervisor_watch``) when
+    available; the module-level helper only reads/writes plain attributes
+    on the station object so it stays usable from duck-typed doubles.
+    Fail-soft: any error -> False (delegation continues).
+    """
+    try:
+        ip = str(getattr(station, "current_ip", "") or "").strip()
+        if not ip:
+            return False
+        now = time.monotonic()
+        watch = getattr(station, "_supervisor_watch", None)
+        if not isinstance(watch, dict):
+            watch = {"ip": ip, "since": now}
+            try:
+                station._supervisor_watch = watch  # type: ignore[attr-defined]
+            except Exception:
+                return False
+        if watch.get("ip") != ip:
+            watch["ip"] = ip
+            watch["since"] = now
+            return False
+        since = float(watch.get("since") or now)
+        return (now - since) >= _SUPERVISOR_STALL_S
+    except Exception:
+        return False
+
+
 def _fresh_chain_supervisor_paused() -> bool:
     """True while the supervisor holds the account-wide AUTH pause."""
 
@@ -2548,30 +2586,117 @@ class FreeIPPool:
     def model_ip_bad(self, model: str, station, *, ip: str | None = None) -> bool:
         return self.model_ip_block_remaining(model, station, ip=ip) > 0.0
 
+    def model_recovery_due(
+        self, model: str, station, *, ip: str | None = None
+    ) -> tuple[bool, str]:
+        """Recovery candidate for a station tunnel that is up but not serving.
+
+        The public usability verdict is intentionally strict. Recovery needs
+        a broader, selector-independent question: is there a real model/IP
+        block worth testing through this station's own tunnel, or is this
+        station merely awaiting its first client proof? This deliberately
+        includes the client-reserve gate, because a reserve-held IP can be
+        proven through the tunnel without being exposed to client traffic.
+        It excludes a station whose tunnel is not up.
+
+        Returns ``(due, reason)``. Fail-soft per gate.
+        """
+        try:
+            if not _station_is_up(station):
+                return False, "tunnel-not-up"
+        except Exception:
+            return False, "tunnel-not-up"
+        _mid = str(model or "").strip().lower()
+        if not _mid:
+            return False, "model-empty"
+        _ip = str(ip or getattr(station, "current_ip", "") or "").strip()
+
+        # Reserve is a serving restriction, not evidence that the IP is bad.
+        # A tunnel-up station outside the reserve still needs a bounded
+        # recovery probe; a 200 proves allocation quality without admitting
+        # traffic while the reserve gate remains in _station_usable().
+        try:
+            if int(getattr(station, "_station", 0) or 0) > 0 and _ip and not _reserve_allows(_ip):
+                return True, "quota=reserve"
+        except Exception:
+            pass
+
+        try:
+            if self.model_blocked(_mid, station, ip=_ip or None):
+                return True, "model-blocked"
+        except Exception:
+            pass
+        try:
+            _ok, _why = self.model_usable(_mid, station)
+            if not _ok and _why not in ("station-unusable",):
+                return True, str(_why or "model-unusable")
+            if not _ok and _why == "station-unusable":
+                # model_usable() collapses the model=None usable check into
+                # this reason. Ask for the precise reason before deciding.
+                _reason = self._non_routable_reason(station, _mid)
+                if _reason:
+                    return True, str(_reason)
+        except Exception:
+            pass
+        return False, "not-due"
+
     def model_blocked(self, model: str, station, *, ip: str | None = None) -> bool:
         """Vrai si (modèle, IP) est fermé par un blocage horloge/ledger.
 
         Couvre la quarantaine pool (``blocked_until``), le lease quota
-        (``quota-blocked``/``bad-ip``) et le bucket journalier épuisé.
+        (``quota-blocked``/``bad-ip``), le bucket journalier épuisé, le
+        bad-mark par station (``bad_until`` encore actif) et l'IP
+        spent/burned — toutes les portes de ``_station_usable`` qui
+        excluent silencieusement la station : si la re-sonde ne les voit
+        pas, plus personne ne re-teste l'IP et la station reste non
+        utilisable indéfiniment malgré un tunnel sain (observé en live).
         ``unproven`` (aucune preuve ledger) n'est PAS un blocage : une IP
         jamais testée doit être sondée par la preuve à la connexion, pas
-        re-sondée en boucle. Fail-soft : toute erreur → ``False`` (la
-        sélection reste autoritaire, ceci ne fait que déclencher une sonde).
+        re-sondée en boucle. Fail-soft : chaque porte est évaluée dans son
+        propre garde ; une erreur sur l'une ne masque pas les autres.
+        (La sélection reste autoritaire ; ceci ne fait que déclencher
+        une sonde.)
         """
         try:
             if self.model_ip_bad(model, station, ip=ip):
                 return True
+        except Exception:
+            pass
+        try:
             if getattr(self, "_quota_enabled", False):
                 _src = getattr(self, "_quota", None)
                 if _src is not None:
                     _ok, _why = _src.model_usable(model, station, ip=ip)
                     if not _ok and _why in ("quota-blocked", "bad-ip", "exhausted"):
                         return True
+        except Exception:
+            pass
+        try:
             _lok, _lwhy = self._ledger_usable(model, station, ip=ip)
             if not _lok and _lwhy == "daily-bucket-exhausted":
                 return True
         except Exception:
-            return False
+            pass
+        # Bad-mark par station encore actif : porte de `_station_usable`
+        # (sauf override dégradé). Sans ceci, une station bad-markée pour
+        # une cause que le lease/ledger ne voient pas n'est jamais re-sondée.
+        try:
+            _per = self._per_station(station)
+            _bu = float(_per.get("bad_until") or 0.0)
+            if _bu and _bu > time.monotonic() and not _per.get("degraded_override"):
+                return True
+        except Exception:
+            pass
+        # IP spent/burned : porte dure de `_station_usable` (jusqu'à
+        # minuit UTC pour le quota). La re-sonde tranche : un 200 lève le
+        # spent (note_model_ip), un 429 le confirme — dans les deux cas
+        # l'IP re-testée est la seule juge, jamais une autre.
+        try:
+            _ip = str(ip or getattr(station, "current_ip", "") or "").strip()
+            if _ip and _ip in self._spent_egress_ips():
+                return True
+        except Exception:
+            pass
         return False
 
     def note_model_global_cooldown(self, model: str, seconds: float) -> None:
@@ -6621,6 +6746,13 @@ class FreeIPPool:
                         getattr(station, "current_host", "") or ""
                     ).strip()
                     stale_pin = bool(live_host and pinned != live_host)
+                    _stalled = False
+                    try:
+                        _stalled = bool(_supervisor_stalled(station))
+                    except Exception:
+                        _stalled = False
+                    if _stalled:
+                        stale_pin = True
                     if (
                         _fresh_chain_supervisor_alive()
                         and not paused
@@ -7351,19 +7483,31 @@ class FreeIPPool:
                 # `repair_owner: supervisor` (config livrée) et un superviseur
                 # mort, le pool écrivait une demande puis sortait — personne
                 # ne rotationnait, et `strict_free: true` refuse le payant.
-                if _fresh_chain_supervisor_alive() and not _fresh_chain_supervisor_paused():
+                _sup_alive = _fresh_chain_supervisor_alive() and not _fresh_chain_supervisor_paused()
+                _stalled = False
+                if _sup_alive:
+                    try:
+                        _stalled = bool(_supervisor_stalled(station))
+                    except Exception:
+                        _stalled = False
+                if _sup_alive and not _stalled:
                     self._request_repair(station, "rotation-delegated")
                     logger.debug(
                         "[free-ip] station %s rotation delegated to supervisor",
                         getattr(station, "_station", "?"),
                     )
                     return False
-                # Superviseur absent ou en pause : le pool reprend la main.
+                # Superviseur absent, en pause, ou vivant mais improductif
+                # (même IP bloquée inchangée au-delà du délai) : le pool
+                # reprend la main au lieu de déléguer indéfiniment à une
+                # boucle qui re-claime la même IP épuisée.
                 logger.warning(
                     "[free-ip] station %s: repair_owner=supervisor mais le "
                     "superviseur est %s — rotation reprise par le pool",
                     getattr(station, "_station", "?"),
-                    "en pause" if _fresh_chain_supervisor_paused() else "absent",
+                    "bloqué >%ds sur ip=%s" % (int(_SUPERVISOR_STALL_S), getattr(station, "current_ip", "?"))
+                    if _stalled
+                    else ("en pause" if _fresh_chain_supervisor_paused() else "absent"),
                 )
         except Exception:
             pass

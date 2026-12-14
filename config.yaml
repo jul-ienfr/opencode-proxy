@@ -325,7 +325,7 @@ ip_rotation:
     username: null
   - block: 2a09:bac5:32d7:28aa::/64
     container: warp-1
-    egress_ip: 2a09:bac5:32d7:28aa::40d:4e
+    egress_ip: 2a09:bac5:32d4:28a0::40c:49
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -353,7 +353,7 @@ ip_rotation:
     username: null
   - block: 2a09:bac5:32d2:be::/64
     container: warp-2
-    egress_ip: 2a09:bac5:32d2:be::13:2c1
+    egress_ip: 2a09:bac5:32d7:be::13:23b
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -381,7 +381,7 @@ ip_rotation:
     username: null
   - block: 2a09:bac1:27a0:2060::/64
     container: warp-3
-    egress_ip: 2a09:bac1:27a0:2060::40c:a
+    egress_ip: 2a09:bac5:32d3:28aa::40d:64
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -409,7 +409,7 @@ ip_rotation:
     username: null
   - block: 2a09:bac5:32d7:14e6::/64
     container: warp-4
-    egress_ip: 2a09:bac5:32d7:14e6::215:db
+    egress_ip: 2a09:bac5:32d4:1c82::2d7:e5
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -437,7 +437,7 @@ ip_rotation:
     username: null
   - block: 2a09:bac1:27e0:2060::/64
     container: warp-5
-    egress_ip: 2a09:bac1:27e0:2060::219:bb
+    egress_ip: 2a09:bac5:32d7:1c82::2d7:82
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -451,7 +451,7 @@ ip_rotation:
     username: null
   - block: 104.28.230.202/32
     container: warp-6
-    egress_ip: 104.28.230.202
+    egress_ip: 104.28.198.200
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -465,7 +465,7 @@ ip_rotation:
     username: null
   - block: 2a09:bac5:32d7:28b4::/64
     container: warp-6
-    egress_ip: 2a09:bac5:32d7:28b4::40e:30
+    egress_ip: 2a09:bac5:32d0:14dc::214:4c
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -507,7 +507,7 @@ ip_rotation:
     username: null
   - block: 2a09:bac5:32d3:150f::/64
     container: warp-7
-    egress_ip: 2a09:bac5:32d3:150f::219:bc
+    egress_ip: 2a09:bac5:32d4:28aa::40d:27
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -535,7 +535,7 @@ ip_rotation:
     username: null
   - block: 2a09:bac1:2780:2060::/64
     container: warp-8
-    egress_ip: 2a09:bac1:2780:2060::214:83
+    egress_ip: 2a09:bac5:32d1:28a0::40c:33
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -563,7 +563,7 @@ ip_rotation:
     username: null
   - block: 2a09:bac5:32d4:26aa::/64
     container: warp-9
-    egress_ip: 2a09:bac5:32d4:26aa::3da:1a
+    egress_ip: 2a09:bac5:32d2:1c82::2d7:ae
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -577,7 +577,7 @@ ip_rotation:
     username: null
   - block: 104.28.230.202/32
     container: warp-10
-    egress_ip: 104.28.230.202
+    egress_ip: 104.28.230.204
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -591,7 +591,7 @@ ip_rotation:
     username: null
   - block: 2a09:bac5:32d5:26aa::/64
     container: warp-10
-    egress_ip: 2a09:bac5:32d5:26aa::3da:24
+    egress_ip: 2a09:bac5:32d6:150f::219:63
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -619,7 +619,7 @@ ip_rotation:
     username: null
   - block: 2a09:bac5:32d3:1c82::/64
     container: warp-11
-    egress_ip: 2a09:bac5:32d3:1c82::2d7:82
+    egress_ip: 2a09:bac5:32d7:150f::219:64
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -633,7 +633,7 @@ ip_rotation:
     username: null
   - block: 104.28.198.204/32
     container: warp-12
-    egress_ip: 104.28.198.204
+    egress_ip: 104.28.230.200
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest
@@ -647,7 +647,7 @@ ip_rotation:
     username: null
   - block: 2a09:bac5:32d5:be::/64
     container: warp-12
-    egress_ip: 2a09:bac5:32d5:be::13:28b
+    egress_ip: 2a09:bac5:32d5:14e6::215:4d
     enabled: true
     host: 127.0.0.1
     image: caomingjun/warp:latest

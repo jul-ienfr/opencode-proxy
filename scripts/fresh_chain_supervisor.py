@@ -137,6 +137,7 @@ CHAIN_CODE_PATHS = (
     ROOT / "free" / "ip_registry" / "adapters" / "compose_binder.py",
     ROOT / "free" / "ip_registry" / "adapters" / "gluetun_control_v2.py",
     ROOT / "free" / "control_plane" / "client.py",
+    ROOT / "free" / "control_plane" / "models.py",
 )
 
 

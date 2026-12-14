@@ -227,3 +227,65 @@ async def test_retry_after_a_timeout_reuses_the_same_idempotency_key():
     assert outcome.ok
     assert len(set(keys)) == 1
     assert keys[0].startswith("rotate-4-cycle-11-")
+
+
+async def test_malformed_excluded_ips_are_filtered_before_rotate():
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["constraints"]["exclude_ips"] == [
+            "186.247.190.113",
+            "2001:db8::1",
+        ]
+        assert body["constraints"]["forbidden_ips"] == ["203.0.113.9"]
+        return httpx.Response(
+            200,
+            json=job_json(
+                "committed",
+                target={"hostname": "first.nordvpn.com"},
+                attempts=[{"hostname": "first.nordvpn.com", "result": "committed"}],
+                verification={"verified": True, "ip": "203.0.113.42"},
+            ),
+        )
+
+    binder, calls = make_binder(handler)
+    outcome = await binder.rotate_outcome(
+        [ServerCandidate("first.nordvpn.com")],
+        Constraints(
+            exclude_ips=(
+                "186.247.190.113",
+                "2001:15e8:110:542e",
+                " 2001:0db8:0000:0000:0000:0000:0000:0001 ",
+                "999.1.1.1",
+                "not-an-ip",
+                "186.247.190.113",
+            ),
+            forbidden_ips=("203.0.113.009", "203.0.113.9"),
+        ),
+    )
+
+    assert len(calls) == 1
+    assert outcome.ok
+    assert outcome.hostname == "first.nordvpn.com"
+
+
+async def test_commit_outside_candidates_is_committed_current_not_success():
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=job_json(
+                "committed",
+                target={"hostname": "current.nordvpn.com"},
+                verification={"verified": True, "ip": "203.0.113.42"},
+            ),
+        )
+
+    binder, _ = make_binder(handler)
+    outcome = await binder.rotate_outcome(
+        [ServerCandidate("first.nordvpn.com"), ServerCandidate("second.nordvpn.com")]
+    )
+
+    assert not outcome.ok
+    assert outcome.state == "committed-current"
+    assert outcome.hostname == "current.nordvpn.com"
+    assert outcome.egress_ip == "203.0.113.42"
+    assert outcome.error == "rotate committed current host current.nordvpn.com (no move)"

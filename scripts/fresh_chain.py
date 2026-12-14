@@ -1595,7 +1595,11 @@ def _station_snapshot(api_base: str, station: int) -> dict:
             continue
         vpn = item.get("vpn") if isinstance(item.get("vpn"), dict) else {}
         return {
-            "host": str(vpn.get("current_host") or "").strip(),
+            # ``current_host`` is None on this build (live API); the pinned
+            # hostname is the bound host the fork actually serves.
+            "host": str(
+                vpn.get("current_host") or vpn.get("pinned_hostname") or ""
+            ).strip(),
             "ip": str(item.get("current_ip") or "").strip(),
             "country": str(
                 item.get("current_country")
@@ -1750,6 +1754,42 @@ def mark(
         pass
 
 
+_REGISTRY_TRANSPORTS = frozenset({"wireguard", "openvpn-udp", "openvpn-tcp"})
+
+
+def _registry_transport(transport: str) -> str:
+    """Map a chain transport to a value the registry CHECK accepts.
+
+    ``--transport auto`` is a chain policy, not a tunnel transport: the fork
+    picks the concrete ladder rung. Passing ``auto`` made every tri-stack
+    winner fail ``transport IN ('wireguard','openvpn-udp','openvpn-tcp')``
+    and lose its lease/observation row. Concrete transports pass through;
+    anything else resolves via the binder in ``_resolve_winner_transport``
+    and falls back to WireGuard here.
+    """
+
+    value = str(transport or "").strip().lower()
+    return value if value in _REGISTRY_TRANSPORTS else "wireguard"
+
+
+def _resolve_winner_transport(
+    transport: str, binder: Any = None, station: int | None = None
+) -> str:
+    """Concrete registry transport for a winner bound via tri-stack auto."""
+
+    value = str(transport or "").strip().lower()
+    if value in _REGISTRY_TRANSPORTS:
+        return value
+    if binder is not None and station is not None:
+        try:
+            live = str(binder.current_transport(int(station)) or "").strip().lower()
+        except Exception:
+            live = ""
+        if live in _REGISTRY_TRANSPORTS:
+            return live
+    return _registry_transport(value)
+
+
 def _record_registry_winner(
     station: int,
     host: str,
@@ -1757,6 +1797,8 @@ def _record_registry_winner(
     ip: str,
     latency_ms: float | None,
     transport: str = "wireguard",
+    *,
+    binder: Any = None,
 ) -> None:
     """Persist the tested winner in the shared IP registry (test-then-keep).
 
@@ -1766,6 +1808,7 @@ def _record_registry_winner(
 
     if not ip:
         return
+    transport = _resolve_winner_transport(transport, binder, station)
     path = ROOT / "logs" / "registry.db"
     now = time.time()
     try:
@@ -2303,16 +2346,51 @@ async def _run_claims(
                 await _restore_previous_host(args, binder, snapshot or {})
                 return 2
             rotated = False
+            # [rotate kept 2026-12-14] The batch rotate stays the primary
+            # path (one fork call walks the whole batch). The live bug was
+            # NOT the mechanism: the fork legitimately answers ``committed
+            # <current host>`` with the current IP when it cannot switch yet
+            # (switch rate-limit window), and the chain accepted that as a
+            # fresh rotation — re-probing / re-claiming the same exhausted
+            # IP forever. The correction lives in the committed handling
+            # below: a commit that lands back on the station's live host /
+            # live egress is a *non-move*, recorded as such and skipped,
+            # never accepted as progress. ``switch``/``assign`` keep their
+            # role as the per-candidate path after the batch.
             if tri_stack and hasattr(binder, "rotate_outcome"):
                 from free.control_plane.models import Constraints, ServerCandidate
 
+                try:
+                    _live_host = str(
+                        (_station_snapshot(args.api_base, args.station) or {}).get("host")
+                        or ""
+                    ).strip()
+                except Exception:
+                    _live_host = ""
                 batch = []
-                for _ in range(rotate_batch_candidates):
+                # [fix batch-fill 2026-12-14] The old loop bounded the *number
+                # of claims read*, not the batch size: when the first claimed
+                # hosts were outside this run's candidate snapshot or active
+                # on another station, all 10 reads were consumed by rejects
+                # and the chain exited "catalog exhausted" while thousands of
+                # hosts remained. Keep claiming until the batch is full (or
+                # the catalog really returns None). The filtered-candidate
+                # scan is generous but bounded so a pathological snapshot
+                # cannot loop forever.
+                _batch_scanned = 0
+                _batch_scan_limit = max(rotate_batch_candidates * 50, 500)
+                while (
+                    len(batch) < rotate_batch_candidates
+                    and _batch_scanned < _batch_scan_limit
+                ):
+                    if _batch_scanned and _batch_scanned % 20 == 0:
+                        active_hosts = _active_hosts(args.station)
                     batch_claim = claims.claim_next(
                         args.station, forbidden_ips=exhausted
                     )
                     if batch_claim is None:
                         break
+                    _batch_scanned += 1
                     batch_host = str(batch_claim["host"])
                     if batch_host not in by_host or batch_host in active_hosts:
                         claims.record(
@@ -2320,6 +2398,15 @@ async def _run_claims(
                             args.station,
                             "duplicate",
                             error="filtered-candidate",
+                        )
+                        continue
+                    if _live_host and batch_host == _live_host:
+                        claims.record(
+                            batch_host,
+                            args.station,
+                            "429",
+                            ip=str(batch_claim.get("ip") or ""),
+                            error="already-active-host",
                         )
                         continue
                     batch.append(batch_claim)
@@ -2340,6 +2427,24 @@ async def _run_claims(
                         )
                     log(f"  environment stale - compose recreate {host}")
                 else:
+                    # [fix rotate 2026-12-14] Ask the fork for a NEW egress
+                    # and exclude the burned IPs + the live host in the
+                    # constraints themselves (proven: the fork still
+                    # re-commits the current tunnel inside its switch
+                    # rate-limit window — those re-commits are now caught
+                    # by the committed-current guard in the binder and by
+                    # the live-snapshot test below, never accepted).
+                    try:
+                        _excl_host = str(
+                            (_station_snapshot(args.api_base, args.station) or {}).get("host")
+                            or ""
+                        ).strip()
+                    except Exception:
+                        _excl_host = ""
+                    # ``Constraints`` is the canonicalisation boundary: it
+                    # forwards only well-formed IP literals to the fork, so
+                    # one malformed ledger value cannot reject the whole
+                    # rotate before any candidate is attempted.
                     outcome = await binder.rotate_outcome(
                         [
                             ServerCandidate(hostname=str(item["host"]))
@@ -2348,10 +2453,95 @@ async def _run_claims(
                         Constraints(
                             max_candidates=len(batch),
                             max_attempts=rotate_batch_attempts,
+                            require_new_ip=True,
+                            exclude_hostnames=(_excl_host,) if _excl_host else (),
+                            exclude_ips=tuple(sorted(exhausted)),
                         ),
                         wait=True,
                     )
                     if outcome is not None and outcome.ok:
+                        committed_ip = str(getattr(outcome, "egress_ip", "") or "").strip()
+                        committed_host = (
+                            str(outcome.hostname or "").strip()
+                            or str(batch[0]["host"])
+                        )
+                        # [fix rotate 2026-12-14] A rotate that "commits"
+                        # back onto the host/IP the station ALREADY sits on
+                        # moved nothing. Two live shapes, both proven:
+                        # (a) committed_ip IS in the ledger (the burned IP
+                        #     the chain was escaping — th49 loop);
+                        # (b) committed_ip is a *fresh-looking* NAT IP of
+                        #     the same live host that the ledger has not
+                        #     recorded yet (station 1: th49 committed
+                        #     186.247.190.113, not in exhausted) — the old
+                        #     ledger-only test accepted it, then the assign
+                        #     re-bound th49 and re-looped.
+                        # The station's live host/egress from the snapshot
+                        # is the ground truth for "did it move?".
+                        try:
+                            _live_snap = _station_snapshot(args.api_base, args.station) or {}
+                        except Exception:
+                            _live_snap = {}
+                        _live_host_now = str(_live_snap.get("host") or "").strip()
+                        _live_ip_now = str(_live_snap.get("ip") or "").strip()
+                        _no_move = bool(
+                            committed_ip
+                            and (
+                                committed_ip in exhausted
+                                or (
+                                    _live_host_now
+                                    and committed_host == _live_host_now
+                                    and _live_ip_now
+                                    and committed_ip == _live_ip_now
+                                )
+                                or (
+                                    _live_host_now
+                                    and committed_host == _live_host_now
+                                    and committed_ip in exhausted
+                                )
+                            )
+                        )
+                        if _no_move:
+                            # Record the burn with its IP and move to the
+                            # next batch instead of probing a dead egress.
+                            for item in batch:
+                                # [anti-loop] Burn EVERY host of the batch
+                                # with the committed IP: the fork's rotate
+                                # can commit any of them onto the same NAT
+                                # egress, and only the committed host knew
+                                # its IP before — leaving the others with an
+                                # empty egress made them re-claimable at once.
+                                claims.record(
+                                    str(item["host"]),
+                                    args.station,
+                                    "429",
+                                    ip=committed_ip,
+                                    error="ledger-429",
+                                )
+                            if committed_host == _live_host_now and _live_host_now:
+                                claims.record(
+                                    committed_host,
+                                    args.station,
+                                    "429",
+                                    ip=committed_ip or _live_ip_now,
+                                    error="already-active-host",
+                                )
+                            _record_chain_attempt(
+                                station=args.station,
+                                hostname=committed_host,
+                                transport=str(args.transport),
+                                status="429",
+                                egress_ip=committed_ip,
+                                error="ledger-429",
+                                db_path=args.claims_db,
+                            )
+                            tested += 1
+                            log(
+                                f"  rotate committed {committed_host} "
+                                f"egress={committed_ip} already in the 429 "
+                                "ledger — next host (no probe)"
+                            )
+                            continue
                         host = outcome.hostname or str(batch[0]["host"])
                         country = next(
                             (
@@ -2374,6 +2564,56 @@ async def _run_claims(
                         log(
                             f"  rotate committed {host} "
                             f"egress={outcome.egress_ip or '-'}"
+                        )
+                    elif (
+                        outcome is not None
+                        and str(getattr(outcome, "state", "")) == "committed-current"
+                    ):
+                        # [fix rotate 2026-12-14] Proven live on station 1:
+                        # when the fork's ``desired`` already equals the
+                        # running tunnel, batch rotate answers
+                        # ``committed <current>`` (fresh-egress-proof) in
+                        # ~0 s without walking the candidates — even with
+                        # require_new_ip + exclude_hostnames for the live
+                        # host. A direct per-candidate ``switch`` to a fresh
+                        # host commits in ~1.5 s with a new egress. So a
+                        # committed-current is NOT a reason to burn the
+                        # batch (the hosts were never tried): record only
+                        # the live host as already-active and fall through
+                        # to the per-candidate assign/switch path below,
+                        # exactly like the failed_degraded fallback.
+                        _cc_ip = str(getattr(outcome, "egress_ip", "") or "").strip()
+                        _cc_host = str(getattr(outcome, "hostname", "") or "").strip()
+                        if _cc_host:
+                            claims.record(
+                                _cc_host,
+                                args.station,
+                                "429",
+                                ip=_cc_ip,
+                                error="already-active-host",
+                            )
+                        _record_chain_attempt(
+                            station=args.station,
+                            hostname=_cc_host or str(batch[0]["host"]),
+                            transport=str(args.transport),
+                            status="429",
+                            egress_ip=_cc_ip,
+                            error="already-active-host",
+                            db_path=args.claims_db,
+                        )
+                        host = str(batch[0]["host"])
+                        country = str(batch[0]["country"])
+                        for item in batch[1:]:
+                            claims.record(
+                                str(item["host"]),
+                                args.station,
+                                "duplicate",
+                                error="rotate-fallback",
+                            )
+                        tested += 1
+                        log(
+                            f"  rotate committed-current {_cc_host} "
+                            f"egress={_cc_ip} (no move) — fallback bind {host}"
                         )
                     elif outcome is None or str(
                         getattr(outcome, "state", "")
@@ -2412,6 +2652,9 @@ async def _run_claims(
                             await asyncio.sleep(rotate_rate_limit_backoff_s)
                         continue
             else:
+                # Per-candidate walk: claim one host, bind it for real,
+                # probe its egress. The live host of this station is
+                # excluded (its IP is what we are escaping).
                 claim = claims.claim_next(args.station, forbidden_ips=exhausted)
                 if claim is None:
                     log("catalog exhausted or every candidate is claimed/reset")
@@ -2420,6 +2663,24 @@ async def _run_claims(
                     return 2
                 host = str(claim["host"])
                 country = str(claim["country"])
+                try:
+                    _live_now = str(
+                        (_station_snapshot(args.api_base, args.station) or {}).get("host")
+                        or ""
+                    ).strip()
+                except Exception:
+                    _live_now = ""
+                if _live_now and host == _live_now:
+                    claims.record(
+                        host,
+                        args.station,
+                        "429",
+                        ip=str(claim.get("ip") or ""),
+                        error="already-active-host",
+                    )
+                    log("  already-active host claimed - skip to next candidate")
+                    await asyncio.sleep(args.delay)
+                    continue
             # The shared catalog keeps rows from older runs (no prune: an
             # active host must stay reclaimable). If this run's candidate
             # build filtered the host — exhausted /24, no longer in the live
@@ -2462,7 +2723,21 @@ async def _run_claims(
                 continue
 
             row = by_host.get(host, {})
-            burned = _exhausted_egress(row, exhausted)
+            # The manifest row usually carries no ip: the claims table is
+            # the freshest egress signal. Without it the burn check below
+            # was a no-op and the chain re-claimed the same burned host
+            # forever (tr79/fr1279/mw1 loop). ``claim_next`` now returns
+            # the claims-table egress; fall back to the row ip.
+            _claim_ip = ""
+            try:
+                _claim_ip = str(
+                    (claim.get("ip") if isinstance(claim, dict) else "")
+                    or (row or {}).get("ip")
+                    or ""
+                ).strip()
+            except Exception:
+                _claim_ip = ""
+            burned = _exhausted_egress(row, exhausted, claim_egress_ip=_claim_ip)
             if burned:
                 claims.record(
                     host,
@@ -2604,6 +2879,42 @@ async def _run_claims(
                 claims.renew(host, args.station)
                 ip = str(bind.egress_ip or "")
                 log(f"  egress {ip} ({transport})")
+                # [fix switch/assign 2026-12-14] Same non-move bug on the
+                # per-candidate path: an assign that lands back on the
+                # station's live host+egress (fork switch rate-limit)
+                # returns bind.ok with the OLD ip. Without this check the
+                # ledger test below accepted it (the live NAT IP was not
+                # recorded yet) and the chain re-bound the same host.
+                _still_there = False
+                if ip:
+                    try:
+                        _snap_now = _station_snapshot(args.api_base, args.station) or {}
+                    except Exception:
+                        _snap_now = {}
+                    _still_there = bool(
+                        str(_snap_now.get("host") or "").strip() == host
+                        and str(_snap_now.get("ip") or "").strip() == ip
+                    )
+                if _still_there:
+                    last_error = f"{transport}:already-active"
+                    log("  egress unchanged (already-active host) — next host")
+                    claims.record(
+                        host,
+                        args.station,
+                        "429",
+                        ip=ip,
+                        error="already-active-host",
+                    )
+                    _record_chain_attempt(
+                        station=args.station,
+                        hostname=host,
+                        transport=str(transport),
+                        status="429",
+                        egress_ip=ip,
+                        error="already-active-host",
+                        db_path=args.claims_db,
+                    )
+                    break
                 if ip and ip in _active_egress_ips(args.api_base, args.station):
                     last_error = f"{transport}:duplicate"
                     log("  egress already used by a serving station — try next transport")
@@ -2821,6 +3132,7 @@ async def _run_claims(
                     ip,
                     getattr(result, "latency_ms", None),
                     transport,
+                    binder=binder,
                 )
                 _record_verified_spare(
                     args.station, host, country, ip, model_used, transport
@@ -3318,6 +3630,7 @@ async def run(args) -> int:
                 ip,
                 getattr(result, "latency_ms", None),
                 args.transport,
+                binder=binder,
             )
             _record_verified_spare(
                 args.station, host, country, ip, model_used, args.transport

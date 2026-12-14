@@ -26437,13 +26437,18 @@ async def _prove_connected_stations_once(
     écrit la preuve client qui vaut pour toute la vie du tunnel ; un 429 réel
     alimente le ledger. Aucun sondage périodique d'un tunnel déjà prouvé.
 
-    [stations-fix] Deux déclencheurs bornés par (station, modèle, identité) :
-    la preuve initiale (ci-dessus), et une re-sonde des leases bloqués
-    (``pool.model_blocked``) espacée de ``_CONNECTION_REPROBE_RETRY_S`` et
-    plafonnée à ``_CONNECTION_REPROBE_MAX`` essais concluants (200/429). Un
-    vrai 200 réadmet la station via ``note_model_ip`` (qui lève lease quota,
-    état spent/burned et bad-mark) ; un 429 réel repose le blocage. Les
-    échecs locaux (statut 0) n'écrivent rien et ne consomment pas le budget.
+    [stations-fix] Deux déclencheurs par (station, modèle, identité) : la
+    preuve initiale (ci-dessus), et une re-sonde des leases bloqués
+    (``pool.model_blocked``). [stations-recovery] La re-sonde est
+    perpétuelle mais bornée en rythme (espacement croissant, voir
+    ``_reprobe_due``) — aucun plafond d'essais : une station bloquée n'est
+    jamais abandonnée tant que son tunnel garde la même identité. Après
+    3 re-sondes 429 consécutives sur la même IP, une rotation d'IP est
+    demandée au pool (l'IP est prouvée épuisée ; le quota est par IP).
+    Un vrai 200 réadmet la station via ``note_model_ip`` (qui lève lease
+    quota, état spent/burned et bad-mark) et remet le rythme de base ; un
+    429 réel repose le blocage et double l'espacement. Les échecs locaux
+    (statut 0) n'écrivent rien et ne comptent pas comme verdict amont.
     """
     import shared_state
     from free import station_evidence as _se
@@ -26486,29 +26491,32 @@ async def _prove_connected_stations_once(
         for mid in _connection_probe_models(pool):
             if len(probed) >= limit:
                 break
-            if _se.get(mgr, mid) is not None:
-                continue
             entry = _connection_proof_model_state(state, mid)
+            # [stations-recovery D2] Le blocage se juge AVANT le court-circuit
+            # « preuve existante » : une preuve 200 ancienne ne doit pas
+            # masquer un (modèle, IP) re-bloqué depuis (429 client) — sinon
+            # la station prouvée puis bloquée n'est jamais re-sondée, et le
+            # sélecteur l'excluant, aucun vrai trafic ne peut la réadmettre.
             blocked = False
+            recovery_due = False
             try:
-                blocked = bool(
-                    pool is not None
-                    and callable(getattr(pool, "model_blocked", None))
-                    and pool.model_blocked(mid, mgr, ip=identity.ip)
-                )
+                if pool is not None and callable(getattr(pool, "model_recovery_due", None)):
+                    recovery_due, _recovery_reason = pool.model_recovery_due(
+                        mid, mgr, ip=identity.ip
+                    )
+                    blocked = bool(recovery_due)
+                elif pool is not None and callable(getattr(pool, "model_blocked", None)):
+                    blocked = bool(pool.model_blocked(mid, mgr, ip=identity.ip))
             except Exception:
                 blocked = False
+            if not blocked and _se.get(mgr, mid) is not None:
+                continue
             initial_due = (
                 int(state.get("attempts") or 0) < _CONNECTION_PROOF_MAX_ATTEMPTS
                 and now_m - float(state.get("last_at") or 0.0)
                 >= _CONNECTION_PROOF_RETRY_S
             )
-            reprobe_due = (
-                blocked
-                and int(entry.get("reprobe_attempts") or 0) < _CONNECTION_REPROBE_MAX
-                and now_m - float(entry.get("last_reprobe_at") or 0.0)
-                >= _CONNECTION_REPROBE_RETRY_S
-            )
+            reprobe_due = blocked and _reprobe_due(entry, now_m)
             if not initial_due and not reprobe_due:
                 continue
             try:
@@ -26532,7 +26540,7 @@ async def _prove_connected_stations_once(
             elif proof == 0:
                 # Échec local (timeout, profil non vérifié, trame d'erreur) :
                 # ce n'est pas un verdict amont. On espace le prochain essai
-                # sans consommer ni le budget initial ni celui de re-sonde,
+                # sans compter de verdict amont (ni série de 429, ni budget),
                 # et on n'écrit rien dans le ledger.
                 entry["last_at"] = now_m
                 entry["last_reprobe_at"] = now_m
@@ -26554,6 +26562,32 @@ async def _prove_connected_stations_once(
             if blocked:
                 entry["reprobe_attempts"] = int(entry.get("reprobe_attempts") or 0) + 1
                 entry["last_reprobe_at"] = now_m
+                if proof == 200:
+                    # IP réadmise : série et rythme repartent de la base.
+                    entry["reprobe_429_streak"] = 0
+                    entry["reprobe_retry_s"] = _CONNECTION_REPROBE_RETRY_S
+                elif proof == 429:
+                    entry["reprobe_429_streak"] = int(entry.get("reprobe_429_streak") or 0) + 1
+                    entry["reprobe_retry_s"] = min(
+                        float(entry.get("reprobe_retry_s") or _CONNECTION_REPROBE_RETRY_S) * 2.0,
+                        _CONNECTION_REPROBE_RETRY_MAX_S,
+                    )
+                    if int(entry.get("reprobe_429_streak") or 0) >= _CONNECTION_REPROBE_ROTATE_AFTER:
+                        # IP prouvée épuisée pour ce modèle : on arrête
+                        # d'insister, le pool obtient une IP neuve (nouvelle
+                        # identité = nouvelle preuve initiale, rythme remis
+                        # à zéro par le changement d'identité ci-dessus).
+                        entry["reprobe_429_streak"] = 0
+                        _request_reprobe_rotation(
+                            pool,
+                            mgr,
+                            entry,
+                            now_m,
+                            reason=(
+                                f"{_CONNECTION_REPROBE_ROTATE_AFTER} re-sondes 429 "
+                                f"sur {identity.ip} (modèle {mid})"
+                            ),
+                        )
             try:
                 if pool is not None and proof:
                     kwargs = {
@@ -26564,6 +26598,17 @@ async def _prove_connected_stations_once(
                         kwargs["error_type"] = "FreeUsageLimitError"
                         kwargs["retry_after"] = 1200.0
                     pool.note_model_ip(mid, mgr, proof, **kwargs)
+                    if proof == 200:
+                        # [stations-recovery D8] Un 200 de re-sonde doit aussi
+                        # réparer la santé de station (bad-mark + probes
+                        # « good ») : sinon, sous santé stricte, la station
+                        # reste exclue « probing » juste après sa preuve.
+                        _msok = getattr(pool, "mark_station_ok", None)
+                        if callable(_msok):
+                            try:
+                                _msok(mgr, cause="reprobe-200", model=mid, ip=identity.ip)
+                            except Exception:
+                                pass
             except Exception:
                 pass
             probed.append(

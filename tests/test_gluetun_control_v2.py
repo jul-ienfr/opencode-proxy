@@ -560,10 +560,45 @@ async def test_binder_waits_for_an_active_rotate_job():
         ActiveClient(), station=3, cycle_id="cycle-9", to_thread=_inline_to_thread
     )
 
-    outcome = await binder.rotate_outcome([ServerCandidate("us1.nordvpn.com")])
+    # The shared fixture commits nl-1; request that target here. Requesting
+    # us1 would now correctly be a committed-current no-move, not a success.
+    outcome = await binder.rotate_outcome([ServerCandidate("nl-1.nordvpn.com")])
 
     assert outcome.ok
     assert outcome.state == "committed"
+
+
+async def test_hot_settings_timeout_falls_through_to_switch():
+    """Regression 2026-12-14: PUT /v1/vpn/settings timed out on every
+    candidate while POST /v1/vpn/switch committed in ~1.5 s. A hot-path
+    timeout is a route failure, not a candidate refusal."""
+
+    from free.control_plane.errors import ControlPlaneTimeout
+    from free.ip_registry.adapters.gluetun_control_v2 import (
+        GluetunControlV2Binder,
+    )
+
+    class TimeoutClient:
+        def public_ip(self):
+            return "203.0.113.1"
+
+        def set_settings(self, _body):
+            raise ControlPlaneTimeout("PUT /v1/vpn/settings timed out after 10s")
+
+        def switch(self, *_args, **_kwargs):
+            return SwitchJob.from_json(job_json("committed"))
+
+    binder = GluetunControlV2Binder(
+        TimeoutClient(),
+        station=3,
+        cycle_id="cycle-9",
+        to_thread=_inline_to_thread,
+    )
+
+    result = await binder.assign(3, "nl-1.nordvpn.com", vpn_type="auto")
+
+    assert result.ok
+    assert result.egress_ip == "203.0.113.7"
 
 
 async def _inline_to_thread(function, *args, **kwargs):
