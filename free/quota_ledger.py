@@ -20,8 +20,6 @@ Aucun réseau, aucun import projet : le pool pousse les résultats réels.
 
 from __future__ import annotations
 
-from core.testing import under_test
-
 import ipaddress
 import json
 import os
@@ -31,6 +29,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+
+from core.testing import under_test
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_PATH = os.path.join(ROOT, "logs", "quota_ledger.json")
@@ -140,6 +140,10 @@ class BucketState:
     last_seen: float = 0.0
     last_ok_at: float = 0.0
     source: str = "inferred"
+    # [T309 — P0/025 T003] Échecs transport consécutifs depuis le dernier
+    # 200 (status 0 ou 5xx). Trois échecs = verdict "dead" (voir verdict()).
+    # Un 200 remet à zéro. Persisté avec le bucket (to_dict/from_dict).
+    transport_failures: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -159,6 +163,7 @@ class BucketState:
             "last_seen": self.last_seen,
             "last_ok_at": self.last_ok_at,
             "source": self.source,
+            "transport_failures": self.transport_failures,
         }
 
     @classmethod
@@ -188,6 +193,7 @@ class BucketState:
                 last_seen=max(0.0, float(raw.get("last_seen", 0.0) or 0.0)),
                 last_ok_at=max(0.0, float(raw.get("last_ok_at", 0.0) or 0.0)),
                 source=str(raw.get("source") or "inferred"),
+                transport_failures=max(0, int(raw.get("transport_failures", 0) or 0)),
             )
         except (TypeError, ValueError):
             return None
@@ -423,6 +429,8 @@ class QuotaLedger:
             state.last_seen = ts
             if 200 <= code < 300:
                 state.successes += 1
+                # [T309] Un 200 remet le compteur d'échecs transport à zéro.
+                state.transport_failures = 0
                 # Un 200 observé est plus fort qu'un 429 antérieur : le bucket
                 # est utilisable, on lève l'exhaustion.
                 state.exhausted = False
@@ -474,6 +482,9 @@ class QuotaLedger:
                     state.last_error = str(error_type or "429")
             else:
                 state.failures += 1
+                # [T309] Échec transport (0/réseau ou 5xx) : compte pour le
+                # verdict "dead" après 3 échecs consécutifs sans 200 entre.
+                state.transport_failures += 1
                 state.last_error = str(error_type or code or "error")
             self._dirty = True
             # Un 200 est une preuve plus forte qu'un 429 : il doit être
@@ -501,6 +512,69 @@ class QuotaLedger:
         )
 
     # ── lectures ───────────────────────────────────────────────────────────
+
+    def verdict(self, ip: Any, model: str | None, now: float | None = None) -> dict[str, Any]:
+        """Verdict explicite du bucket (feature 019 / T309).
+
+        ``ours_used`` (notre compteur de requêtes) reste **informatif** : il
+        ne décide jamais du verdict. Seuls comptent :
+
+        - ``cooling`` : un 429 quota observé avec un `reset_at` futur
+          (`evidence="429-quota"`, `cooling_until=reset_at`) ;
+        - ``dead`` : trois échecs transport consécutifs sans 200 entre
+          (`transport_failures >= 3`) ;
+        - ``hot`` : un 200 récent prouvé (`last_ok_at` présent, bucket non
+          épuisé, < 3 échecs transport) — notre compteur à 1 ne change rien ;
+        - ``unknown`` : bucket inconnu, ou cooling expiré à re-tester
+          (`evidence="cooling-expired-retest"`, `cooling_until=None`).
+
+        Ne crée jamais de bucket (lecture seule, principe VII).
+        """
+        ts = self._now(now)
+        with self._lock:
+            # _get → _refresh lève `exhausted` et pose source="expired" quand
+            # reset_at est passé : capturer AVANT pour distinguer un cooling
+            # expiré (à re-tester) d'un bucket jamais prouvé.
+            _pre = self._items.get(self._key(ip, model, ts))
+            _was_exhausted_expired = bool(
+                _pre is not None
+                and _pre.exhausted
+                and 0 < float(_pre.reset_at or 0.0) <= ts
+            )
+            state = self._get(self._key(ip, model, ts), ts, create=False)
+            if state is None:
+                return {
+                    "verdict": "unknown",
+                    "ours_used": 0,
+                    "transport_failures": 0,
+                    "cooling_until": None,
+                    "evidence": "unknown",
+                    "last_ok_at": 0.0,
+                    "ip": server_ip_key(ip),
+                    "model": model,
+                }
+            ours_used = int(state.requests)
+            transport_failures = int(getattr(state, "transport_failures", 0) or 0)
+            base = {
+                "ours_used": ours_used,
+                "transport_failures": transport_failures,
+                "cooling_until": None,
+                "evidence": "",
+                "last_ok_at": float(state.last_ok_at or 0.0),
+                "ip": state.ip,
+                "model": model,
+            }
+            if state.exhausted and state.reset_at > ts:
+                return {**base, "verdict": "cooling", "cooling_until": float(state.reset_at),
+                        "evidence": "429-quota"}
+            if transport_failures >= 3:
+                return {**base, "verdict": "dead", "evidence": "transport-failures"}
+            if state.last_ok_at > 0 and not state.exhausted:
+                return {**base, "verdict": "hot", "evidence": "recent-200"}
+            if state.exhausted or _was_exhausted_expired or str(state.source or "") == "expired":
+                # Cooling expiré (ou reset_at passé) : à re-tester, pas chaud.
+                return {**base, "verdict": "unknown", "evidence": "cooling-expired-retest"}
+            return {**base, "verdict": "unknown", "evidence": "unproven"}
 
     def is_exhausted(self, ip: Any, model: str | None, now: float | None = None) -> bool:
         ts = self._now(now)

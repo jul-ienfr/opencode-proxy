@@ -14,6 +14,14 @@ from typing import Any
 # proxy 5-10x plus lent sans aucun signal.
 import orjson as _orjson  # type: ignore
 
+# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).
+# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même
+# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),
+# aucun risque de cycle ``config/*``.
+from config.effort_policy import resolve_effort as _resolve_effort
+from dashboard.display import debug as _debug
+
+from .mapping_anthropic import _responses_part_to_anthropic
 from .mapping_io import (
     _apply_anthropic_effort,
     _extract_cache_tokens,
@@ -23,18 +31,8 @@ from .mapping_io import (
     _tool_id_or_stable,
     _usage_int,
 )
-from .mapping_anthropic import _responses_part_to_anthropic
 from .mapping_relay import _relay_anthropic_optional_fields
 from .mapping_tools import restore_tool_name, scrub_claude_tool_id
-
-
-# [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).
-# ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même
-# réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),
-# aucun risque de cycle ``config/*``.
-from config.effort_policy import resolve_effort as _resolve_effort
-from dashboard.display import debug as _debug
-
 
 _cfg_settings: Any
 try:

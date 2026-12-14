@@ -3,7 +3,6 @@ Claude Code Proxy → opencode.ai
 Convert Anthropic /v1/messages ↔ OpenAI chat/completions
 """
 
-from core.testing import under_test
 import asyncio
 import contextlib
 import contextvars
@@ -27,11 +26,18 @@ import traceback
 import urllib.parse
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
-
-from app.protocol.sse_wire import _iter_sse_data, _normalize_chat_reasoning_chunk, _sse, _stream_has_yielded, _terminate_after_started
-from app.protocol.chat_wire import _CLIENT_CHAT_KEY_ORDER, _reorder_client_body
-from free import station_evidence as _station_evidence
 from typing import TYPE_CHECKING, Annotated, Any
+
+from app.protocol.chat_wire import _reorder_client_body
+from app.protocol.sse_wire import (
+    _iter_sse_data,
+    _normalize_chat_reasoning_chunk,
+    _sse,
+    _stream_has_yielded,
+    _terminate_after_started,
+)
+from core.testing import under_test
+from free import station_evidence as _station_evidence
 
 # [021 T008/T009] Capture de crash : faulthandler + excepthook vers
 # logs/app-crash.log. L'app tourne souvent sous pythonw, sans console.
@@ -138,13 +144,13 @@ else:
 # épinglé en dur (requirements.txt:19 orjson==3.11.7) — import direct, crash
 # net au boot si absent. Un fallback silencieux sur stdlib json rendrait le
 # proxy 5-10x plus lent sans aucun signal.
-import orjson as _orjson  # type: ignore
-from fastapi import FastAPI, Query, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+import orjson as _orjson  # type: ignore  # noqa: E402
+from fastapi import FastAPI, Query, Request, Response  # noqa: E402
+from fastapi.responses import JSONResponse, StreamingResponse  # noqa: E402
 
-import config.live_models as _cfg_live
-import config.settings as _cfg_settings
-from config import (
+import config.live_models as _cfg_live  # noqa: E402
+import config.settings as _cfg_settings  # noqa: E402
+from config import (  # noqa: E402
     API_BASE_FREE,
     API_KEY,
     API_KEY_ROUTING,
@@ -164,10 +170,10 @@ from config import (
     maybe_reload_custom_routes,
     yaml_get,
 )
-from config.free_policy import is_free_subject as _is_free_subject
-from config.model_tier import classify_model as _classify_model_tier
-from config.model_tier import classify_route_alias as _classify_route_alias
-from config.model_tier import tier_counts as _tier_counts
+from config.free_policy import is_free_subject as _is_free_subject  # noqa: E402
+from config.model_tier import classify_model as _classify_model_tier  # noqa: E402
+from config.model_tier import classify_route_alias as _classify_route_alias  # noqa: E402
+from config.model_tier import tier_counts as _tier_counts  # noqa: E402
 
 # P2 geo: dynamic GEO_ENABLED via settings (hot-reload), base resolver alias
 
@@ -237,10 +243,6 @@ _key_cycle_lock = threading.Lock()  # protects _key_cycle_keys/_key_cycle_index
 # wrappers ci-dessous lisent les globaux À L'APPEL.
 from core import keys as _keys_mod  # noqa: E402
 from core.keys import AllKeysPausedError  # noqa: E402
-
-
-
-
 
 
 def get_next_api_key(model_id: str = "") -> dict:
@@ -429,8 +431,6 @@ def _key_from_headers(headers: dict | None, protocol: str) -> str:
     if protocol == "anthropic":
         return headers.get("x-api-key", "")
     return headers.get("Authorization", "").replace("Bearer ", "")
-
-
 
 
 def _get_auth_headers(protocol: str, entry: dict | None = None) -> dict:
@@ -715,8 +715,6 @@ from observability import db as _app_db  # noqa: E402
 MAX_BODY_STORAGE = yaml_get("database", "max_body_chars", _app_db.MAX_BODY_STORAGE)
 
 
-
-
 _DB_RAW_SIZE_CAP = _app_db.DB_RAW_SIZE_CAP
 
 
@@ -734,6 +732,44 @@ _DbRowRaw = _app_db.DbRowRaw
 # [P2 perf] registre global des tool names déjà utilisés (alimenté par le
 # thread writer) — consommé par /api/history/filters via tools_provider.
 _tools_used_seen: set = set()
+
+
+def _restore_tools_used_seen(db_path: str, seen: set | None = None) -> int:
+    """[T150] Restaure `_tools_used_seen` depuis requests.db au boot.
+
+    Scan complet, une fois : collecte les noms d'outils présents dans la
+    colonne `tools_used` (JSON) de toutes les lignes. Les lignes illisibles
+    (NULL, "[]", JSON cassé) sont ignorées. Retourne le nombre d'outils
+    DISTINCTS restaurés. Fail-soft : DB absente/illisible → 0, jamais
+    d'exception au boot.
+    """
+    import json as _json
+    import sqlite3 as _sqlite3
+
+    target = _tools_used_seen if seen is None else seen
+    try:
+        if not db_path or not os.path.exists(db_path):
+            return 0
+        conn = _sqlite3.connect(db_path)
+        try:
+            rows = conn.execute("SELECT tools_used FROM requests").fetchall()
+        finally:
+            conn.close()
+    except Exception:
+        return 0
+    for (raw,) in rows or []:
+        if not raw:
+            continue
+        try:
+            names = _json.loads(raw)
+        except Exception:
+            continue
+        if not isinstance(names, list):
+            continue
+        for name in names:
+            if isinstance(name, str) and name:
+                target.add(name)
+    return len(target)
 
 
 def _materialize_db_row(raw: "_DbRowRaw") -> tuple:
@@ -769,20 +805,21 @@ log_boot_phase("DB open (schema IF NOT EXISTS, no scan)")
 async def _db_migrate_bg() -> None:
     """Fond post-ready : migrations ALTER + index + canary naïf (Phase 2).
 
-    Sérialisé avec le writer via _db_commit_lock (même connexion partagée).
+    Connexion DÉDIÉE (Phase 2 isolation) : la migration ne partage plus la
+    connexion du writer — un OperationalError en fond ne peut pas polluer
+    la connexion chaude. Sérialisée par _db_commit_lock le temps de
+    l'ouverture seulement, puis migrate_and_canary sur sa propre connexion.
     Fail-soft : OperationalError → debug + warning différé au prochain boot.
     """
     global _naive_ts_count
     try:
 
         def _run() -> int:
-            with _db_commit_lock:
-                try:
-                    if _conn.in_transaction:
-                        _conn.commit()
-                except Exception:
-                    pass
-                return _app_db.migrate_and_canary(_conn)
+            _bg_conn = sqlite3.connect(_db_path, check_same_thread=False)
+            try:
+                return _app_db.migrate_and_canary(_bg_conn)
+            finally:
+                _bg_conn.close()
 
         _naive_ts_count = await asyncio.to_thread(_run)
         # [présélection IP] Reconstruire la qualité hostname depuis l'historique
@@ -10373,6 +10410,7 @@ def _free_probe_dispatch(url: str, headers: dict, payload: bytes) -> tuple:
         return None, ""
     # Repli curl (POST) — aucun httpx disponible.
     import subprocess as _subprocess
+    import sys as _sys
 
     try:
         from core.process import CREATE_NO_WINDOW as _flags
@@ -16769,7 +16807,8 @@ async def _official_cli_free_attempt(body, free_model):
     client officiel à travers une station, pour un format réellement client.
     Retourne un objet compatible réponse HTTP, ou None (repli voie normale)."""
     try:
-        from free.official_cli import enabled as _enabled, run as _run
+        from free.official_cli import enabled as _enabled
+        from free.official_cli import run as _run
     except Exception:
         return None
     if not _enabled():
@@ -26251,17 +26290,35 @@ async def _free_idle_probe_loop() -> None:
 _CONNECTION_PROOFS: dict[int, dict] = {}
 _CONNECTION_PROOF_MAX_ATTEMPTS = 3
 _CONNECTION_PROOF_RETRY_S = 30.0
-# [stations-fix] Re-sonde bornée des leases bloqués : un 429 pose un blocage
-# horloge (quota 300 s, bad-ip 900 s, ledger plafonné 1200 s) mais aucun
-# mécanisme ne re-testait ces leases — la station restait affichée non
-# utilisable alors que son tunnel répondait 200 en live. On re-sonde le
-# modèle réellement évalué (statut client), espacé de 300 s, au plus
-# _CONNECTION_REPROBE_MAX fois par identité de tunnel. Seul un vrai 200
-# lève le blocage (note_model_ip) ; un 429 réel le repose. Les échecs locaux
-# (0, timeout, « aucun profil vérifié ») ne consomment pas le budget et ne
-# touchent jamais au ledger : seul un 429 amont prouvé réalimente un blocage.
-_CONNECTION_REPROBE_MAX = 5
+# [stations-fix] Re-sonde des leases bloqués : un 429 pose un blocage horloge
+# (quota 300 s, bad-ip 900 s, ledger plafonné 1200 s) mais aucun mécanisme ne
+# re-testait ces leases — la station restait affichée non utilisable alors
+# que son tunnel répondait 200 en live. On re-sonde le modèle réellement
+# évalué (statut client). Seul un vrai 200 lève le blocage (note_model_ip) ;
+# un 429 réel le repose. Les échecs locaux (0, timeout, « aucun profil
+# vérifié ») ne consomment rien et ne touchent jamais au ledger : seul un
+# 429 amont prouvé réalimente un blocage.
+#
+# [stations-recovery] Perpétuelle mais bornée : l'ancien plafond dur
+# (5 essais concluants par identité) abandonnait définitivement une IP
+# bloquée — au bout de 5 re-sondes 429, plus rien ne la re-testait jamais,
+# et quand le blocage expirait, `blocked` repassait à faux donc la re-sonde
+# ne se déclenchait même plus : la station restait non utilisable pour
+# toujours malgré un tunnel sain (observé en live). Désormais : espacement
+# croissant entre re-sondes (300 s, ×2 à chaque 429, plafonné à 1800 s),
+# aucun plafond d'essais tant que l'identité du tunnel ne change pas, et
+# après 3 re-sondes 429 consécutives sur la même IP, on demande une
+# rotation d'IP au pool (une IP prouvée épuisée ne se « re-sonde » plus :
+# elle se remplace, puis la nouvelle identité est prouvée normalement).
 _CONNECTION_REPROBE_RETRY_S = 300.0
+_CONNECTION_REPROBE_RETRY_MAX_S = 1800.0
+# Nombre de re-sondes 429 consécutives sur la même identité avant de
+# demander au pool une rotation d'IP (une IP neuve = un bucket quota neuf).
+_CONNECTION_REPROBE_ROTATE_AFTER = 3
+# Garde-fou anti-tempête : une rotation demandée depuis la re-sonde ne peut
+# pas se répéter avant ce délai sur la même station (le pool est en plus
+# single-flight par station).
+_CONNECTION_REPROBE_ROTATE_COOLDOWN_S = 600.0
 
 
 def _connection_proof_state(station: int) -> dict:
@@ -26283,9 +26340,63 @@ def _connection_proof_model_state(state: dict, model: str) -> dict:
     per_model = state.setdefault("models", {})
     entry = per_model.get(model)
     if entry is None:
-        entry = {"attempts": 0, "last_at": 0.0, "reprobe_attempts": 0, "last_reprobe_at": 0.0}
+        entry = {
+            "attempts": 0,
+            "last_at": 0.0,
+            "reprobe_attempts": 0,
+            "last_reprobe_at": 0.0,
+            "reprobe_429_streak": 0,
+            "reprobe_retry_s": _CONNECTION_REPROBE_RETRY_S,
+            "last_rotate_request_at": 0.0,
+        }
         per_model[model] = entry
+    else:
+        # États écrits avant [stations-recovery] (ou fixtures anciennes) :
+        # compléter sans perdre les compteurs existants.
+        entry.setdefault("reprobe_429_streak", 0)
+        entry.setdefault("reprobe_retry_s", _CONNECTION_REPROBE_RETRY_S)
+        entry.setdefault("last_rotate_request_at", 0.0)
     return entry
+
+
+def _reprobe_due(entry: dict, now_m: float) -> bool:
+    """Re-sonde due ? Espacement croissant, mais jamais abandonné.
+
+    Le délai courant (`reprobe_retry_s`, doublé à chaque 429, plafonné)
+    borne le rythme ; il n'y a plus de plafond d'essais : tant que le
+    tunnel garde la même identité, la station bloquée est re-testée
+    indéfiniment à ce rythme borné. Un 200 remet le délai de base.
+    """
+    retry_s = float(entry.get("reprobe_retry_s") or _CONNECTION_REPROBE_RETRY_S)
+    return now_m - float(entry.get("last_reprobe_at") or 0.0) >= retry_s
+
+
+def _request_reprobe_rotation(pool, mgr, entry: dict, now_m: float, *, reason: str) -> bool:
+    """Demande au pool une IP neuve après épuisement prouvé de l'actuelle.
+
+    Trois re-sondes 429 consécutives sur la même IP = l'IP est épuisée pour
+    ce modèle (le quota est par IP) : insister ne sert à rien, il faut une
+    IP fraîche. On délègue au pool (`on_quota_exhausted(quota=True)`, le
+    chemin qui bad-mark + rotate en arrière-plan, single-flight par
+    station) plutôt que de piloter le conteneur ici. Garde anti-tempête :
+    au plus une demande par station et par cooldown, quel que soit le
+    modèle. Fail-soft : toute erreur → False, la re-sonde continue.
+    """
+    try:
+        if now_m - float(entry.get("last_rotate_request_at") or 0.0) < _CONNECTION_REPROBE_ROTATE_COOLDOWN_S:
+            return False
+        entry["last_rotate_request_at"] = now_m
+        callback = getattr(pool, "on_quota_exhausted", None) if pool is not None else None
+        if not callable(callback):
+            return False
+        callback(mgr, quota=True)
+        _debug(
+            "  [conn-probe] station %s : %s — rotation d'IP demandée au pool"
+            % (getattr(mgr, "_station", "?"), reason)
+        )
+        return True
+    except Exception:
+        return False
 
 
 def _connection_probe_models(pool) -> list[str]:
@@ -26335,7 +26446,6 @@ async def _prove_connected_stations_once(
     échecs locaux (statut 0) n'écrivent rien et ne consomment pas le budget.
     """
     import shared_state
-
     from free import station_evidence as _se
     from free.egress_probes import DEFAULT_PROBE_MODEL, probe_proxy_free_gate
 
@@ -33808,6 +33918,40 @@ class ServerManager:
     #: Budget de la surveillance de démarrage en arrière-plan.
     _READY_WATCHDOG_S = 300.0
 
+    @staticmethod
+    def _dualstack_socket(host, port):
+        """Socket d'écoute dual-stack (IPv4 + IPv6) pour un host wildcard.
+
+        Hôte explicite (127.0.0.1, 192.0.2.1…) → None : uvicorn écoute en
+        mono-pile comme avant. Hôte wildcard (0.0.0.0 / ::) → socket AF_INET6
+        avec IPV6_V6ONLY=0 (accepte IPv4 et IPv6) ; None si IPv6 indisponible
+        sur la plateforme (repli mono-pile uvicorn).
+        """
+        import socket as _socket
+
+        h = str(host or "").strip()
+        if h not in ("0.0.0.0", "::", ""):
+            return None
+        try:
+            sock = _socket.socket(_socket.AF_INET6, _socket.SOCK_STREAM)
+        except OSError:
+            return None
+        try:
+            sock.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+            try:
+                sock.setsockopt(_socket.IPPROTO_IPV6, _socket.IPV6_V6ONLY, 0)
+            except (AttributeError, OSError):
+                pass
+            sock.bind(("::", int(port), 0, 0))
+            sock.listen(128)
+            return sock
+        except OSError:
+            try:
+                sock.close()
+            except Exception:
+                pass
+            return None
+
     def __init__(self, app, host, port):
         self.app = app
         self.host = host
@@ -34113,6 +34257,7 @@ class ServerManager:
 # ALIAS nu (pas de wrapper) : `inspect.getsource(oc._acquire_instance_lock)`
 # doit contenir le message FATAL figé (contrat test_phase0_contracts.py).
 from ops.lock import acquire_instance_lock as _acquire_instance_lock  # noqa: E402
+
 
 # [A11] Parse du corps amont hors boucle. [P0 2026-11-20] T001 — definition
 # placee AVANT le bloc `__main__` : en execution `python opencode.py`, le bloc

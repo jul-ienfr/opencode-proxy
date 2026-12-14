@@ -22,7 +22,6 @@ versions au-delà, plan §10) ; le nouveau code importe ``vpn.manager``.
 La découpe fine stations/compose/watchdog/geo reste en follow-up.
 """
 
-from core.testing import under_test
 import asyncio
 import json
 import logging
@@ -38,9 +37,9 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from vpn.compose_layout import control_plane_overlay
-
 import shared_state
+from core.testing import under_test
+from vpn.compose_layout import control_plane_overlay
 
 if TYPE_CHECKING:  # annotation seule — pas d'import runtime (déjà injecté en paramètre)
     from shared_rotation import SharedRotationState

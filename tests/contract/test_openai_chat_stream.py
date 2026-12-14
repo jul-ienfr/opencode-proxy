@@ -14,7 +14,6 @@ import json
 from app.protocol.mapping import _responses_sse_to_chat_deltas
 from free.clients import family_openai_chat, respond
 
-
 # ── helpers ─────────────────────────────────────────────────────────────────
 
 

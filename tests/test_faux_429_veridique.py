@@ -97,6 +97,17 @@ class _PoolMulti:
     def pick_candidates(self, forced_pool=None):
         return [st for st in self._stations if st.status == "connected"]
 
+    def _socks5_next(self, excluded=None, model=None, forced_pool=None):
+        # [P0/025 T003] Le monolithe appelle _socks5_next sur le repli
+        # cross-provider ; le fake Docker doit renvoyer la prochaine station
+        # connectée hors exclusion, sinon AttributeError masque le refus
+        # véridique E1/E2/E2b testé ici.
+        excluded = excluded or set()
+        for st in self._stations:
+            if st.status == "connected" and st not in excluded:
+                return st
+        return None
+
     def on_quota_exhausted(self, station):
         self.rotated.append(station)
 

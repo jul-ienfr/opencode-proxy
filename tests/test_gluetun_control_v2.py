@@ -786,4 +786,7 @@ async def test_binder_hot_settings_reports_no_egress_when_ip_stays_empty():
     result = await binder.assign(3, "nl9.nordvpn.com", vpn_type="wireguard")
 
     assert not result.ok
-    assert result.error == "no-egress"
+    # [P0/025 T003] Le hot path distingue « IP reste vide après PUT » =
+    # boucle control crashée (repairable : restart loop) de « no-egress »
+    # (catalogue épuisé). Le test verrouille le nouveau vocabulaire.
+    assert result.error == "control-loop-crashed"

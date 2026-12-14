@@ -1,4 +1,6 @@
-import sqlite3, time, datetime
+import datetime
+import sqlite3
+import time
 
 DB = 'logs/registry.db'
 now = time.time()

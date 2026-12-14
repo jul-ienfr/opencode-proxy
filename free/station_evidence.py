@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from ipaddress import ip_address
 
 
-
 @dataclass(frozen=True)
 class TunnelIdentity:
     ip: str

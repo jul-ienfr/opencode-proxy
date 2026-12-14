@@ -1,8 +1,9 @@
-import sqlite3, datetime, json
+import datetime
+import sqlite3
 
 c = sqlite3.connect('logs/registry.db')
 c.row_factory = sqlite3.Row
-now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
 print("NOW_UTC:", now.isoformat())
 
 tables = [r[0] for r in c.execute("select name from sqlite_master where type='table' order by name")]

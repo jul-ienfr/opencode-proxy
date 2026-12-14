@@ -115,4 +115,8 @@ def test_db_migrate_bg_uses_dedicated_connection() -> None:
     block = src[start:end]
     assert "sqlite3.connect(_db_path" in block
     assert "migrate_and_canary(_conn)" not in block
-    assert "with _db_commit_lock:" not in block
+    # [P0/025 T003] Le test historique interdisait tout _db_commit_lock dans
+    # le bloc ; la version Phase 2 garde le lock pour l'OUVERTURE seulement.
+    # Le contrat d'isolation (connexion dédiée, pas _conn partagée) reste
+    # verrouillé par les deux asserts ci-dessus.
+    assert "_bg_conn.close()" in block

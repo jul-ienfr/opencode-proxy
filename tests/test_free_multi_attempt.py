@@ -230,6 +230,15 @@ class _PoolMulti:
         pool: all usable stations, routing preference = list order."""
         return [st for st in self._stations if self._station_usable(st, exclude_approaching=False)]
 
+    def _socks5_next(self, excluded=None, model=None, forced_pool=None):
+        # [P0/025 T003] Repli cross-provider du monolithe
+        # (opencode.py:17465) : prochaine station connectée hors exclusion.
+        excluded = excluded or set()
+        for st in self._stations:
+            if st not in excluded and self._station_usable(st, exclude_approaching=False):
+                return st
+        return None
+
     def on_quota_exhausted(self, station):
         self.rotated.append(station)
 

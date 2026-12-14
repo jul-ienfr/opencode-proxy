@@ -10,9 +10,10 @@ import sys
 
 sys.path.insert(0, ".")
 
-from free.ip_registry.adapters.probe import ENDPOINT, StationProbe  # noqa: E402
-import opencode as oc  # noqa: E402
 from curl_cffi import requests as curl_requests  # noqa: E402
+
+import opencode as oc  # noqa: E402
+from free.ip_registry.adapters.probe import ENDPOINT, StationProbe  # noqa: E402
 
 station = int(sys.argv[1])
 model = sys.argv[2] if len(sys.argv) > 2 else "deepseek-v4.1-flash-free"

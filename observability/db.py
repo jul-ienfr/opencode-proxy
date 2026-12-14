@@ -1205,7 +1205,151 @@ def weekly_maintain(
                 break
     except Exception:
         pass
+    # [T304/T319 — P0/025 T003] plafond de taille après VACUUM, quand la
+    # fonction est présente (garde globals() : un module tronqué ou un
+    # monkeypatch de test ne doit jamais lever NameError ici).
+    if "enforce_size_cap" in globals():
+        try:
+            enforce_size_cap(conn, db_path or (path or ""), max_bytes=configured_size_cap())
+        except Exception as e:
+            _record_maintenance_error("weekly_maintain enforce_size_cap", e)
+            try:
+                # Recharger le fichier pour la taille de retour (repli ci-dessous).
+                for row in conn.execute("PRAGMA database_list"):
+                    if row[1] == "main" and row[2]:
+                        path = row[2]
+                        break
+            except Exception:
+                pass
     return round(_os.path.getsize(path) / 1024 / 1024, 1) if path else 0.0
+
+
+# ── Plafonds de taille DB [T304/T319 — câblés en P0/025 T003] ─────────────
+# Régression d'origine : `enforce_size_cap` / `cleanup_legacy_backups`
+# existaient en intention (tests/test_db_cap_wiring.py) mais n'étaient
+# définis ni appelés nulle part. Câblage réel ci-dessous.
+#
+# Pur module : aucune lecture de config.yaml ici (pattern observability) —
+# les plafonds viennent par paramètre ; les appelants lisent `database.*`
+# via config.yaml_get (hot-reload). Fail-soft : toute erreur est journalisée
+# (db_maintenance_errors) et renvoie False/0, jamais d'exception remontée
+# au repair loop / à la maintenance hebdomadaire.
+
+DEFAULT_DB_MAX_BYTES = 524_288_000  # requests.db : 500 Mo (config database.max_bytes)
+DEFAULT_LEGACY_BACKUP_MAX_BYTES = 1_300_000_000  # dumps requests.db.bak* (1,3 Go)
+
+
+def configured_size_cap() -> int:
+    """Plafond requests.db depuis config.yaml (`database.max_bytes`, 500 Mo).
+
+    Lecture live via `config.yaml_get` (dict mémoire, hot-reload) ; défaut
+    524_288_000 si la clé est absente/illisible. Jamais d'exception : un
+    cap illisible ne doit pas empêcher le boot.
+    """
+    try:
+        from config import yaml_get
+
+        raw = yaml_get("database", "max_bytes", default=DEFAULT_DB_MAX_BYTES)
+        cap = int(raw)
+        return cap if cap > 0 else DEFAULT_DB_MAX_BYTES
+    except Exception:
+        return DEFAULT_DB_MAX_BYTES
+
+
+def enforce_size_cap(conn, db_path, *, max_bytes, log_fn=None) -> bool:
+    """Vérifie que le fichier DB tient sous `max_bytes` ; VACUUM si dépassé.
+
+    Retourne True si la taille finale est ≤ plafond (ou plafond/données
+    indisponibles sans erreur), False si le fichier reste au-dessus ou en
+    cas d'échec (journalisé). Ne supprime jamais de lignes : la purge
+    métier reste le rôle de `purge_days`/rétention.
+    """
+    try:
+        import os as _os
+
+        path = str(db_path) if db_path else ""
+        if not path:
+            try:
+                for row in conn.execute("PRAGMA database_list"):
+                    if row[1] == "main" and row[2]:
+                        path = str(row[2])
+                        break
+            except Exception:
+                path = ""
+        if not path or not _os.path.exists(path):
+            return True
+        size = _os.path.getsize(path)
+        cap = int(max_bytes)
+        if cap <= 0 or size <= cap:
+            return True
+        try:
+            if conn.in_transaction:
+                conn.commit()
+            conn.execute("VACUUM")
+        except Exception as e:
+            _record_maintenance_error("enforce_size_cap VACUUM", e)
+            return False
+        size_after = _os.path.getsize(path)
+        ok = size_after <= cap
+        if log_fn is not None:
+            try:
+                log_fn(
+                    "[db] enforce_size_cap: %s %d -> %d bytes (cap %d) ok=%s"
+                    % (path, size, size_after, cap, ok)
+                )
+            except Exception:
+                pass
+        return ok
+    except Exception as e:
+        _record_maintenance_error("enforce_size_cap", e)
+        return False
+
+
+def cleanup_legacy_backups(directory, *, max_bytes, keep=1, log_fn=None) -> int:
+    """Supprime les anciens dumps `requests.db.bak*` au-delà de `max_bytes`.
+
+    Trie par date de modification décroissante ; conserve les `keep` plus
+    récents ; supprime les plus anciens tant que le total supprimé n'a pas
+    ramené le reste sous le plafond. Retourne le nombre de fichiers
+    supprimés. Fail-soft : erreurs journalisées, jamais d'exception.
+    """
+    from pathlib import Path as _Path
+
+    deleted = 0
+    try:
+        cap = int(max_bytes)
+        keep_n = max(0, int(keep))
+    except Exception:
+        return 0
+    try:
+        root = _Path(str(directory))
+        if not root.is_dir():
+            return 0
+        candidates = sorted(
+            (p for p in root.glob("requests.db.bak*") if p.is_file()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        excess = sum(p.stat().st_size for p in candidates[keep_n:]) - cap
+        for path in reversed(candidates[keep_n:]):
+            if excess <= 0:
+                break
+            try:
+                size = path.stat().st_size
+                path.unlink()
+                deleted += 1
+                excess -= size
+                if log_fn is not None:
+                    try:
+                        log_fn("[db] cleanup_legacy_backups deleted %s (%d bytes)" % (path, size))
+                    except Exception:
+                        pass
+            except Exception as e:
+                _record_maintenance_error("cleanup_legacy_backups unlink", e)
+        return deleted
+    except Exception as e:
+        _record_maintenance_error("cleanup_legacy_backups", e)
+        return deleted
 
 
 __all__ = [
@@ -1218,7 +1362,10 @@ __all__ = [
     "DbRowRaw",
     "backfill_token_counters",
     "bump_token_counters",
+    "cleanup_legacy_backups",
     "cleanup_old_bodies",
+    "configured_size_cap",
+    "enforce_size_cap",
     "compact_body_stub",
     "archive_old_rows",
     "db_maintenance_errors",

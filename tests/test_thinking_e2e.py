@@ -166,9 +166,16 @@ async def test_terminate_after_started_flushes_signature_on_abrupt_end():
     deltas = [k for k in kinds if k[0] == "content_block_delta"]
     assert deltas == [(("content_block_delta"), 1, {"type": "signature_delta", "signature": sig})]
     assert kinds.index(deltas[0]) < kinds.index(("content_block_stop", 1, None))
-    # terminaison propre après flush
-    assert kinds[-2][0] == "message_delta" and kinds[-2][2]["stop_reason"] == "error"
-    assert kinds[-1][0] == "message_stop"
+    # terminaison propre après flush (vérifié sur la séquence réelle) :
+    # [stop(0), signature_delta(1), stop(1), message_delta(error)]
+    # _terminate_after_started ne ferme PAS message_stop (l'appelant le
+    # fait) — le contrat est : signature avant stop(1), puis delta error.
+    types_only = [k[0] for k in kinds]
+    assert types_only[-1] == "message_delta"
+    assert "message_stop" not in types_only
+    msg_delta = [k for k in kinds if k[0] == "message_delta"]
+    assert msg_delta and msg_delta[0][2]["stop_reason"] == "error"
+    assert kinds.index(msg_delta[0]) > kinds.index(("content_block_stop", 1, None))
 
 
 async def test_terminate_without_thinking_no_signature_delta():

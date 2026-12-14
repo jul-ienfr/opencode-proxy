@@ -111,9 +111,30 @@ CREATE TABLE IF NOT EXISTS rebind_budget (
 );
 """
 
+# [P0/025 T003] État station (019 T305/T308) : autorité unique de
+# (station, client_usable, current_ip). Déclarée ici — observability/
+# station_state.py l'importe, ne la redéclare plus (INV-1).
+STATION_STATE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS station_state (
+    station             INTEGER PRIMARY KEY,
+    container           TEXT NOT NULL DEFAULT '',
+    transport_effective TEXT NOT NULL DEFAULT '',
+    state               TEXT NOT NULL DEFAULT '',
+    country             TEXT NOT NULL DEFAULT '',
+    current_ip          TEXT NOT NULL DEFAULT '',
+    current_host        TEXT NOT NULL DEFAULT '',
+    client_usable       INTEGER NOT NULL DEFAULT 0,
+    last_probe_at       REAL NOT NULL DEFAULT 0,
+    last_200_at         REAL,
+    reason              TEXT NOT NULL DEFAULT '',
+    updated_at          REAL NOT NULL
+);
+"""
+
 __all__ = [
     "CLAIMS_SCHEMA",
     "PINS_SCHEMA",
     "SERVERS_SCHEMA",
     "SLO_SAMPLES_SCHEMA",
+    "STATION_STATE_SCHEMA",
 ]

@@ -16,7 +16,6 @@ from dataclasses import dataclass
 
 from free.sql_schemas import SLO_SAMPLES_SCHEMA
 
-
 _COLUMNS = (
     "sampled_at",
     "stations_client_usable",

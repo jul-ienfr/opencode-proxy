@@ -425,6 +425,39 @@ def pytest_configure(config):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_ip_state_store(tmp_path, monkeypatch):
+    """[P0/025] Le registre d'états IP (``logs/registry.db``) est celui du
+    proxy LIVE : sans isolation, ``_free_gate_probe_allowed`` lit l'état réel
+    de l'IP factice du test (ex. ``1.2.3.4`` déjà ``spent`` en prod locale) et
+    le résultat dépend de la machine. On pointe le singleton ``ip_state``
+    vers un registre temporaire vide pour toute la durée du test, puis on
+    remet le singleton à zéro (le prochain accès rechargera le vrai chemin).
+    """
+    try:
+        import free.ip_state as _ip_state
+
+        # Fichier HORS tmp_path du test : plusieurs tests assertent
+        # `not list(tmp_path.iterdir())` ; un registry.db créé ici ferait
+        # échouer ces assertions « le job n'a rien écrit ».
+        _iso_dir = tmp_path.parent / (tmp_path.name + "-ipstate")
+        _iso_dir.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(
+            _ip_state,
+            "_STORE",
+            _ip_state.IPStateStore(_iso_dir / "registry.db"),
+        )
+    except Exception:
+        pass
+    yield
+    try:
+        import free.ip_state as _ip_state
+
+        _ip_state.reset_store_for_tests()
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_client_reserve(monkeypatch, request):
     """[2026-11-17 / 024 T318] Les tests unitaires ne doivent pas dépendre de la
     réserve client RÉELLE de la machine (``registry.db``).

@@ -116,6 +116,9 @@ def _accounting_pool():
     pool._per_station = lambda item: {"request_count": int(getattr(item, "requests", 0))}
     pool._provider_matches = lambda item, name: str(getattr(item, "provider", "")) == name
     pool._socks5_client_usable = lambda item: bool(item.enabled and item.usable)
+    # [P0/025 T003] `usable` exige une preuve 200 ; transport seul est exposé
+    # séparément (`transport_usable`). Le fake prouve les endpoints usables.
+    pool.model_bucket_usable = lambda model, item, **kw: bool(item.enabled and item.usable)
     return pool
 
 
@@ -141,12 +144,14 @@ def test_egress_endpoint_counts_tracks_buckets_and_usability():
         "configured": 2,
         "enabled": 2,
         "usable": 1,
+        "transport_usable": 1,
         "unique_buckets": 1,
     }
     assert counts["proxies"] == {
         "configured": 1,
         "enabled": 1,
         "usable": 1,
+        "transport_usable": 1,
         "unique_buckets": 1,
     }
 

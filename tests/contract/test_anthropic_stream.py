@@ -18,7 +18,6 @@ from app.protocol.chat_sse_to_anthropic import (
 )
 from free.clients import family_anthropic, respond
 
-
 # ── helpers mirroring the real adapter's wire ─────────────────────────────
 
 

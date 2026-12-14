@@ -21,7 +21,8 @@ import logging
 import os
 import sqlite3
 import time
-from typing import Any, Iterable, Mapping
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 __all__ = [
     "AUTHORITIES",
@@ -41,22 +42,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DB = os.path.join(ROOT, "logs", "registry.db")
 OVERLAY_MAX_AGE_S = 180.0
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS station_state (
-    station             INTEGER PRIMARY KEY,
-    container           TEXT NOT NULL DEFAULT '',
-    transport_effective TEXT NOT NULL DEFAULT '',
-    state               TEXT NOT NULL DEFAULT '',
-    country             TEXT NOT NULL DEFAULT '',
-    current_ip          TEXT NOT NULL DEFAULT '',
-    current_host        TEXT NOT NULL DEFAULT '',
-    client_usable       INTEGER NOT NULL DEFAULT 0,
-    last_probe_at       REAL NOT NULL DEFAULT 0,
-    last_200_at         REAL,
-    reason              TEXT NOT NULL DEFAULT '',
-    updated_at          REAL NOT NULL
-)
-"""
+# [P0/025 T003] DDL canonique unique : free.sql_schemas (INV-1). Import
+# tardif : le module reste sans dépendance projet au chargement.
+def _schema_sql() -> str:
+    from free.sql_schemas import STATION_STATE_SCHEMA
+
+    return STATION_STATE_SCHEMA
 
 
 def authority() -> str:
@@ -76,7 +67,7 @@ def _connect(db_path: str) -> sqlite3.Connection:
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    conn.execute(_SCHEMA)
+    conn.execute(_schema_sql())
 
 
 def record(

@@ -5571,7 +5571,7 @@ class FreeIPPool:
             is_format = False
             if is_429 and format_ok:
                 try:
-                    from free.classify_429 import FORMAT, classify_429 as _classify_429
+                    from free.classify_429 import FORMAT, classify_429 as _classify_429  # noqa: I001
 
                     _verdict = _classify_429(
                         429, body=body, ip_proven=True, wire_fp_match=True

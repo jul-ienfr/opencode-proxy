@@ -75,7 +75,9 @@ Linux. Aucun refactor dans cette phase.
   mypy/pip-audit). **Preuve** : push déclenche la CI ; vert local ⇒ vert CI.
   (FR-005)
   — partie faite 2026-12-13 : branche ajoutée aux triggers, `-m` corrigé
-  dans gate.ps1. Reste : vérification au prochain push (preuve distante).
+  dans gate.ps1. Reste : vérification au prochain push (preuve distante) —
+  non fait par l'auto-reprise du 2026-12-14 (push = action externe, en
+  attente de l'approbation explicite de l'opérateur).
 - [x] T008 [P0] [US1] [P] Rendre honnêtes les pas décoratifs : retirer
   `|| echo skipped` de `docker compose config` / `gunicorn --check-config`
   (ou `continue-on-error` assumé) ; `pip-audit -r requirements.txt` partout

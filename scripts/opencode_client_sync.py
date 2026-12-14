@@ -44,6 +44,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from core.process import python_executable, run_hidden  # noqa: E402
+
 SPEC_PATH = ROOT / "free" / "impersonation.json"
 PAYLOAD_PATH = ROOT / "free" / "official_payload.json"
 LOG_PATH = ROOT / "logs" / "opencode_client_sync.log"

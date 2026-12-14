@@ -29,6 +29,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 from core.process import popen_hidden, python_executable  # noqa: E402
+
 APP = os.environ.get("OPENCODE_APP_ENTRY") or os.path.join(ROOT, "opencode.py")
 LOG_DIR = os.path.join(ROOT, "logs")
 STDOUT_LOG = os.path.join(LOG_DIR, "app-stdout.log")

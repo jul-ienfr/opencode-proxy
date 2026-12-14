@@ -1,4 +1,5 @@
-import sqlite3, datetime
+import datetime
+import sqlite3
 
 c = sqlite3.connect('logs/registry.db')
 c.row_factory = sqlite3.Row
@@ -9,7 +10,7 @@ for r in rows:
     out = {}
     for k, v in d.items():
         if isinstance(v, float) and v > 1.7e9:
-            out[k] = datetime.datetime.fromtimestamp(v, datetime.timezone.utc).strftime('%H:%M:%S')
+            out[k] = datetime.datetime.fromtimestamp(v, datetime.UTC).strftime('%H:%M:%S')
         else:
             out[k] = v
     print(out)

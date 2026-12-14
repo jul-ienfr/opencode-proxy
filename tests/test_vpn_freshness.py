@@ -212,6 +212,14 @@ class FakeVPNManager(vm.VPNManager):
     async def _probe_tunnel_light(self):
         return self.probe_alive
 
+    async def _socks_egress_ok(self):
+        # [P0/025 T003] SOCKS simulé par `socks_ok` quand le test le pose
+        # (routabilité) ; sinon None → le vrai _socks_egress_ok tourne
+        # (les tests de sonde bindent la vraie méthode explicitement).
+        if hasattr(self, "socks_ok"):
+            return bool(self.socks_ok)
+        return await super()._socks_egress_ok()
+
     async def _http_proxy_egress_ok(self, retries=2):
         # Hermétique : le tick consulte ce fallback egress directement
         # (vpn_manager ~5952). Historiquement toujours False (NameError :
@@ -219,6 +227,12 @@ class FakeVPNManager(vm.VPNManager):
         # last-resort ne marchait jamais). Rendu explicite pour ne pas
         # dépendre du réseau réel quand httpx est disponible ; la vivacité
         # des tests tick reste pilotée par probe_alive, jamais par l'egress.
+        # [P0/025 T003] Aligné sur `socks_ok` quand le fake le porte (tests
+        # routabilité) : sinon le fake httpx partagé répond 200 à tout GET
+        # et le repli HTTP masque un SOCKS simulé mort. Un test qui veut
+        # « SOCKS mort, HTTP vivant » monkeypatche explicitement.
+        if hasattr(self, "socks_ok"):
+            return bool(self.socks_ok)
         return False
 
     # ── escalation stub (record-only) ────────────────────────────

@@ -96,7 +96,7 @@ def collect(
 ) -> dict[str, float]:
     """Rend les métriques mesurées. Ne lève jamais : une erreur vaut 0."""
     now = time.time()
-    metrics: dict[str, float] = {name: 0.0 for name in SLO_METRICS}
+    metrics: dict[str, float] = dict.fromkeys(SLO_METRICS, 0.0)
     metrics["app_up"] = _app_up()
     try:
         conn = _connect(db_path)
@@ -201,28 +201,11 @@ def collect_cached(ttl_s: float = 30.0, **kwargs) -> dict[str, float]:
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS slo_samples (
-            sampled_at REAL PRIMARY KEY,
-            station_client_usable INTEGER NOT NULL DEFAULT 0,
-            warm_pool_live INTEGER NOT NULL DEFAULT 0,
-            ip_200_rate REAL NOT NULL DEFAULT 0,
-            rotate_latency_p95 REAL NOT NULL DEFAULT 0,
-            app_up INTEGER NOT NULL DEFAULT 0,
-            code_reload_total INTEGER NOT NULL DEFAULT 0,
-            auth_attempts_total INTEGER NOT NULL DEFAULT 0,
-            incidents_open INTEGER NOT NULL DEFAULT 0,
-            rotation_jobs_orphans INTEGER NOT NULL DEFAULT 0,
-            rotate_committed_rate REAL NOT NULL DEFAULT 0,
-            resets_respected INTEGER NOT NULL DEFAULT 0
-        )
-        """
-    )
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_slo_samples_time "
-        "ON slo_samples(sampled_at)"
-    )
+    # [P0/025 T003] DDL canonique unique : free.sql_schemas (INV-1). Import
+    # tardif : ce module reste chargeable sans le projet (tests isolés).
+    from free.sql_schemas import SLO_SAMPLES_SCHEMA
+
+    conn.executescript(SLO_SAMPLES_SCHEMA)
 
 
 def write_sample(db_path: str, metrics: dict[str, float], *, now: float | None = None) -> bool:

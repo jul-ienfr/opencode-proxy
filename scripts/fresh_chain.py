@@ -62,6 +62,124 @@ def log(msg: str) -> None:
     print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {msg}", flush=True)
 
 
+# ── T036 — journal de rotation (cause + preuve, append-only JSONL) ───────
+# Chaque rotation enregistre sa cause et sa preuve dans
+# logs/rotation_journal.jsonl. Le journal ne lève JAMAIS : une rotation qui
+# échoue (ou un disque qui refuse l'écriture) ne doit pas arrêter la chaîne.
+
+ROTATION_CAUSES = frozenset({"quota", "burned", "mismatch", "manual"})
+ROTATION_JOURNAL_PATH = ROOT / "logs" / "rotation_journal.jsonl"
+
+
+def _rotation_cause(*, quota: bool = False, burned: bool = False, mismatch: bool = False) -> str:
+    """Vocabulaire fermé des causes de rotation (T036).
+
+    Priorité : mismatch (signal le plus fort, constitution XVIII) > burned
+    > quota > manual (défaut).
+    """
+    if mismatch:
+        return "mismatch"
+    if burned:
+        return "burned"
+    if quota:
+        return "quota"
+    return "manual"
+
+
+def _evidence_fields(evidence) -> dict:
+    """Extrait wire_fp/evidence_ref/readers d'un objet ou d'un dict (fail-soft)."""
+    out = {"wire_fp": None, "evidence_ref": None, "readers": []}
+    if evidence is None:
+        return out
+    try:
+        if isinstance(evidence, dict):
+            out["wire_fp"] = evidence.get("wire_fp")
+            out["evidence_ref"] = evidence.get("evidence_ref")
+            readers = evidence.get("readers") or []
+        else:
+            out["wire_fp"] = getattr(evidence, "wire_fp", None)
+            out["evidence_ref"] = getattr(evidence, "evidence_ref", None)
+            readers = getattr(evidence, "readers", None) or []
+        out["readers"] = [str(r) for r in readers]
+    except Exception:
+        return {"wire_fp": None, "evidence_ref": None, "readers": []}
+    return out
+
+
+def _log_rotation_journal(record: dict, *, path=None) -> None:
+    """Append une entrée normalisée au journal JSONL. Fail-soft : ne lève jamais."""
+    try:
+        target = Path(path) if path is not None else ROTATION_JOURNAL_PATH
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        entry = dict(record or {})
+        ev = _evidence_fields(entry.pop("evidence", None))
+        for key in ("wire_fp", "evidence_ref"):
+            if entry.get(key) is None:
+                entry[key] = ev[key]
+        if entry.get("readers") is None:
+            entry["readers"] = ev["readers"]
+        entry.setdefault("ts", entry.get("started_at") or now_iso)
+        entry.setdefault("started_at", entry["ts"])
+        entry.setdefault("finished_at", entry["started_at"])
+        cause = entry.get("cause") or "manual"
+        entry["cause"] = cause if cause in ROTATION_CAUSES else "manual"
+        if entry.get("proof") is None:
+            entry["proof"] = {}
+        entry.setdefault("result", "ok")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+    except Exception:
+        pass  # fail-soft : le journal ne doit jamais arrêter la chaîne (T036)
+
+
+class _RotationJournal:
+    """Contexte T036 : écrit l'entrée en `finally`, résultat terminal si erreur."""
+
+    def __init__(self, *, station=None, transport=None, cause="manual", mode=None,
+                 old_host=None, new_host=None, old_ip=None, new_ip=None,
+                 evidence=None, path=None):
+        self._path = path
+        self.record = {
+            "station": station,
+            "transport": transport,
+            "cause": cause if cause in ROTATION_CAUSES else "manual",
+            "mode": mode,
+            "old_host": old_host,
+            "new_host": new_host,
+            "old_ip": old_ip,
+            "new_ip": new_ip,
+            "evidence": evidence,
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "proof": {},
+        }
+
+    def __enter__(self):
+        return self.record
+
+    def __exit__(self, exc_type, exc, _tb):
+        self.record["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        if exc is not None:
+            self.record["result"] = "error"
+            self.record["error"] = str(exc)
+            if not isinstance(self.record.get("proof"), dict):
+                self.record["proof"] = {}
+            self.record["proof"]["error"] = str(exc)
+        _log_rotation_journal(self.record, path=self._path)
+        return False  # ne jamais avaler l'exception d'origine
+
+
+def rotation_journal(*, station=None, transport=None, cause="manual", mode=None,
+                     old_host=None, new_host=None, old_ip=None, new_ip=None,
+                     evidence=None, path=None):
+    """Context manager T036 : journalise cause + preuve d'une rotation."""
+    return _RotationJournal(
+        station=station, transport=transport, cause=cause, mode=mode,
+        old_host=old_host, new_host=new_host, old_ip=old_ip, new_ip=new_ip,
+        evidence=evidence, path=path,
+    )
+
+
 def _fetch_api() -> list[dict]:
     """Return the official catalog, refreshing the on-disk copy every 6 h.
 

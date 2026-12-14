@@ -26,7 +26,7 @@ MAX_LOG_BYTES = 5 * 1024 * 1024
 
 
 def log(message: str) -> None:
-    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     line = f"{stamp} {message}"
     print(line, flush=True)
     try:

@@ -62,6 +62,23 @@ def test_select_many_returns_distinct_blocks_only(tmp_path):
         store.close()
 
 
+def test_public_pool_rows_are_ready_for_the_worker(tmp_path):
+    """Contrat option-map (`egress_catalog.public.max_active`) : les lignes
+    du pool public actif sont prêtes pour le worker (url, egress, statut)."""
+    store = _store(tmp_path)
+    policy = ProviderPolicy(provider=Provider.PUBLIC, max_active=1, ttl_usable_s=10_000.0)
+    try:
+        _add(store, policy, host="1.2.3.4", egress="1.2.3.4")
+        selected = select_many(store, policy, count=1, now=1_100.0)
+        rows = rows_from_options(selected)
+        assert len(rows) == 1
+        assert rows[0]["url"].startswith("https://")
+        assert rows[0]["egress_ip"] == "1.2.3.4"
+        assert rows[0]["last_status"] == 200
+    finally:
+        store.close()
+
+
 def test_rows_from_options_are_ready_for_the_worker(tmp_path):
     store = _store(tmp_path)
     policy = ProviderPolicy(provider=Provider.PUBLIC, max_active=2, ttl_usable_s=10_000.0)

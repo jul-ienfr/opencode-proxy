@@ -9,7 +9,12 @@ les DDL de `servers` et `server_transports` doivent y rester ALIGNEES.
 
 from __future__ import annotations
 
-from free.sql_schemas import PINS_SCHEMA, SERVERS_SCHEMA, SLO_SAMPLES_SCHEMA
+from free.sql_schemas import (
+    PINS_SCHEMA,
+    SERVERS_SCHEMA,
+    SLO_SAMPLES_SCHEMA,
+    STATION_STATE_SCHEMA,
+)
 
 SCHEMA_SQL = SERVERS_SCHEMA + """
 CREATE TABLE IF NOT EXISTS qualification_candidates (
@@ -155,21 +160,6 @@ CREATE TABLE IF NOT EXISTS discovery_runs (
 CREATE INDEX IF NOT EXISTS idx_discovery_started
     ON discovery_runs(started_at DESC);
 
-CREATE TABLE IF NOT EXISTS station_state (
-    station             INTEGER PRIMARY KEY,
-    container           TEXT NOT NULL DEFAULT '',
-    transport_effective TEXT NOT NULL DEFAULT '',
-    state               TEXT NOT NULL DEFAULT '',
-    country             TEXT NOT NULL DEFAULT '',
-    current_ip          TEXT NOT NULL DEFAULT '',
-    current_host        TEXT NOT NULL DEFAULT '',
-    client_usable       INTEGER NOT NULL DEFAULT 0,
-    last_probe_at       REAL NOT NULL DEFAULT 0,
-    last_200_at         REAL,
-    reason              TEXT NOT NULL DEFAULT '',
-    updated_at          REAL NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS incidents (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     scope       TEXT NOT NULL DEFAULT 'station',
@@ -241,4 +231,4 @@ CREATE TABLE IF NOT EXISTS watchdog_state (
     error        TEXT NOT NULL DEFAULT ''
 );
 
-""" + PINS_SCHEMA + SLO_SAMPLES_SCHEMA
+""" + PINS_SCHEMA + SLO_SAMPLES_SCHEMA + STATION_STATE_SCHEMA

@@ -19,7 +19,6 @@ import json
 import subprocess
 import sys
 import time
-import urllib.request
 
 ENDPOINTS = [f"socks5h://127.0.0.1:{p}" for p in range(1080, 1086)]
 ENDPOINTS += [f"socks5h://127.0.0.1:{p}" for p in (11080, 11085, 11086, 11087, 11111)]

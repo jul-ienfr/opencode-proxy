@@ -66,12 +66,10 @@ def main() -> int:
     if len(proxies) < 2:
         parser.error("at least two --proxy values are required (distinct blocks)")
 
-    from free.impersonation import load_spec
-    from free.profile_registry import ProfileEvidence, load_registry
-    from free.runtime_identity import build_body, build_headers
-    from free.station_identity import StationIdentityVault
-    from free.runtime_identity import StationRuntimeIdentity
     import free.ip_registry.adapters.probe as probe_mod
+    from free.profile_registry import ProfileEvidence, load_registry
+    from free.runtime_identity import StationRuntimeIdentity, build_body, build_headers
+    from free.station_identity import StationIdentityVault
 
     registry = load_registry(REGISTRY_PATH)
     vault = StationIdentityVault()

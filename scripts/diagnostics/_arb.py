@@ -1,4 +1,5 @@
-import sqlite3, time
+import sqlite3
+import time
 
 c = sqlite3.connect("logs/registry.db")
 now = time.time()

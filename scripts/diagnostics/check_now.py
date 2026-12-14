@@ -1,4 +1,7 @@
-import sqlite3, time, datetime, subprocess, os
+import datetime
+import sqlite3
+import subprocess
+import time
 
 DB = 'logs/registry.db'
 c = sqlite3.connect(DB)

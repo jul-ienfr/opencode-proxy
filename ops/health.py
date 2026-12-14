@@ -15,12 +15,12 @@ Politique :
 
 from __future__ import annotations
 
-from core.testing import under_test
-
 import os
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
+
+from core.testing import under_test
 
 
 def _yaml_get(section: str, key: str, default: Any = None) -> Any:

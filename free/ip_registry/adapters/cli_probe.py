@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -146,7 +145,7 @@ class CliStationProbe:
                 break
             try:
                 raw = await asyncio.wait_for(proc.stdout.readline(), timeout=remaining)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 break
             if not raw:
                 break

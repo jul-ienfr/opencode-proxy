@@ -103,7 +103,12 @@ async def test_save_request_enqueues_raw_row(monkeypatch):
     assert row[17] == json.dumps(["read", "grep"]), "tools_used dédupliqué"
     assert '"model"' in row[18] and "glm-5.1" in row[18]
     assert len(row[18]) <= oc.MAX_BODY_STORAGE + 64  # truncate appliqué
-    assert row[30] is None and row[31] is None, "pas de fallback → NULL corrélés"
+    # [P0/025 T003] Colonnes corrélées (vérifié sur le tuple réel, 39 col.) :
+    # free_status/paid_status (30/31) = 0/None sans fallback explicite ;
+    # server_host (35) NULL sans station ; client_request_id (36) NULL ;
+    # attempt_no (37) NULL ; final_status (38) = 200 (statut réel).
+    assert row[30] == 0 and row[31] is None, "pas de fallback → free 0, paid NULL"
+    assert row[37] is None and row[38] == 200, "pas de fallback → attempt NULL, statut réel"
     assert row[35] is None, "pas de station → server_host NULL"
     assert row[36] is None and row[37] is None and row[38] == 200
 

@@ -35,8 +35,8 @@ from .mapping_io import (
     _redacted_thinking_cache,
     _restructure_for_cache,
     _set_output_token_limit,
-    _system_cache_control,
     _strip_billing_header,
+    _system_cache_control,
     _tool_id_or_stable,
 )
 from .mapping_relay import (
@@ -44,6 +44,8 @@ from .mapping_relay import (
     _remap_chat_history_names,
     _remap_chat_tool_choice,
     _sanitize_chat_tools,
+)
+from .mapping_relay import (
     filter_anthropic_request_body as _filter_anthropic_request_body,
 )
 from .mapping_tools import (
@@ -52,7 +54,6 @@ from .mapping_tools import (
     _TOOL_NAME_MAP_KEY,
     _apply_opencode_client_parity,
 )
-
 
 _cfg_settings: Any
 try:

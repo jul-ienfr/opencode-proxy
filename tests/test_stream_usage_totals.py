@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import opencode as oc
 
-
 USAGE = {"prompt_tokens": 11, "completion_tokens": 22, "total_tokens": 33}
 
 

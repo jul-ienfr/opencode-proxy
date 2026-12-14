@@ -11,11 +11,14 @@ from free.qualification.daemon_control import daemon_once_command
 def test_qualification_tick_is_disabled_by_default(monkeypatch):
     monkeypatch.setattr(supervisor_bridge, "yaml_get", lambda *args, **kwargs: False)
     called = []
-    monkeypatch.setattr(
-        supervisor_bridge.subprocess,
-        "run",
-        lambda *args, **kwargs: called.append(args),
-    )
+
+    def fake_run(*args, **kwargs):
+        called.append(args)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    # supervisor_bridge lance via core.process.run_hidden (fenêtre masquée,
+    # 2026-12) : on patche cette couture, pas subprocess (absent du module).
+    monkeypatch.setattr(supervisor_bridge, "run_hidden", fake_run)
     assert supervisor_bridge.qualification_tick(
         ".",
         last_at=0.0,
@@ -42,7 +45,8 @@ def test_qualification_tick_runs_when_due(monkeypatch):
         called.append((args, kwargs))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(supervisor_bridge.subprocess, "run", fake_run)
+    # run_hidden(cmd, cwd=..., timeout=..., creationflags=...) : args[0] = cmd.
+    monkeypatch.setattr(supervisor_bridge, "run_hidden", fake_run)
     assert supervisor_bridge.qualification_tick(
         ".",
         last_at=0.0,

@@ -16,12 +16,12 @@ from pathlib import Path
 
 from free.identities import version_for
 from free.profile_registry import ProfileRegistry, VerifiedProfile
-from free.tool_exposure import filter_tools
 from free.station_identity import (
     StationIdentity,
     StationIdentityVault,
     template_official_body,
 )
+from free.tool_exposure import filter_tools
 
 #: Les deux dernières versions officielles prises en charge.
 RUNTIME_FLOOR = (2, 3, 0)

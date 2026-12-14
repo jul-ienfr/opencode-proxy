@@ -5,12 +5,13 @@ from __future__ import annotations
 import pytest
 
 import free.warp_rotation as wr
+
 try:
     from free.warp_rotation import (
-        rotation_queue_snapshot,
         _queue_enqueue,
         _queue_finish,
         _queue_start,
+        rotation_queue_snapshot,
     )
 except ImportError:  # pragma: no cover - cible non implementee
     import pytest as _pending_pytest

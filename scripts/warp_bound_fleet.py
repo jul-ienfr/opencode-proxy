@@ -25,7 +25,7 @@ import json
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +35,6 @@ if str(ROOT) not in sys.path:
 
 from config.settings import yaml_get  # noqa: E402
 from free.warp_provisioner import (  # noqa: E402
-    is_warp_container_name,
     list_warp_containers,
     warp_container_cap,
 )
@@ -184,7 +183,7 @@ def run(*, apply: bool, cap: int | None = None, remove_sweeps: bool = True) -> d
     existing = list_warp_containers()
     plan = plan_bound(cap=cap, existing=existing)
     result: dict[str, Any] = {
-        "ts": datetime.now(timezone.utc).isoformat(),
+        "ts": datetime.now(UTC).isoformat(),
         "dry_run": not apply,
         "cpu_before_pct": cpu_before,
         "warp_states_before": _docker_state(existing),
@@ -223,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     logs = ROOT / "logs"
     logs.mkdir(exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     path = logs / f"warp_bound_{stamp}.json"
     path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
     if args.json:

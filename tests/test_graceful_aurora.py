@@ -109,6 +109,14 @@ class GraceFake(cvm.VPNManager):
     async def _socks_egress_ok(self):
         return bool(self.socks_ok)
 
+    async def _http_proxy_egress_ok(self, retries=2):
+        # [P0/025 T002] Le fake httpx partagé (test_vpn_freshness) répond 200
+        # à tout GET : sans ce stub, `_egress_route_ok()` retombe sur le
+        # proxy HTTP et déclare « egress OK » même quand SOCKS est simulé
+        # mort — les tests LOT A/K/F qui veulent un vrai egress KO doivent
+        # rester KO. SOCKS OK → True aussi (même verdict que la voie SOCKS).
+        return bool(self.socks_ok)
+
 
 def _cancel(task):
     try:

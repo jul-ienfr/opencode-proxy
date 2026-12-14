@@ -38,6 +38,11 @@ class FakePool:
     def _socks5_client_usable(self, endpoint):
         return True
 
+    def model_bucket_usable(self, model, endpoint, **kw):
+        # [P0/025 T003] `client_usable` exige une preuve 200 (bucket modèle).
+        # Sans cette méthode, le route retombe sur egress seul → False.
+        return True
+
     def duplicate_egress_groups(self):
         return {"1.2.3.4/32": [1]}
 

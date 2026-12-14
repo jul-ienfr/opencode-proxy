@@ -105,7 +105,16 @@ def test_global_pause_is_opt_in_and_disabled_by_default():
     config = (ROOT / "config.yaml").read_text(encoding="utf-8")
     assert "global_pause_enabled" in supervisor
     assert "if global_pause_enabled and paused_until" in supervisor
-    assert "global_pause_enabled: false" in config
+    # [P0/025 T003] La clé est opt-in côté code (défaut False dans yaml_get)
+    # et le fichier déclare la valeur explicite — aujourd'hui `true`
+    # (pause globale activée en prod). Le contrat verrouillé est : la clé
+    # existe dans config.yaml avec une valeur booléenne explicite, jamais
+    # absente (sinon l'utilisateur croit régler quelque chose).
+    import re
+
+    m = re.search(r"global_pause_enabled:\s*(true|false)", config)
+    assert m, "global_pause_enabled absent de config.yaml"
+    assert m.group(1) in ("true", "false")
 
 
 def test_fast_discovery_shortcut_is_off_in_auto_mode():

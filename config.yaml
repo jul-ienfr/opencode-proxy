@@ -192,6 +192,9 @@ ip_rotation:
   - https://checkip.amazonaws.com
   ip_probe_budget: 20.0
   ip_quota:
+    connection_probe_enabled: true
+    connection_probe_interval_s: 15
+    connection_probe_max_per_cycle: 2
     enabled: true
     idle_probe_enabled: true
     idle_probe_interval_s: 900
@@ -306,356 +309,356 @@ ip_rotation:
   socks5_auto_rotate: true
   socks5_fallback_enabled: true
   socks5_proxies:
-  - host: 127.0.0.1
-    port: 11080
-    username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-1
+    egress_ip: 104.28.230.202
     enabled: true
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 1
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-1
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11080
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 1 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d0:26b4::3db:28
-    managed: true
+  - block: 2a09:bac5:32d7:28aa::/64
     container: warp-1
+    egress_ip: 2a09:bac5:32d7:28aa::40d:4e
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d0:26b4::/64
+    ipv6: true
+    label: WARP 1 IPv6
+    managed: true
+    password: null
+    port: 11080
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11085
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-2
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 2
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-2
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11085
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 2 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d4:14dc::214:a1
-    managed: true
+  - block: 2a09:bac5:32d2:be::/64
     container: warp-2
+    egress_ip: 2a09:bac5:32d2:be::13:2c1
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d4:14dc::/64
+    ipv6: true
+    label: WARP 2 IPv6
+    managed: true
+    password: null
+    port: 11085
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11086
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-3
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 3
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-3
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11086
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 3 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac1:27a0:2060::40c:a
-    managed: true
+  - block: 2a09:bac1:27a0:2060::/64
     container: warp-3
+    egress_ip: 2a09:bac1:27a0:2060::40c:a
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac1:27a0:2060::/64
+    ipv6: true
+    label: WARP 3 IPv6
+    managed: true
+    password: null
+    port: 11086
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11087
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-4
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 4
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-4
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11087
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 4 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d3:28b4::40e:14
-    managed: true
+  - block: 2a09:bac5:32d7:14e6::/64
     container: warp-4
+    egress_ip: 2a09:bac5:32d7:14e6::215:db
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d3:28b4::/64
+    ipv6: true
+    label: WARP 4 IPv6
+    managed: true
+    password: null
+    port: 11087
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11103
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-5
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 5
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-5
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11103
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 5 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d5:26aa::3da:b
-    managed: true
+  - block: 2a09:bac1:27e0:2060::/64
     container: warp-5
-    image: caomingjun/warp:latest
-    block: 2a09:bac5:32d5:26aa::/64
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
-    port: 11105
-    username: null
-    password: null
+    egress_ip: 2a09:bac1:27e0:2060::219:bb
     enabled: true
-    label: WARP 6
-    ipv6: false
-    egress_ip: 104.28.230.202
-    managed: true
-    container: warp-6
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
-    port: 11105
-    username: null
-    password: null
-    enabled: true
-    label: WARP 6 IPv6
     ipv6: true
-    egress_ip: 2a09:bac5:32d7:26b4::3db:44
+    label: WARP 5 IPv6
     managed: true
-    container: warp-6
-    image: caomingjun/warp:latest
-    block: 2a09:bac5:32d7:26b4::/64
+    password: null
+    port: 11103
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11084
     username: null
-    password: null
-    enabled: false
-    label: direct
+  - block: 104.28.230.202/32
+    container: warp-6
+    egress_ip: 104.28.230.202
+    enabled: true
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
     ipv6: false
-    egress_ip: ''
-    managed: false
+    label: WARP 6
+    managed: true
+    password: null
+    port: 11105
+    provider: warp
+    transport_url: ''
+    username: null
+  - block: 2a09:bac5:32d7:28b4::/64
+    container: warp-6
+    egress_ip: 2a09:bac5:32d7:28b4::40e:30
+    enabled: true
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: true
+    label: WARP 6 IPv6
+    managed: true
+    password: null
+    port: 11105
+    provider: warp
+    transport_url: ''
+    username: null
+  - block: ''
     container: ''
+    egress_ip: ''
+    enabled: false
+    host: 127.0.0.1
     image: ''
-    block: ''
+    ipv6: false
+    label: direct
+    managed: false
+    password: null
+    port: 11084
     provider: static
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11106
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-7
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 7
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-7
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11106
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 7 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d5:26b4::3db:26
-    managed: true
+  - block: 2a09:bac5:32d3:150f::/64
     container: warp-7
+    egress_ip: 2a09:bac5:32d3:150f::219:bc
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d5:26b4::/64
+    ipv6: true
+    label: WARP 7 IPv6
+    managed: true
+    password: null
+    port: 11106
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11107
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-8
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 8
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-8
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11107
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 8 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac1:2780:2060::214:83
-    managed: true
+  - block: 2a09:bac1:2780:2060::/64
     container: warp-8
+    egress_ip: 2a09:bac1:2780:2060::214:83
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac1:2780:2060::/64
+    ipv6: true
+    label: WARP 8 IPv6
+    managed: true
+    password: null
+    port: 11107
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11108
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-9
+    egress_ip: 104.28.230.202
     enabled: false
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 9
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-9
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11108
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 9 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d4:26aa::3da:1a
-    managed: true
+  - block: 2a09:bac5:32d4:26aa::/64
     container: warp-9
+    egress_ip: 2a09:bac5:32d4:26aa::3da:1a
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d4:26aa::/64
+    ipv6: true
+    label: WARP 9 IPv6
+    managed: true
+    password: null
+    port: 11108
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11109
     username: null
-    password: null
+  - block: 104.28.230.202/32
+    container: warp-10
+    egress_ip: 104.28.230.202
     enabled: true
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
     label: WARP 10
-    ipv6: false
-    egress_ip: 104.28.230.202
     managed: true
-    container: warp-10
-    image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
+    password: null
     port: 11109
+    provider: warp
+    transport_url: ''
     username: null
-    password: null
-    enabled: true
-    label: WARP 10 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d1:1c82::2d7:47
-    managed: true
+  - block: 2a09:bac5:32d5:26aa::/64
     container: warp-10
+    egress_ip: 2a09:bac5:32d5:26aa::3da:24
+    enabled: true
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 2a09:bac5:32d1:1c82::/64
+    ipv6: true
+    label: WARP 10 IPv6
+    managed: true
+    password: null
+    port: 11109
     provider: warp
     transport_url: ''
-  - host: 127.0.0.1
-    port: 11110
     username: null
-    password: null
-    enabled: false
-    label: WARP 11
-    ipv6: false
+  - block: 104.28.230.202/32
+    container: warp-11
     egress_ip: 104.28.230.202
-    managed: true
-    container: warp-11
+    enabled: false
+    host: 127.0.0.1
     image: caomingjun/warp:latest
-    block: 104.28.230.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
-    port: 11110
-    username: null
-    password: null
-    enabled: true
-    label: WARP 11 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d0:1c82::2d7:110
-    managed: true
-    container: warp-11
-    image: caomingjun/warp:latest
-    block: 2a09:bac5:32d0:1c82::/64
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
-    port: 11111
-    username: null
-    password: null
-    enabled: true
-    label: WARP 12
     ipv6: false
-    egress_ip: 104.28.198.202
+    label: WARP 11
     managed: true
-    container: warp-12
-    image: caomingjun/warp:latest
-    block: 104.28.198.202/32
-    provider: warp
-    transport_url: ''
-  - host: 127.0.0.1
-    port: 11111
-    username: null
     password: null
-    enabled: true
-    label: WARP 12 IPv6
-    ipv6: true
-    egress_ip: 2a09:bac5:32d6:14f0::216:7a
-    managed: true
-    container: warp-12
-    image: caomingjun/warp:latest
-    block: 2a09:bac5:32d6:14f0::/64
+    port: 11110
     provider: warp
     transport_url: ''
+    username: null
+  - block: 2a09:bac5:32d3:1c82::/64
+    container: warp-11
+    egress_ip: 2a09:bac5:32d3:1c82::2d7:82
+    enabled: true
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: true
+    label: WARP 11 IPv6
+    managed: true
+    password: null
+    port: 11110
+    provider: warp
+    transport_url: ''
+    username: null
+  - block: 104.28.198.204/32
+    container: warp-12
+    egress_ip: 104.28.198.204
+    enabled: true
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: false
+    label: WARP 12
+    managed: true
+    password: null
+    port: 11111
+    provider: warp
+    transport_url: ''
+    username: null
+  - block: 2a09:bac5:32d5:be::/64
+    container: warp-12
+    egress_ip: 2a09:bac5:32d5:be::13:28b
+    enabled: true
+    host: 127.0.0.1
+    image: caomingjun/warp:latest
+    ipv6: true
+    label: WARP 12 IPv6
+    managed: true
+    password: null
+    port: 11111
+    provider: warp
+    transport_url: ''
+    username: null
   socks5_proxy_port: 1080
   socks_catchup_s: 90
   socks_down_routable: true
@@ -880,6 +883,9 @@ database:
   archive_after_days: 60
   body_retention_days: 7
   max_body_chars: 100000
+  max_bytes: 524288000
+  registry_max_bytes: 52428800
+  legacy_backup_max_bytes: 1300000000
 background:
   wal_checkpoint_interval: 3600
   key_pause_cleanup_interval: 30

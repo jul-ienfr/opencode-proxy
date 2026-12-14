@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable, List
 
 # ---------------------------------------------------------------------------
 # Root & paths
@@ -75,7 +75,7 @@ def _relative(raw: str) -> Path:
     return candidate
 
 
-def _audit(root: Path, declared: Iterable[str], *, require_tracked: bool | None = None) -> List[str]:
+def _audit(root: Path, declared: Iterable[str], *, require_tracked: bool | None = None) -> list[str]:
     """Retourne la liste des problèmes trouvés sur les artefacts déclarés.
 
     * `root` – racine du dépôt.
@@ -84,7 +84,7 @@ def _audit(root: Path, declared: Iterable[str], *, require_tracked: bool | None 
       Si None, on ne vérifie le suivi que si un dépôt git est détecté à la racine.
     Retourne une liste de messages d'erreur (vide ⇒ tout est bon).
     """
-    problems: List[str] = []
+    problems: list[str] = []
     repo = _git_repo_root(root)
     if require_tracked is None:
         require_tracked = repo
@@ -117,13 +117,13 @@ def _load_profiles() -> dict:
     return document
 
 
-def _profile_capture_paths(document: dict) -> List[str]:
+def _profile_capture_paths(document: dict) -> list[str]:
     """Extrait la liste des chemins body_capture déclarés dans le registre."""
     profiles = document.get("profiles")
     assert isinstance(profiles, list) and profiles, (
         "registre de profils vide ou invalide (attendu une liste non vide)"
     )
-    captures: List[str] = []
+    captures: list[str] = []
     for idx, profile in enumerate(profiles):
         assert isinstance(profile, dict), f"profil #{idx} invalide (attendu un dictionnaire)"
         raw = str(profile.get("body_capture") or "").strip()
@@ -132,11 +132,11 @@ def _profile_capture_paths(document: dict) -> List[str]:
     return captures
 
 
-def _required_artifacts() -> List[str]:
+def _required_artifacts() -> list[str]:
     """Retourne la liste complète des artefacts requis (hors .bak optionnel)."""
     document = _load_profiles()
     captures = _profile_capture_paths(document)
-    artifacts: List[str] = []
+    artifacts: list[str] = []
 
     # 1. Le registre lui-même
     artifacts.append("free/profiles/verified_profiles.json")

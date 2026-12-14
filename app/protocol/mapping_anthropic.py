@@ -18,7 +18,6 @@ from typing import Any
 # proxy 5-10x plus lent sans aucun signal.
 import orjson as _orjson  # type: ignore
 
-
 # [Lot L2] Source unique de vérité pour l'effort (A1/A2/A13/A14/A15/A23).
 # ``config.effort_policy`` n'importe que ``config.effort_caps`` (lui-même
 # réduit à ``yaml_get``) + stdlib : aucun coût de boot (contrainte plan §7.4),

@@ -69,12 +69,15 @@ def test_capacity_snapshot_counts_socks5_endpoints():
     pool._socks5_eps = [first, *pool._socks5_eps[1:], third]
     pool._socks5_client_usable = lambda endpoint: endpoint.pid != "warp-b"
     pool.model_usable = lambda model, endpoint, **kw: (endpoint.pid != "warp-b", None)
+    # [P0/025 T003] `usable_stations` exige une preuve 200 (bucket modèle) —
+    # les tests pinent donc aussi model_bucket_usable, pas seulement quota.
+    pool.model_bucket_usable = lambda model, endpoint, **kw: endpoint.pid != "warp-b"
     cap = pool.capacity_snapshot()
     assert cap["configured_stations"] == 3
     assert cap["usable_stations"] == 2
     assert cap["unique_buckets_with_quota"] == 2
     assert cap["capacity_degraded"] is True
-    assert cap["capacity_reason"] == "2/6 buckets avec quota"
+    assert cap["capacity_reason"] == "2/6 buckets prouvés 200 (2 avec quota, non prouvés)"
 
 
 def _socks_eps(*specs):
@@ -104,6 +107,7 @@ def test_capacity_snapshot_duplicate_nat_bucket_keeps_points():
     pool._last_model = "m"
     pool._socks5_client_usable = lambda endpoint: True
     pool.model_usable = lambda model, endpoint, **kw: (True, None)
+    pool.model_bucket_usable = lambda model, endpoint, **kw: True
     cap = pool.capacity_snapshot()
     assert cap["configured_stations"] == 16
     assert cap["usable_stations"] == 16
@@ -125,10 +129,11 @@ def test_capacity_snapshot_below_target_buckets_is_degraded():
     pool._last_model = "m"
     pool._socks5_client_usable = lambda endpoint: True
     pool.model_usable = lambda model, endpoint, **kw: (True, None)
+    pool.model_bucket_usable = lambda model, endpoint, **kw: True
     cap = pool.capacity_snapshot()
     assert cap["unique_buckets_with_quota"] == 5
     assert cap["capacity_degraded"] is True
-    assert cap["capacity_reason"] == "5/6 buckets avec quota"
+    assert cap["capacity_reason"] == "5/6 buckets prouvés 200 (5 avec quota, non prouvés)"
 
 
 def test_apply_bad_mark_keeps_socks5_floor_for_timeout():

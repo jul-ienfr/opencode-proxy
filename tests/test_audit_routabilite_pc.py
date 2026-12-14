@@ -104,6 +104,12 @@ class GraceFake(cvm.VPNManager):
     async def _socks_egress_ok(self):
         return bool(self.socks_ok)
 
+    async def _http_proxy_egress_ok(self, retries=2):
+        # [P0/025 T003] Aligné sur socks_ok : sans ce stub, le vrai fallback
+        # HTTP sonde via le fake httpx partagé (200) et masque « SOCKS mort ».
+        # Le test de repli HTTP monkeypatche explicitement cette méthode.
+        return bool(self.socks_ok)
+
 
 def _pc_cfg(tmp_path, **over):
     base = _cfg(tmp_path)

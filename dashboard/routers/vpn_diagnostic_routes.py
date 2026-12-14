@@ -6,7 +6,6 @@ import asyncio
 import os
 import re
 import shutil
-import subprocess
 from collections.abc import Callable
 from typing import Any
 
