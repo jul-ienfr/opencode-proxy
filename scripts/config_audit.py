@@ -211,6 +211,8 @@ EXCLUS = (
     ".audit-wt",
     ".audit-logs-wt",
     ".kilo",
+    ".artifacts",
+    "gluetun",
 )
 
 
