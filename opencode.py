@@ -5218,6 +5218,56 @@ def _tier_headers() -> list[tuple[str, str]]:
     return out
 
 
+def _tier_context_snapshot() -> dict:
+    """Jambe réellement servie, figée pour une entrée du cache de réponses.
+
+    Un HIT ne relance ni la jambe free ni la jambe paid : sans ce figé, le
+    middleware repart d'un contexte vide, supprime les en-têtes stockés et ne
+    peut rien réinjecter — la réponse rejouée perdait ``proxy-tier`` et
+    ``proxy-model`` (mesuré sur t1/t2/t3, 2026-12-15).
+    """
+    return {
+        "actual_tier": _current_actual_tier.get(),
+        "actual_model": _current_actual_model.get(),
+        "requested_tier": _current_requested_tier.get(),
+        "requested_model": _current_requested_model.get(),
+        "fallback": _current_fallback.get(),
+    }
+
+
+def _restore_tier_context_from_cache_headers(headers) -> None:
+    """Repose la jambe figée au ``put`` quand une réponse cache est rejouée."""
+    try:
+        stored = {str(k).lower(): str(v) for k, v in dict(headers or {}).items()}
+    except Exception:
+        return
+    actual_tier = stored.get("x-opencode-proxy-tier")
+    if actual_tier in ("free", "paid"):
+        _current_actual_tier.set(actual_tier)
+    actual_model = stored.get("x-opencode-proxy-model")
+    if actual_model:
+        _current_actual_model.set(actual_model)
+    requested_tier = stored.get("x-opencode-proxy-requested-tier")
+    if requested_tier in ("free", "paid"):
+        _current_requested_tier.set(requested_tier)
+    requested_model = stored.get("x-opencode-proxy-requested-model")
+    if requested_model:
+        _current_requested_model.set(requested_model)
+    fallback = stored.get("x-opencode-proxy-fallback")
+    if fallback in ("paid_to_free", "free_to_paid"):
+        _current_fallback.set(fallback)
+
+
+def _cached_response_headers(extra=None) -> dict:
+    """En-têtes à stocker avec une réponse : contenu figé + jambe réelle figée."""
+    headers = {"Content-Type": "application/json"}
+    if extra:
+        headers.update(extra)
+    for name, value in _tier_headers():
+        headers[name] = value
+    return headers
+
+
 class ModelTierHeaderMiddleware:
     """Expose la jambe réellement utilisée (free/paid) sur chaque complétion.
 
@@ -16551,7 +16601,9 @@ def _official_cli_fast_path_applies(
 async def _official_cli_free_attempt(body, free_model):
     """[2026-12-10] Opt-in `free.official_cli` : émettre la requête free via le
     client officiel à travers une station, pour un format réellement client.
-    Retourne un objet compatible réponse HTTP, ou None (repli voie normale)."""
+    Retourne un objet compatible réponse HTTP, ou None (repli voie normale).
+    Sur succès, la jambe réelle est marquée ``free`` comme les autres chemins :
+    le middleware d'en-têtes peut ainsi publier tier/modèle réels."""
     try:
         from free.official_cli import enabled as _enabled
         from free.official_cli import run as _run
@@ -16648,11 +16700,10 @@ async def _official_cli_free_attempt(body, free_model):
                         "finish_reason": "stop",
                     }
                 ],
-                "usage": {
-                    "prompt_tokens": 0,
-                    "completion_tokens": 0,
-                    "total_tokens": 0,
-                },
+                # Le CLI officiel ne rend aucun compteur : on omet le champ
+                # plutôt que de publier un faux zéro (même contrat que les
+                # chemins sans usage amont marqué « absent »).
+                "usage": None,
             }
         async def aclose(self):
             return None
@@ -16693,6 +16744,7 @@ async def _official_cli_free_attempt(body, free_model):
     clean_out = _re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(clean_lines)).strip()
     clean_out = clean_out or _re.sub(r"\x1b\[[0-9;]*m", "", out).strip()
     _log(f"  [official-cli] reponse emise par le client officiel (station {station_id})")
+    _mark_actual_free(free_model)
     return _CliResponse(clean_out, free_model), str(getattr(station, "current_ip", "") or "")
 
 
@@ -21163,6 +21215,7 @@ async def messages(request: Request):
             cached = _response_cache.get(cache_key) if cache_key else None
             if cached and cache_key:
                 cached_body, cached_headers = cached
+                _restore_tier_context_from_cache_headers(cached_headers)
                 _debug(f"  cache HIT key={cache_key[:16]}… size={len(cached_body)} bytes")
                 _log(f"  ← {model_id} | cache HIT")
                 # Parité officielle : un HIT reste compté (l'officiel ne cache
@@ -21585,7 +21638,7 @@ async def messages(request: Request):
             )
             # [Phase 1 compaction] jamais de put sur shape-compaction.
             if cache_key and not _is_compaction:
-                _response_cache.put(cache_key, resp.content, {"Content-Type": "application/json"})
+                _response_cache.put(cache_key, resp.content, _cached_response_headers())
             # success headers (minimized X-Geo-*)
             _succ_geo = {}
             try:
@@ -22834,6 +22887,7 @@ async def messages(request: Request):
         cached = _response_cache.get(cache_key) if cache_key else None
         if cached and cache_key:
             cached_body, cached_headers = cached
+            _restore_tier_context_from_cache_headers(cached_headers)
             _debug(f"  cache HIT key={cache_key[:16]}… size={len(cached_body)} bytes (openai via messages)")
             _log(f"  ← {model_id} | cache HIT")
             return Response(
@@ -23292,7 +23346,7 @@ async def messages(request: Request):
         # [Phase 1 compaction] jamais de put sur shape-compaction.
         # [Phase 2] jamais de put après retry condensé (pas de cache des résumés).
         if cache_key and not _is_compaction and not _condensed_ok:
-            _response_cache.put(cache_key, anthro_bytes, {"Content-Type": "application/json"})
+            _response_cache.put(cache_key, anthro_bytes, _cached_response_headers())
         return Response(content=anthro_bytes, headers={"X-Cache": "MISS"}, media_type="application/json")
 
     # Streaming
@@ -27636,13 +27690,17 @@ async def chat_completions(request: Request):
             if _oc_result is not None:
                 _oc_resp, _oc_ip = _oc_result
                 _oc_headers = {"X-Free-IP": str(_oc_ip or "")}
+                _oc_headers.update(dict(_tier_headers()))
                 if bool(body.get("stream")):
                     return StreamingResponse(
                         _oc_resp.aiter_bytes(),
                         media_type="text/event-stream",
                         headers=_oc_headers,
                     )
-                return JSONResponse(_oc_resp.json(), headers=_oc_headers)
+                _oc_payload = _oc_resp.json()
+                if _oc_payload.get("usage") is None:
+                    _oc_payload.pop("usage", None)
+                return JSONResponse(_oc_payload, headers=_oc_headers)
     tool_names = _extract_tool_names(body)
     request_body = body  # Capture original request before mutation
     _install_client_tool_schemas(body)
@@ -27945,6 +28003,7 @@ async def chat_completions(request: Request):
             cached = cache_key and _response_cache.get(cache_key)
             if cached:
                 cached_body, cached_headers = cached
+                _restore_tier_context_from_cache_headers(cached_headers)
                 _debug(f"  [chat] response cache HIT ({len(cached_body)} bytes)")
                 return Response(
                     content=cached_body,
@@ -28312,7 +28371,7 @@ async def chat_completions(request: Request):
                         response_body=chat_resp,
                     )
                     if cache_key and not _is_compaction and not _condensed_ok:
-                        _response_cache.put(cache_key, body_bytes, {"Content-Type": "application/json"})
+                        _response_cache.put(cache_key, body_bytes, _cached_response_headers())
                     return Response(content=body_bytes, headers={"X-Cache": "MISS"}, media_type="application/json")
                 except Exception as e:
                     _debug(f"  [convert] Responses→Chat failed {e}, fallback brut")
@@ -28347,7 +28406,7 @@ async def chat_completions(request: Request):
             if _restored_body_bytes is not None:
                 # [Phase 1 compaction] jamais de put sur shape-compaction.
                 if cache_key and not _is_compaction and not _condensed_ok:
-                    _response_cache.put(cache_key, _restored_body_bytes, {"Content-Type": "application/json"})
+                    _response_cache.put(cache_key, _restored_body_bytes, _cached_response_headers())
                 return Response(
                     content=_restored_body_bytes, headers={"X-Cache": "MISS"}, media_type="application/json"
                 )
@@ -28355,7 +28414,7 @@ async def chat_completions(request: Request):
             # polluait le store LRU d'une entrée clé None.
             # [Phase 1 compaction] jamais de put sur shape-compaction.
             if cache_key and not _is_compaction and not _condensed_ok:
-                _response_cache.put(cache_key, resp.content, {"Content-Type": "application/json"})
+                _response_cache.put(cache_key, resp.content, _cached_response_headers())
             return Response(content=resp.content, headers={"X-Cache": "MISS"}, media_type="application/json")
 
         # ── OpenAI streaming passthrough ──
@@ -32094,6 +32153,7 @@ async def responses(request: Request):
             cached = cache_key and _response_cache.get(cache_key)
             if cached:
                 cached_body, cached_headers = cached
+                _restore_tier_context_from_cache_headers(cached_headers)
                 _debug(f"  [responses] response cache HIT ({len(cached_body)} bytes)")
                 return Response(
                     content=cached_body,
@@ -32254,7 +32314,7 @@ async def responses(request: Request):
             _response_body = _json_dumps_str(oai_resp, ensure_ascii=False).encode()
             # [Phase 1 compaction] shape-compaction : jamais mise en cache.
             if cache_key and not _is_compaction:
-                _response_cache.put(cache_key, _response_body, {"Content-Type": "application/json"})
+                _response_cache.put(cache_key, _response_body, _cached_response_headers())
             return Response(content=_response_body, media_type="application/json")
         # Anthropic streaming → collect, then emit SSE
         # [PLAN_CORRECTION_FAUX_429 Lot C1] decision documentee : le refus free
@@ -32562,6 +32622,7 @@ async def responses(request: Request):
         cached = cache_key and _response_cache.get(cache_key)
         if cached:
             cached_body, cached_headers = cached
+            _restore_tier_context_from_cache_headers(cached_headers)
             _debug(f"  [responses] response cache HIT ({len(cached_body)} bytes)")
             return Response(
                 content=cached_body,
@@ -32894,7 +32955,7 @@ async def responses(request: Request):
         # [Phase 1 compaction] shape-compaction : jamais mise en cache.
         # [Compaction] retry condensé réussi : jamais de put non plus.
         if cache_key and not _is_compaction and not _r6_condensed_ok:
-            _response_cache.put(cache_key, _response_body, {"Content-Type": "application/json"})
+            _response_cache.put(cache_key, _response_body, _cached_response_headers())
         return Response(content=_response_body, media_type="application/json")
 
     # ── Streaming (OpenAI backend) — collect stream, emit Responses SSE ──

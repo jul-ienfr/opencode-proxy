@@ -1,0 +1,511 @@
+{
+  "generated_at": "2026-12-15T21:30:15Z",
+  "protocol": "baseline -> identite -> TLS, un levier à la fois, 2 IP neuves/état, Chat + Responses",
+  "plan": {
+    "date": "2026-12-15",
+    "states": [
+      {
+        "name": "baseline",
+        "identity": 0,
+        "tls": 0,
+        "egresses": [
+          {
+            "label": "WARP 4 IPv6",
+            "container": "warp-4",
+            "port": 11087,
+            "proxy": "socks5h://127.0.0.1:11087",
+            "ip": "2a09:bac5:32d1:28b4::40e:24",
+            "block": "2a09:bac5:32d1:28b4::/64"
+          },
+          {
+            "label": "WARP 3 IPv6",
+            "container": "warp-3",
+            "port": 11086,
+            "proxy": "socks5h://127.0.0.1:11086",
+            "ip": "2a09:bac5:32d1:14dc::214:ac",
+            "block": "2a09:bac5:32d1:14dc::/64"
+          }
+        ]
+      },
+      {
+        "name": "identite",
+        "identity": 1,
+        "tls": 0,
+        "egresses": [
+          {
+            "label": "WARP 1 IPv6",
+            "container": "warp-1",
+            "port": 11080,
+            "proxy": "socks5h://127.0.0.1:11080",
+            "ip": "2a09:bac5:32d0:14e6::215:a",
+            "block": "2a09:bac5:32d0:14e6::/64"
+          },
+          {
+            "label": "WARP 11 IPv6",
+            "container": "warp-11",
+            "port": 11110,
+            "proxy": "socks5h://127.0.0.1:11110",
+            "ip": "2a09:bac5:32d1:28a0::40c:5",
+            "block": "2a09:bac5:32d1:28a0::/64"
+          },
+          {
+            "label": "WARP 5 IPv6",
+            "container": "warp-5",
+            "port": 11103,
+            "proxy": "socks5h://127.0.0.1:11103",
+            "ip": "2a09:bac5:32d4:14e6::215:125",
+            "block": "2a09:bac5:32d4:14e6::/64"
+          }
+        ]
+      },
+      {
+        "name": "tls",
+        "identity": 0,
+        "tls": 1,
+        "egresses": [
+          {
+            "label": "WARP 8 IPv6",
+            "container": "warp-8",
+            "port": 11107,
+            "proxy": "socks5h://127.0.0.1:11107",
+            "ip": "2a09:bac5:32d3:1519::21a:10",
+            "block": "2a09:bac5:32d3:1519::/64"
+          },
+          {
+            "label": "WARP 9 IPv6",
+            "container": "warp-9",
+            "port": 11108,
+            "proxy": "socks5h://127.0.0.1:11108",
+            "ip": "2a09:bac5:32d6:28b4::40e:1c",
+            "block": "2a09:bac5:32d6:28b4::/64"
+          }
+        ]
+      }
+    ]
+  },
+  "rows": [
+    {
+      "state": "baseline",
+      "identity": 0,
+      "tls": 0,
+      "egress": {
+        "label": "WARP 3 IPv6",
+        "container": "warp-3",
+        "port": 11086,
+        "proxy": "socks5h://127.0.0.1:11086",
+        "ip": "2a09:bac5:32d1:14dc::214:ac",
+        "block": "2a09:bac5:32d1:14dc::/64"
+      },
+      "exit_code": 0,
+      "duration_s": 3.3,
+      "result": {
+        "measured_at": "2026-12-15T21:24:53Z",
+        "label": "WARP 3 IPv6",
+        "proxy": "socks5h://127.0.0.1:11086",
+        "expected_ip": "2a09:bac5:32d1:14dc::214:ac",
+        "observed_ip": "2a09:bac5:32d1:14dc::214:ac",
+        "levers": {
+          "identity": false,
+          "tls": false
+        },
+        "version": "2.4.1",
+        "client": "cli",
+        "profile_id": "oc-2.4.1-cli-14",
+        "project": "593af38d4560baff96470c53431c68370d2a4675",
+        "user_agent": "opencode/latest/2.4.1/cli",
+        "tls_variation": {},
+        "protocols": [
+          {
+            "protocol": "chat",
+            "model": "deepseek-v4.1-flash-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/chat/completions",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "data: {\"id\":\"chatcmpl-RcdohaVyCY3AA7FNGp1pEKAt\",\"object\":\"chat.completion.chunk\",\"created\":1797369892,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"role\":\"assista"
+          },
+          {
+            "protocol": "responses",
+            "model": "muse-ember-1.1-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/responses",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b025ba5480cb14c7439a\",\"object\":\"response\",\"created_at\":1797369892,\"status\":\"in_progress\",\"parallel_tool_calls\":true,"
+          }
+        ],
+        "ok": true
+      },
+      "stdout": "label=WARP 3 IPv6 ip=2a09:bac5:32d1:14dc::214:ac observed=2a09:bac5:32d1:14dc::214:ac version=2.4.1 project=593af38d4560 levers=identity:0 tls:0\nchat       HTTP=200  contenu=oui  data: {\"id\":\"chatcmpl-RcdohaVyCY3AA7FNGp1pEKAt\",\"object\":\"chat.completion.chunk\",\"created\":1797369892,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"role\":\"assista\nresponses  HTTP=200  contenu=oui  event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b025ba5480cb14c7439a\",\"object\":\"response\",\"created_at\":1797369892,\"status\":\"in_progress\",\"parallel_tool_calls\":true,\n\nMESURE OK : 200 avec contenu sur chaque protocole demandé.",
+      "stderr": "",
+      "ledger_before": null,
+      "fresh_before": true
+    },
+    {
+      "state": "baseline",
+      "identity": 0,
+      "tls": 0,
+      "egress": {
+        "label": "WARP 4 IPv6",
+        "container": "warp-4",
+        "port": 11087,
+        "proxy": "socks5h://127.0.0.1:11087",
+        "ip": "2a09:bac5:32d1:28b4::40e:24",
+        "block": "2a09:bac5:32d1:28b4::/64"
+      },
+      "exit_code": 0,
+      "duration_s": 4.2,
+      "result": {
+        "measured_at": "2026-12-15T21:24:49Z",
+        "label": "WARP 4 IPv6",
+        "proxy": "socks5h://127.0.0.1:11087",
+        "expected_ip": "2a09:bac5:32d1:28b4::40e:24",
+        "observed_ip": "2a09:bac5:32d1:28b4::40e:24",
+        "levers": {
+          "identity": false,
+          "tls": false
+        },
+        "version": "2.4.1",
+        "client": "cli",
+        "profile_id": "oc-2.4.1-cli-14",
+        "project": "f15d26b85226985bc8ace5160a8f674410900408",
+        "user_agent": "opencode/latest/2.4.1/cli",
+        "tls_variation": {},
+        "protocols": [
+          {
+            "protocol": "chat",
+            "model": "deepseek-v4.1-flash-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/chat/completions",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "data: {\"id\":\"chatcmpl-RhpMsQiKFIoO9oRfa3r3kmoy\",\"object\":\"chat.completion.chunk\",\"created\":1797369887,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"role\":\"assista"
+          },
+          {
+            "protocol": "responses",
+            "model": "muse-ember-1.1-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/responses",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b021a3b3e7ba99db47da\",\"object\":\"response\",\"created_at\":1797369889,\"status\":\"in_progress\",\"parallel_tool_calls\":true,"
+          }
+        ],
+        "ok": true
+      },
+      "stdout": "label=WARP 4 IPv6 ip=2a09:bac5:32d1:28b4::40e:24 observed=2a09:bac5:32d1:28b4::40e:24 version=2.4.1 project=f15d26b85226 levers=identity:0 tls:0\nchat       HTTP=200  contenu=oui  data: {\"id\":\"chatcmpl-RhpMsQiKFIoO9oRfa3r3kmoy\",\"object\":\"chat.completion.chunk\",\"created\":1797369887,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"role\":\"assista\nresponses  HTTP=200  contenu=oui  event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b021a3b3e7ba99db47da\",\"object\":\"response\",\"created_at\":1797369889,\"status\":\"in_progress\",\"parallel_tool_calls\":true,\n\nMESURE OK : 200 avec contenu sur chaque protocole demandé.",
+      "stderr": "",
+      "ledger_before": null,
+      "fresh_before": true
+    },
+    {
+      "state": "identite",
+      "identity": 1,
+      "tls": 0,
+      "egress": {
+        "label": "WARP 11 IPv6",
+        "container": "warp-11",
+        "port": 11110,
+        "proxy": "socks5h://127.0.0.1:11110",
+        "ip": "2a09:bac5:32d1:28a0::40c:5",
+        "block": "2a09:bac5:32d1:28a0::/64"
+      },
+      "exit_code": 0,
+      "duration_s": 5.7,
+      "result": {
+        "measured_at": "2026-12-15T21:25:03Z",
+        "label": "WARP 11 IPv6",
+        "proxy": "socks5h://127.0.0.1:11110",
+        "expected_ip": "2a09:bac5:32d1:28a0::40c:5",
+        "observed_ip": "2a09:bac5:32d1:28a0::40c:5",
+        "levers": {
+          "identity": true,
+          "tls": false
+        },
+        "version": "2.3.0",
+        "client": "cli",
+        "profile_id": "oc-2.3.0-cli-13",
+        "project": "9e3ce1e195ffa876e1379fd24bf70370462f6613",
+        "user_agent": "opencode/latest/2.3.0/cli",
+        "tls_variation": {},
+        "protocols": [
+          {
+            "protocol": "chat",
+            "model": "deepseek-v4.1-flash-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/chat/completions",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "data: {\"id\":\"gw-b80a189f988-6e0fbe6\",\"object\":\"chat.completion.chunk\",\"created\":1797369901,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}  data:"
+          },
+          {
+            "protocol": "responses",
+            "model": "muse-ember-1.1-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/responses",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b02ffff692914cf84a05\",\"object\":\"response\",\"created_at\":1797369903,\"status\":\"in_progress\",\"parallel_tool_calls\":true,"
+          }
+        ],
+        "ok": true
+      },
+      "stdout": "label=WARP 11 IPv6 ip=2a09:bac5:32d1:28a0::40c:5 observed=2a09:bac5:32d1:28a0::40c:5 version=2.3.0 project=9e3ce1e195ff levers=identity:1 tls:0\nchat       HTTP=200  contenu=oui  data: {\"id\":\"gw-b80a189f988-6e0fbe6\",\"object\":\"chat.completion.chunk\",\"created\":1797369901,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}  data:\nresponses  HTTP=200  contenu=oui  event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b02ffff692914cf84a05\",\"object\":\"response\",\"created_at\":1797369903,\"status\":\"in_progress\",\"parallel_tool_calls\":true,\n\nMESURE OK : 200 avec contenu sur chaque protocole demandé.",
+      "stderr": "",
+      "ledger_before": null,
+      "fresh_before": true
+    },
+    {
+      "state": "identite",
+      "identity": 1,
+      "tls": 0,
+      "egress": {
+        "label": "WARP 5 IPv6",
+        "container": "warp-5",
+        "port": 11103,
+        "proxy": "socks5h://127.0.0.1:11103",
+        "ip": "2a09:bac5:32d4:14e6::215:125",
+        "block": "2a09:bac5:32d4:14e6::/64"
+      },
+      "exit_code": 0,
+      "duration_s": 4.2,
+      "result": {
+        "measured_at": "2026-12-15T21:30:14Z",
+        "label": "WARP 5 IPv6",
+        "proxy": "socks5h://127.0.0.1:11103",
+        "expected_ip": "2a09:bac5:32d4:14e6::215:125",
+        "observed_ip": "2a09:bac5:32d4:14e6::215:125",
+        "levers": {
+          "identity": true,
+          "tls": false
+        },
+        "version": "2.3.0",
+        "client": "cli",
+        "profile_id": "oc-2.3.0-cli-13",
+        "project": "7b44ef5b3738ca4e3c3abeba17e40c0dbf64e3a4",
+        "user_agent": "opencode/latest/2.3.0/cli",
+        "tls_variation": {},
+        "protocols": [
+          {
+            "protocol": "chat",
+            "model": "deepseek-v4.1-flash-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/chat/completions",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "data: {\"id\":\"chatcmpl-RQI2baLPUoJ9TseBycIIqmgz\",\"object\":\"chat.completion.chunk\",\"created\":1797370213,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"role\":\"assista"
+          },
+          {
+            "protocol": "responses",
+            "model": "muse-ember-1.1-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/responses",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b166ce23cdf1d0d64138\",\"object\":\"response\",\"created_at\":1797370214,\"status\":\"in_progress\",\"parallel_tool_calls\":true,"
+          }
+        ],
+        "ok": true
+      },
+      "stdout": "label=WARP 5 IPv6 ip=2a09:bac5:32d4:14e6::215:125 observed=2a09:bac5:32d4:14e6::215:125 version=2.3.0 project=7b44ef5b3738 levers=identity:1 tls:0\nchat       HTTP=200  contenu=oui  data: {\"id\":\"chatcmpl-RQI2baLPUoJ9TseBycIIqmgz\",\"object\":\"chat.completion.chunk\",\"created\":1797370213,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"logprobs\":null,\"delta\":{\"role\":\"assista\nresponses  HTTP=200  contenu=oui  event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b166ce23cdf1d0d64138\",\"object\":\"response\",\"created_at\":1797370214,\"status\":\"in_progress\",\"parallel_tool_calls\":true,\n\nMESURE OK : 200 avec contenu sur chaque protocole demandé.",
+      "stderr": "",
+      "ledger_before": null,
+      "fresh_before": true
+    },
+    {
+      "state": "identite",
+      "identity": 1,
+      "tls": 0,
+      "egress": {
+        "label": "WARP 1 IPv6",
+        "container": "warp-1",
+        "port": 11080,
+        "proxy": "socks5h://127.0.0.1:11080",
+        "ip": "2a09:bac5:32d0:14e6::215:a",
+        "block": "2a09:bac5:32d0:14e6::/64"
+      },
+      "exit_code": 0,
+      "duration_s": 4.7,
+      "result": {
+        "measured_at": "2026-12-15T21:24:57Z",
+        "label": "WARP 1 IPv6",
+        "proxy": "socks5h://127.0.0.1:11080",
+        "expected_ip": "2a09:bac5:32d0:14e6::215:a",
+        "observed_ip": "2a09:bac5:32d0:14e6::215:a",
+        "levers": {
+          "identity": true,
+          "tls": false
+        },
+        "version": "2.4.1",
+        "client": "cli",
+        "profile_id": "oc-2.4.1-cli-14",
+        "project": "2dcc78f991cced7436d38073e567abda15fb9002",
+        "user_agent": "opencode/latest/2.4.1/cli",
+        "tls_variation": {},
+        "protocols": [
+          {
+            "protocol": "chat",
+            "model": "deepseek-v4.1-flash-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/chat/completions",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "data: {\"id\":\"gw-b81af3981b6-6da6363\",\"object\":\"chat.completion.chunk\",\"created\":1797369896,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}  data:"
+          },
+          {
+            "protocol": "responses",
+            "model": "muse-ember-1.1-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/responses",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b029345198f4d5bd44ce\",\"object\":\"response\",\"created_at\":1797369897,\"status\":\"in_progress\",\"parallel_tool_calls\":true,"
+          }
+        ],
+        "ok": true
+      },
+      "stdout": "label=WARP 1 IPv6 ip=2a09:bac5:32d0:14e6::215:a observed=2a09:bac5:32d0:14e6::215:a version=2.4.1 project=2dcc78f991cc levers=identity:1 tls:0\nchat       HTTP=200  contenu=oui  data: {\"id\":\"gw-b81af3981b6-6da6363\",\"object\":\"chat.completion.chunk\",\"created\":1797369896,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}  data:\nresponses  HTTP=200  contenu=oui  event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b029345198f4d5bd44ce\",\"object\":\"response\",\"created_at\":1797369897,\"status\":\"in_progress\",\"parallel_tool_calls\":true,\n\nMESURE OK : 200 avec contenu sur chaque protocole demandé.",
+      "stderr": "",
+      "ledger_before": null,
+      "fresh_before": true
+    },
+    {
+      "state": "tls",
+      "identity": 0,
+      "tls": 1,
+      "egress": {
+        "label": "WARP 8 IPv6",
+        "container": "warp-8",
+        "port": 11107,
+        "proxy": "socks5h://127.0.0.1:11107",
+        "ip": "2a09:bac5:32d3:1519::21a:10",
+        "block": "2a09:bac5:32d3:1519::/64"
+      },
+      "exit_code": 0,
+      "duration_s": 5.4,
+      "result": {
+        "measured_at": "2026-12-15T21:25:09Z",
+        "label": "WARP 8 IPv6",
+        "proxy": "socks5h://127.0.0.1:11107",
+        "expected_ip": "2a09:bac5:32d3:1519::21a:10",
+        "observed_ip": "2a09:bac5:32d3:1519::21a:10",
+        "levers": {
+          "identity": false,
+          "tls": true
+        },
+        "version": "2.4.1",
+        "client": "cli",
+        "profile_id": "oc-2.4.1-cli-14",
+        "project": "05f533737e3f8672ac93643c83354352433fa1b4",
+        "user_agent": "opencode/latest/2.4.1/cli",
+        "tls_variation": {
+          "tls_cert_compression": "zlib",
+          "tls_record_size_limit": 16487,
+          "tls_permute_extensions": true
+        },
+        "protocols": [
+          {
+            "protocol": "chat",
+            "model": "deepseek-v4.1-flash-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/chat/completions",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "data: {\"id\":\"gw-96f8ef1679b-6ea0493\",\"object\":\"chat.completion.chunk\",\"created\":1797369907,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}  data:"
+          },
+          {
+            "protocol": "responses",
+            "model": "muse-ember-1.1-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/responses",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b03436fdaa6f367b4f47\",\"object\":\"response\",\"created_at\":1797369908,\"status\":\"in_progress\",\"parallel_tool_calls\":true,"
+          }
+        ],
+        "ok": true
+      },
+      "stdout": "label=WARP 8 IPv6 ip=2a09:bac5:32d3:1519::21a:10 observed=2a09:bac5:32d3:1519::21a:10 version=2.4.1 project=05f533737e3f levers=identity:0 tls:1\nchat       HTTP=200  contenu=oui  data: {\"id\":\"gw-96f8ef1679b-6ea0493\",\"object\":\"chat.completion.chunk\",\"created\":1797369907,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}  data:\nresponses  HTTP=200  contenu=oui  event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b03436fdaa6f367b4f47\",\"object\":\"response\",\"created_at\":1797369908,\"status\":\"in_progress\",\"parallel_tool_calls\":true,\n\nMESURE OK : 200 avec contenu sur chaque protocole demandé.",
+      "stderr": "",
+      "ledger_before": null,
+      "fresh_before": true
+    },
+    {
+      "state": "tls",
+      "identity": 0,
+      "tls": 1,
+      "egress": {
+        "label": "WARP 9 IPv6",
+        "container": "warp-9",
+        "port": 11108,
+        "proxy": "socks5h://127.0.0.1:11108",
+        "ip": "2a09:bac5:32d6:28b4::40e:1c",
+        "block": "2a09:bac5:32d6:28b4::/64"
+      },
+      "exit_code": 0,
+      "duration_s": 4.6,
+      "result": {
+        "measured_at": "2026-12-15T21:25:13Z",
+        "label": "WARP 9 IPv6",
+        "proxy": "socks5h://127.0.0.1:11108",
+        "expected_ip": "2a09:bac5:32d6:28b4::40e:1c",
+        "observed_ip": "2a09:bac5:32d6:28b4::40e:1c",
+        "levers": {
+          "identity": false,
+          "tls": true
+        },
+        "version": "2.4.1",
+        "client": "cli",
+        "profile_id": "oc-2.4.1-cli-14",
+        "project": "3f921e76ed2867d18801f239014f790a9467ee7f",
+        "user_agent": "opencode/latest/2.4.1/cli",
+        "tls_variation": {
+          "tls_cert_compression": "zlib",
+          "tls_record_size_limit": 19673,
+          "tls_permute_extensions": true
+        },
+        "protocols": [
+          {
+            "protocol": "chat",
+            "model": "deepseek-v4.1-flash-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/chat/completions",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "data: {\"id\":\"81e0e71f9e0c46b655f01a9cb3abdd8c\",\"object\":\"chat.completion.chunk\",\"created\":1797369911,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}"
+          },
+          {
+            "protocol": "responses",
+            "model": "muse-ember-1.1-free",
+            "endpoint": "https://opencode.ai/inference/openai/v1/responses",
+            "status": 200,
+            "content": true,
+            "ok": true,
+            "error": "",
+            "preview": "event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b039bc3a03f6ba7b42f5\",\"object\":\"response\",\"created_at\":1797369913,\"status\":\"in_progress\",\"parallel_tool_calls\":true,"
+          }
+        ],
+        "ok": true
+      },
+      "stdout": "label=WARP 9 IPv6 ip=2a09:bac5:32d6:28b4::40e:1c observed=2a09:bac5:32d6:28b4::40e:1c version=2.4.1 project=3f921e76ed28 levers=identity:0 tls:1\nchat       HTTP=200  contenu=oui  data: {\"id\":\"81e0e71f9e0c46b655f01a9cb3abdd8c\",\"object\":\"chat.completion.chunk\",\"created\":1797369911,\"model\":\"deepseek-v4.1-flash-free\",\"choices\":[{\"index\":0,\"finish_reason\":null,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}\nresponses  HTTP=200  contenu=oui  event: response.created data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_6b21b039bc3a03f6ba7b42f5\",\"object\":\"response\",\"created_at\":1797369913,\"status\":\"in_progress\",\"parallel_tool_calls\":true,\n\nMESURE OK : 200 avec contenu sur chaque protocole demandé.",
+      "stderr": "",
+      "ledger_before": null,
+      "fresh_before": true
+    }
+  ],
+  "all_ok": true,
+  "all_fresh": true
+}

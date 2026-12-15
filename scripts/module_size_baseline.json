@@ -298,7 +298,7 @@
     "observability/slo.py": 144,
     "observability/socket_guard.py": 117,
     "observability/station_state.py": 223,
-    "opencode.py": 34266,
+    "opencode.py": 34327,
     "ops/__init__.py": 13,
     "ops/desired_state.py": 132,
     "ops/env_store.py": 128,

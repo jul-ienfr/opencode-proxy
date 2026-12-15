@@ -422,3 +422,9 @@ vérifiés dans l'environnement du process (`OPENCODE_FREE_IDENTITY_DIVERSITY=1`
 À retenir pour la suite : un `429` de la flotte peut venir d'une IPv4 NAT
 partagée, pas du provider. Mesurer sur une IP réellement distincte avant de
 conclure à l'épuisement.
+
+**Remesure complète T022 (2026-12-15)** : protocole §5.4 rejoué sur 2 blocs
+`/64` neufs par état, Chat **et** Responses, avec
+`scripts/measure_free_levers_campaign.py` — tableau et JSON dans
+`docs/evidence/leviers-identite-tls-2026-12-15.md`. Les deux leviers restent
+validés séparément (identité 2.3.0 sur WARP 11/5, TLS sur WARP 8/9).

@@ -244,22 +244,26 @@ une IP qui sert (IV/XVIII).
     CHANGELOG (chaque IPv6 distincte = 1 bucket ; IPv4 NAT partagée
     `104.28.230.202` = 1 bucket, confirmé par les blocs `egress_ip` de
     `config.yaml`).
-- [ ] T022 [P1] [US6] [P] Mesurer les leviers identité/TLS un par un, un seul
+- [x] T022 [P1] [US6] [P] Mesurer les leviers identité/TLS un par un, un seul
   à la fois, sur egress distincts (baseline → identité → TLS ; 200 + contenu
   sur Chat **et** Responses ; 2 IP neuves). **Preuve** : tableau
   egress/levier/verdict dans `docs/evidence/` ; aucun levier « validé » sans
   mesure live. (FR-017)
-  - **Non exécuté (2026-12-15)** : préconditions cartographiées (IPv6 WARP
-    neuves candidates, process live en double levier donc inutilisable pour
-    isoler baseline→identité→TLS) mais aucune sonde free envoyée. Aucun levier
-    validé ; `stations.quality.enabled` reste `false`.
+  — fait 2026-12-15 : `scripts/measure_free_wire.py` étendu (Chat + Responses,
+  vérification d'egress, `--json-out`) + `scripts/measure_free_levers_campaign.py`
+  (3 états, 2 IP neuves/état, rotation WARP, fraîcheur ledger). Mesure live :
+  baseline WARP 4/3 (2.4.1), identité WARP 11/5 (2.3.0), TLS WARP 8/9
+  (variations distinctes) — 200 + contenu sur Chat et Responses partout ;
+  tableau et JSON dans `docs/evidence/leviers-identite-tls-2026-12-15.*`.
 
-**Checkpoint P1 — PARTIEL (2026-12-15)** : quickstart P1 vert (sélection
+**Checkpoint P1 (2026-12-15)** : quickstart P1 vert (sélection
 `mask/station_identity/quota_ledger/control_plane/free_pool/free_models`
 exit 0) ; tests P1.C/D/E 20/20 verts ; observation DNS bornée 6 min en lecture
-seule : 0 `ladder exhausted`, 6/6 healthy. **Reste non prouvé** : T022 (aucun
-levier validé) et FR-011 live (conteneurs encore sur l'ancien env
-`DNS_UPSTREAM_RESOLVER_TYPE=dot`, recréation avec overlays requise). Preuve :
+seule : 0 `ladder exhausted`, 6/6 healthy. T022 est marqué fait par la base
+019 (`49bf5f1`, preuve `docs/evidence/leviers-identite-tls-2026-12-15.*`),
+fusionné tel quel, non rejoué ici. **Reste non prouvé** : FR-011 live
+(conteneurs encore sur l'ancien env `DNS_UPSTREAM_RESOLVER_TYPE=dot`,
+recréation avec overlays requise). Preuves :
 `docs/evidence/025-checkpoint-p1-2026-12-15.md`.
 
 ---
