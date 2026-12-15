@@ -131,6 +131,9 @@ def _set_filters_cache(value: dict | None) -> None:
     global _filters_cache
     _filters_cache = value
 _shared_conn = None  # connexion sqlite partagée du proxy (écritures)
+# [025 T026] Getter paresseux : opencode n'ouvre plus la connexion à l'import,
+# le dashboard la demande au premier accès (_get_ro_conn / fallback sous lock).
+_shared_conn_getter = None
 
 # Cache for local IP resolution (rarely changes)
 _local_ips_cache: tuple[float, list] | None = None
@@ -413,6 +416,12 @@ def _resolve_ro_path(conn) -> str:
 
 def _get_ro_conn():
     """Connexion sqlite read-only du thread courant (ou None si indisponible)."""
+    global _ro_db_path
+    if not _ro_db_path and _shared_conn_getter is not None:
+        try:
+            _ro_db_path = _resolve_ro_path(_shared_conn_getter())
+        except Exception:
+            _ro_db_path = ""
     c = getattr(_ro_conns, "conn", None)
     cur_path = getattr(_ro_conns, "path", "")
     if c is not None and cur_path == _ro_db_path:
@@ -466,7 +475,10 @@ async def _db_read_sync(fn):
                 return fn(ro)
             except sqlite3.Error:
                 pass
-        return _run_db_locked(lambda: fn(_shared_conn))
+        conn = _shared_conn
+        if conn is None and _shared_conn_getter is not None:
+            conn = _shared_conn_getter()
+        return _run_db_locked(lambda: fn(conn))
 
     return await asyncio.to_thread(_run)
 
@@ -2267,16 +2279,20 @@ def register_dashboard(
     token_lock=None,
     db_lock=None,
     tools_provider=None,
+    conn_getter=None,
 ):
     # Serialize dashboard DB reads with the proxy's writers: opencode.py passes
     # its `_db_commit_lock`; without it a private lock still protects the
     # dashboard's own concurrent reads.
-    global _db_lock, _ro_db_path, _shared_conn, _tools_provider
+    global _db_lock, _ro_db_path, _shared_conn, _shared_conn_getter, _tools_provider
     if db_lock is not None:
         _db_lock = db_lock
     _shared_conn = conn
+    _shared_conn_getter = conn_getter
     _tools_provider = tools_provider
-    _ro_db_path = _resolve_ro_path(conn)
+    # [025 T026] conn=None + conn_getter : résolution du chemin RO paresseuse
+    # (aucune requête sqlite pendant l'import d'opencode).
+    _ro_db_path = _resolve_ro_path(conn) if conn is not None else ""
     # [P1.3 perf] Cache-Control + gzip/brotli pré-compressé via middleware PUR
     # ASGI (module-level _StaticCacheMiddleware) : ~0.05 ms/requête au lieu de
     # ~1-8 ms avec BaseHTTPMiddleware sur TOUTES les requêtes y compris SSE.

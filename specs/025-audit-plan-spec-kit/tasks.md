@@ -280,9 +280,25 @@ chaque extraction. Ordre imposé par la taille des spans et les couplages.
 - [ ] T025 [P2] [US7] Boot → `server/lifespan.py` (`lifespan` 1 192 l. +
   superviseurs subprocess dédupliqués ×4). **Preuve** : imports tardifs du
   boot en baisse mesurée ; boot ≤ 1 200 ms tenu. (FR-020, SC-008)
-- [ ] T026 [P2] [US7] [P] DB writer → `app/db/writer.py` (`_db_writer_loop`,
+- [x] T026 [P2] [US7] [P] DB writer → `app/db/writer.py` (`_db_writer_loop`,
   `_save_request`, token counters) — extraction mécanique, retire la
   connexion créée à l'import. **Preuve** : suite verte. (FR-021)
+  - **Réalisé (2026-12-15)** : `app/db/writer.py` (653 l.) porte
+    `_db_writer_loop`, `_save_request`, les compteurs de tokens
+    (`_restore_token_counters`, `_token_counters_backfill_bg`,
+    `_restore_token_counters_async`, `_bump_token_counters_sync`,
+    `_token_usage`/`_token_lock`), l'attribution d'hôte et les registres
+    C1/O2. `opencode.py` garde les alias de façade et injecte un
+    `WriterRuntime` dont les lambdas relisent ses globales À L'APPEL (seams
+    `oc._conn`/`oc._db_queue`/`oc._debug` intacts). Plus aucune connexion
+    sqlite à l'import : `_db_conn()` ouvre la connexion et crée les schémas à
+    la première utilisation (lifespan avant la migration de fond ; dashboard
+    via `conn_getter`). Preuve :
+    `tests/test_p2_t026_db_writer_extraction.py` (3/3, sous-processus
+    `_conn is None` à l'import) ; suite complète verte ;
+    `quality_gate --with-soak` 9/9 PASS ; `ci_contracts` 519/519 ; ruff,
+    mypy 23 sources, ratchets alignés (`opencode.py` 34 266,
+    `dashboard/api.py` 3 103, `app/db/writer.py` 653).
 - [ ] T027 [P2] [US7] Routes admin restantes → `dashboard/routers/` ; sortir
   les 19 imports prod d'`opencode` vers des modules neutres (`ops/`,
   `free/fp.py`, `config/geo.py`…). **Preuve** : plus aucun import prod
