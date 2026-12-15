@@ -80,9 +80,9 @@ def _body(**over):
 
 
 def test_body_key_order_matches_client():
-    """L'ordre des cles produites est celui du client (242/243 mesures)."""
+    """[026/US3] Ordre des clés de la copie, `tool_choice` client préservé en dernier."""
     wire, _ = oc._free_wire_body(_body(), force_stream=True)
-    assert list(wire) == CLIENT_KEY_ORDER
+    assert list(wire) == CLIENT_KEY_ORDER + ["tool_choice"]
 
 
 def test_body_key_order_in_serialized_bytes():
@@ -184,7 +184,12 @@ def test_summary_request_caps_output_and_truncates_input():
 
 
 def test_hermes_gets_only_the_official_grid():
-    """La copie exacte remplace toute grille cliente par les 14 outils 2.4.1."""
+    """[026/US3] Grille officielle 2.4.1 en tête, puis extras Hermes transmis.
+
+    L'ancien contrat remplaçait toute grille cliente : le modèle ne voyait
+    alors jamais les outils du client. La sélection free plafonne les extras
+    (ici 9 des 11 Hermes passent le filtre) ; la grille reste en tête.
+    """
     body = _body()
     body["tools"] = [
         _chat_tool(name)
@@ -204,18 +209,19 @@ def test_hermes_gets_only_the_official_grid():
     ]
     wire, _ = oc._free_wire_body(body, force_stream=True)
     names = [t["function"]["name"] for t in wire["tools"]]
-    assert names == OFFICIAL_TOOL_NAMES
+    assert names[: len(OFFICIAL_TOOL_NAMES)] == OFFICIAL_TOOL_NAMES
+    assert "terminal" in names and "read_file" in names
     assert len(body["tools"]) == 11
 
 
 def test_claude_code_tools_are_replaced_by_the_official_grid():
-    """Régression : Claude Code déclare ``Bash``/``Read``/``Write`` en capitales.
+    """[026/US3] Claude Code : grille officielle en tête, extras capitalisés transmis.
 
-    La sélection par priorité ne connaissait que les noms minuscules Hermes :
-    ``Read`` et ``Write`` étaient écartés au profit de ``Agent``/``Artifact``.
-    Le modèle ne voyait alors que les placeholders minuscules ``read``/``write``
-    et répondait que « le runtime attend les noms capitalisés ». La note doit
-    aussi citer les noms EXACTS (pas leur version minuscule de gate).
+    Régression historique : la sélection par priorité ne connaissait que les
+    noms minuscules Hermes ; ``Read`` et ``Write`` étaient écartés au profit
+    de ``Agent``/``Artifact``. Le modèle ne voyait alors que les placeholders
+    minuscules ``read``/``write``. Depuis la fusion 026, les extras client
+    retenus suivent la grille et la note cite leurs noms EXACTS.
     """
     body = _body()
     body["tools"] = [
@@ -242,11 +248,11 @@ def test_claude_code_tools_are_replaced_by_the_official_grid():
     ]
     wire, _ = oc._free_wire_body(body, force_stream=True)
     names = [t["function"]["name"] for t in wire["tools"]]
-    assert names == OFFICIAL_TOOL_NAMES
-    assert not ({"Bash", "Read", "Edit", "Write", "PowerShell"} & set(names))
+    assert names[: len(OFFICIAL_TOOL_NAMES)] == OFFICIAL_TOOL_NAMES
+    assert {"Bash", "Read", "Edit", "Write", "PowerShell"} <= set(names)
     systems = [m for m in wire["messages"] if m.get("role") == "system"]
     assert len(systems) == 1
-    assert "Call ONLY these client tools:" not in systems[0]["content"]
+    assert "Call ONLY these client tools: Bash, Read, Edit, Write" in systems[0]["content"]
 
 
 def _masked_official_system():
@@ -258,7 +264,7 @@ def _masked_official_system():
 
 
 def test_hermes_long_system_is_replaced_by_the_official_prompt():
-    """Le prompt client est remplacé par le prompt officiel complet."""
+    """[026/US3] System officiel en tête ; system client conservé en second, borné."""
     client_system = "# SOUL.md\n" + ("consigne " * 3000)
     body = _body(max_completion_tokens=32000)
     body["messages"] = [
@@ -268,16 +274,18 @@ def test_hermes_long_system_is_replaced_by_the_official_prompt():
     body["tools"] = [_chat_tool("terminal"), _chat_tool("read_file")]
     wire, _ = oc._free_wire_body(body, force_stream=True)
     systems = [m for m in wire["messages"] if m.get("role") == "system"]
-    assert len(systems) == 1
+    assert len(systems) == 2
     # [2026-12-12] Le prompt officiel part masqué (chemin hôte + date retirés
-    # par IP) : on compare à la version masquée, pas à la capture brute.
-    assert systems[0] == _masked_official_system()
-    assert "MUST NOT be called" not in systems[0]["content"]
+    # par IP) ; [026/US3] sa note d'outils remplace la fin générique et cite
+    # les outils client appelables. Le system client suit, borné à 4096 car.
+    assert systems[0]["content"].startswith(_masked_official_system()["content"][:2000])
+    assert "Call ONLY these client tools: terminal, read_file." in systems[0]["content"]
+    assert systems[1] == {"role": "system", "content": client_system[:4096]}
     assert len(body["messages"][0]["content"]) == len(client_system), "corps client intact"
 
 
 def test_harness_system_is_replaced_by_the_official_prompt():
-    """Un client aligné reçoit quand même la capture 2.4.1 active."""
+    """[026/US3] Capture 2.4.1 en tête ; system client conservé en second, borné."""
     harness_system = "You are deepseek harness. " + ("policy " * 2000)
     body = _body(max_completion_tokens=32000)
     body["messages"] = [
@@ -302,12 +310,15 @@ def test_harness_system_is_replaced_by_the_official_prompt():
     ]
     wire, _ = oc._free_wire_body(body, force_stream=True)
     systems = [m for m in wire["messages"] if m.get("role") == "system"]
-    assert systems == [_masked_official_system()]
+    assert len(systems) == 2
+    assert systems[0]["content"].startswith(_masked_official_system()["content"][:2000])
+    assert "Call ONLY these client tools:" in systems[0]["content"]
+    assert systems[1] == {"role": "system", "content": harness_system[:4096]}
     assert len(body["messages"][0]["content"]) == len(harness_system)
 
 
 def test_harness_with_official_names_receives_the_official_toolset():
-    """Le harnais DeepSeek est normalisé sur les 14 outils 2.4.1."""
+    """[026/US3] Grille 2.4.1 en tête ; les noms déjà officiels gardent le schéma client."""
     body = _body()
     body["tools"] = [
         _chat_tool(name)
@@ -327,14 +338,16 @@ def test_harness_with_official_names_receives_the_official_toolset():
         )
     ]
     wire, _ = oc._free_wire_body(body, force_stream=True)
-    assert [t["function"]["name"] for t in wire["tools"]] == OFFICIAL_TOOL_NAMES
+    names = [t["function"]["name"] for t in wire["tools"]]
+    assert names[: len(OFFICIAL_TOOL_NAMES)] == OFFICIAL_TOOL_NAMES
+    assert names[len(OFFICIAL_TOOL_NAMES):] == ["bash", "todowrite", "task", "workflow"]
 
 
 def test_existing_tool_choice_is_dropped():
-    """La capture 2.4.1 ne contient pas tool_choice."""
+    """[026/US3] Un `tool_choice` client explicite est préservé (seul `none` est retiré)."""
     body = _body(tool_choice="auto")
     wire, _ = oc._free_wire_body(body, force_stream=True)
-    assert "tool_choice" not in wire
+    assert wire.get("tool_choice") == "auto"
 
 
 def test_input_never_mutated():
@@ -351,14 +364,14 @@ def test_idempotent():
     """Deux passages ne changent plus rien (reprises, hedges)."""
     w1, _ = oc._free_wire_body(_body(), force_stream=True)
     w2, _ = oc._free_wire_body(w1, force_stream=True)
-    assert list(w1) == list(w2) == CLIENT_KEY_ORDER
+    assert list(w1) == list(w2) == CLIENT_KEY_ORDER + ["tool_choice"]
 
 
 def test_unknown_keys_are_dropped():
-    """La copie 2.4.1 ne contient que les six clés officielles."""
+    """[026/US3] Les clés inconnues restent écartées ; `tool_choice` client est conservé."""
     wire, _ = oc._free_wire_body(_body(extra_maison=1), force_stream=True)
     assert "extra_maison" not in wire
-    assert list(wire) == CLIENT_KEY_ORDER
+    assert list(wire) == CLIENT_KEY_ORDER + ["tool_choice"]
 
 
 def test_responses_body_untouched():
@@ -646,8 +659,12 @@ def test_env_guard_keeps_existing_valid_block():
         ],
     }
     wire, _ = oc._free_wire_body(body)
-    assert wire["messages"][0] == _masked_official_system()
-    assert wire["messages"][1] == {"role": "user", "content": "ping"}
+    # [026/US3] Prompt officiel masqué en tête, note d'outils en fin (aucun
+    # outil client déclaré -> « (none) ») ; `<env>` valide conservé et non dupliqué.
+    assert oc._free_env_block_valid(wire["messages"]) is True
+    assert wire["messages"][0]["content"].startswith(_masked_official_system()["content"][:2000])
+    assert "Call ONLY these client tools: (none)." in wire["messages"][0]["content"]
+    assert wire["messages"][-1] == {"role": "user", "content": "ping"}
 
 
 def test_env_guard_rejects_empty_first_pair_before_valid_one():
@@ -681,7 +698,10 @@ def test_env_guard_rejects_empty_first_pair_before_valid_one():
     }
     wire, _ = oc._free_wire_body(body)
     assert oc._free_env_block_valid(wire["messages"]) is True
-    assert wire["messages"][0] == _masked_official_system()
+    # [026/US3] Le premier system part masqué avec la note d'outils ; le
+    # `read` client (nom officiel) garde son schéma exact en tête de grille.
+    assert wire["messages"][0]["content"].startswith(_masked_official_system()["content"][:2000])
+    assert "Call ONLY these client tools: read." in wire["messages"][0]["content"]
 
 
 def test_tool_choice_none_is_dropped_from_free_wire():
@@ -753,7 +773,7 @@ def test_ember_reasoning_effort_is_preserved(muse_effort_caps):
     body = _body(model="muse-ember-1.1-free", reasoning_effort="max")
     wire, _ = oc._free_wire_body(body, force_stream=True)
     assert wire["reasoning_effort"] == "max"
-    assert list(wire) == CLIENT_KEY_ORDER + ["reasoning_effort"]
+    assert list(wire) == CLIENT_KEY_ORDER + ["tool_choice", "reasoning_effort"]
     assert body["reasoning_effort"] == "max", "le corps client n'est jamais muté"
 
 

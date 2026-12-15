@@ -148,8 +148,9 @@ def test_sanitize_chat_tools_sorts_the_renamed_tools_with_the_rest():
 
 
 def test_free_wire_shims_are_sorted_with_the_rest():
-    """Jambe free : le `read` officiel ouvre la liste, puis les outils du
-    client dans leur ordre d'origine (mesuré : read + outil client -> 200)."""
+    """Jambe free : grille officielle (14 noms, ordre du gate) en tête, puis les
+    outils du client dans leur ordre d'origine. [026/US3] Les extras client
+    sont transmis au fil ; ils ne sont plus supprimés et ne sont pas triés."""
     body = {
         "model": "m",
         "messages": [{"role": "user", "content": "hi"}],
@@ -157,7 +158,7 @@ def test_free_wire_shims_are_sorted_with_the_rest():
     }
     wire, _forced = oc._free_wire_body(body)
     assert _names(wire["tools"]) == [
-        "edit", "generate_image", "generate_video", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "execute"
+        "edit", "generate_image", "generate_video", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "execute", "zzz", "aaa"
     ]
     # Le corps d'origine n'est jamais muté (idempotence des retries/hedges).
     assert _names(body["tools"]) == ["zzz", "aaa"]
@@ -173,7 +174,7 @@ def test_free_wire_is_idempotent_once_sorted():
     first, _ = oc._free_wire_body(body)
     second, _ = oc._free_wire_body(first)
     assert _names(second["tools"]) == _names(first["tools"]) == [
-        "edit", "generate_image", "generate_video", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "execute"
+        "edit", "generate_image", "generate_video", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "execute", "zzz", "aaa"
     ]
 
 

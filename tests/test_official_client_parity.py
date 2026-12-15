@@ -528,7 +528,13 @@ def test_free_wire_body_chat_appends_shim(official_env):
 
 
 def test_free_wire_body_chat_drops_client_tools(official_env):
-    """La grille client est remplacée par la capture officielle 2.4.1."""
+    """[026/US3] Grille officielle en tête, puis extras client non officiels.
+
+    L'ancien contrat remplaçait la grille client par la capture officielle ;
+    le modèle ne voyait alors jamais les outils du client. La spec 026
+    T009 impose l'inverse : noms officiels exacts en tête (ordre du gate),
+    schemas client exacts quand le nom existe déjà, extras client ensuite.
+    """
     mine = {
         "type": "function",
         "function": {"name": "Bash", "description": "x", "parameters": {"type": "object", "properties": {}}},
@@ -537,7 +543,8 @@ def test_free_wire_body_chat_drops_client_tools(official_env):
     wire, forced = oc._free_wire_body(body, force_stream=True)
     assert forced is False
     names = [t["function"]["name"] for t in wire["tools"]]
-    assert names == OFFICIAL_TOOL_ORDER
+    assert names[:-1] == OFFICIAL_TOOL_ORDER
+    assert names[-1] == "Bash"
     assert "tool_choice" not in wire
 
 
@@ -570,7 +577,9 @@ def test_free_wire_body_passthrough():
     }
     wire, forced = oc._free_wire_body(full, force_stream=True)
     assert forced is False
-    assert "tool_choice" not in wire
+    # [026/US3] Un `tool_choice` client explicite (ici `"auto"`) est préservé :
+    # seul `"none"` est retiré de la copie free (gate le refuse mesuré).
+    assert wire.get("tool_choice") == "auto"
     assert wire["stream_options"] == {"include_usage": True}
     assert list(wire) == [
         "model",
@@ -579,6 +588,7 @@ def test_free_wire_body_passthrough():
         "stream",
         "stream_options",
         "max_completion_tokens",
+        "tool_choice",
     ]
 
 

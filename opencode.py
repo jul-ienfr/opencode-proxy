@@ -8510,7 +8510,7 @@ def _strict_official_chat_body(body, version: str | None = None, egress_ip: str 
         _wire_tools = _grid + [copy.deepcopy(t) for t in _extras]
         _allowed_names += [_free_tool_display_name(t) for t in _extras]
     _has_client_tools = bool(_client_tools)
-    wire = {
+    wire: dict[str, Any] = {
         "model": model,
         "messages": ([system] if system is not None else []) + messages,
         "tools": _wire_tools,
