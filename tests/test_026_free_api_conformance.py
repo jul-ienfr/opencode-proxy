@@ -1,7 +1,8 @@
 """026 — proxy 4000 : jambe free conforme a l'API (CLI, notices, outils).
 
 Verrous des invariants INV-1 a INV-8 de la spec 026 :
-- aucun handler API n'appelle le CLI officiel (meme flag arme) ;
+- le CLI officiel est reactive par demande operateur (2026-12-15), borne
+  aux requetes sans outils (fast path + contournement 429) ;
 - notices de depreciation limitees au modele exact demande/resolu ;
 - outils client transmis sur le fil free (grille officielle + extras) ;
 - en-tetes de tier et usage fideles sur le chemin direct.
@@ -29,24 +30,27 @@ def _handler_sources() -> str:
     return "\n".join(parts)
 
 
-def test_no_api_handler_calls_official_cli():
-    src = _handler_sources()
-    assert "_official_cli_free_attempt" not in src
-    assert "official_cli" not in src
-
-
-def test_official_cli_attempt_removed_but_probes_kept():
-    assert not hasattr(oc, "_official_cli_free_attempt")
-    assert not hasattr(oc, "_official_cli_fast_path_applies")
+def test_api_handlers_call_official_cli_only_without_tools():
+    # Demande operateur 2026-12-15 : « Official CLI doit être activé ».
+    # Le fast path reste borne aux requetes sans outils (le CLI ne transporte
+    # que le dernier message texte) ; une requete agentique suit le chemin
+    # HTTP free complet pour garder de vrais tool_calls.
+    assert hasattr(oc, "_official_cli_free_attempt")
+    assert hasattr(oc, "_official_cli_fast_path_applies")
+    body_no_tools = {"model": "x", "messages": [{"role": "user", "content": "hi"}]}
+    assert oc._official_cli_fast_path_applies("deepseek-v4.1-flash-free", "deepseek-v4.1-flash-free", body_no_tools) is True
+    body_with_tools = {**body_no_tools, "tools": [{"type": "function", "function": {"name": "shell"}}]}
+    assert oc._official_cli_fast_path_applies("deepseek-v4.1-flash-free", "deepseek-v4.1-flash-free", body_with_tools) is False
+    assert oc._official_cli_fast_path_applies("deepseek-v4.1-flash", "deepseek-v4.1-flash-free", body_no_tools) is False
     from free.ip_registry.adapters.cli_probe import CliStationProbe  # noqa: F401
     from free.official_cli import run as cli_run  # noqa: F401 (sonde interne)
 
 
-def test_config_official_cli_disabled_by_default():
+def test_config_official_cli_enabled():
     import yaml
 
     cfg = yaml.safe_load(open(oc.__file__.rsplit("\\", 1)[0] + "\\config.yaml", encoding="utf-8"))
-    assert (cfg.get("free") or {}).get("official_cli") is False
+    assert (cfg.get("free") or {}).get("official_cli") is True
 
 
 # ── INV-3 / T006 : notices filtrees par modele exact ────────────────────

@@ -16962,6 +16962,173 @@ def _mark_actual_stream(use_free: bool, body, resp) -> None:
         pass
 
 
+def _official_cli_fast_path_applies(
+    original_model: str, target: str | None, body: dict
+) -> bool:
+    """Décide si la requête peut partir par le fast path `official_cli`.
+
+    Le CLI officiel ne transporte que le dernier message utilisateur en texte
+    brut : il ne transmet ni outils, ni historique, ni paramètres de génération.
+    Une requête agentique (avec `tools`) doit donc suivre le chemin HTTP free
+    complet pour produire de vrais `tool_calls`."""
+    if not isinstance(body, dict):
+        return False
+    return (
+        str(original_model or "").strip().lower().endswith("-free")
+        and bool(target)
+        and not str(target).lower().startswith("jev-")
+        and not body.get("tools")
+    )
+
+
+async def _official_cli_free_attempt(body, free_model):
+    """[2026-12-10] Opt-in `free.official_cli` : émettre la requête free via le
+    client officiel à travers une station, pour un format réellement client.
+    Retourne un objet compatible réponse HTTP, ou None (repli voie normale)."""
+    try:
+        from free.official_cli import enabled as _enabled
+        from free.official_cli import run as _run
+    except Exception:
+        return None
+    if not _enabled():
+        return None
+    pool = _free_ip_pool
+    stations = list(getattr(pool, "_stations", None) or []) if pool is not None else []
+    if not stations:
+        return None
+    station = None
+    if pool is not None:
+        # Only a station that the model ledger marks usable can prove a 200
+        # with the official client; a 429 station makes the CLI hang until
+        # its timeout instead of answering.
+        try:
+            usable = [
+                item
+                for item in stations
+                if pool.station_usable(item, model=free_model)
+            ]
+        except Exception:
+            usable = []
+        if not usable:
+            # Right after a restart the health probes are still pending and
+            # station_usable is false even though a real 200 is recorded for
+            # this exact IP/model. Trust the ledger proof.
+            try:
+                ledger = pool._get_ledger()
+                for item in stations:
+                    ip = str(getattr(item, "current_ip", "") or "")
+                    if not ip:
+                        continue
+                    ok, _why = ledger.usable(ip, free_model)
+                    if ok:
+                        usable.append(item)
+            except Exception:
+                pass
+        if usable:
+            station = usable[0]
+    if station is None:
+        _log("  [official-cli] aucune station usable pour ce modèle — pas d'essai")
+        return None
+    text = ""
+    try:
+        msgs = list((body or {}).get("messages") or [])
+        for msg in reversed(msgs):
+            if isinstance(msg, dict) and msg.get("role") == "user":
+                c = msg.get("content")
+                text = c if isinstance(c, str) else ""
+                break
+        if not isinstance(body, dict) or body.get("input"):
+            text = text or ""
+    except Exception:
+        text = ""
+    if not text:
+        return None
+    station_id = max(1, int(getattr(station, "_station", 0) or 1))
+    # The official client was proven through the station's HTTP proxy
+    # (8887+n), not its SOCKS port.
+    proxy_port = 8887 + station_id
+    code, out = _run(
+        text,
+        str(free_model),
+        proxy_port,
+        timeout_s=35.0,
+        station=station_id,
+    )
+    if code != 0 or not out.strip():
+        _log(f"  [official-cli] echec rc={code} — repli voie normale")
+        return None
+    class _CliResponse:
+        status_code = 200
+        headers = {"content-type": "application/json"}
+        def __init__(self, text_out, model_out=""):
+            self._t = text_out
+            self._model = str(model_out or "")
+        @property
+        def text(self):
+            return self._t
+        def json(self):
+            import time as _time
+
+            return {
+                "id": "chatcmpl-official-cli",
+                "object": "chat.completion",
+                "created": int(_time.time()),
+                "model": self._model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": self._t},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                },
+            }
+        async def aclose(self):
+            return None
+        async def aiter_bytes(self):
+            import json as _json
+            import time as _time
+
+            payload = {
+                "id": "chatcmpl-official-cli",
+                "object": "chat.completion.chunk",
+                "created": int(_time.time()),
+                "model": self._model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"role": "assistant", "content": self._t},
+                        "finish_reason": None,
+                    }
+                ],
+            }
+            yield ("data: " + _json.dumps(payload) + "\n\n").encode("utf-8")
+            stop_payload = {
+                "id": "chatcmpl-official-cli",
+                "object": "chat.completion.chunk",
+                "created": int(_time.time()),
+                "model": self._model,
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            }
+            yield ("data: " + _json.dumps(stop_payload) + "\n\n").encode("utf-8")
+            yield b"data: [DONE]\n\n"
+    clean_lines = [
+        line
+        for line in out.strip().splitlines()
+        if not line.lstrip().startswith(">") and "build ·" not in line
+    ]
+    import re as _re
+
+    clean_out = _re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(clean_lines)).strip()
+    clean_out = clean_out or _re.sub(r"\x1b\[[0-9;]*m", "", out).strip()
+    _log(f"  [official-cli] reponse emise par le client officiel (station {station_id})")
+    return _CliResponse(clean_out, free_model), str(getattr(station, "current_ip", "") or "")
+
+
 # [026/US1] Le CLI officiel ne sert plus les handlers API : il ne transporte
 # que le dernier message utilisateur, ignore historique/parametres/outils et
 # execute ses propres outils shell sur l'hote. Les sondes internes
@@ -17376,6 +17543,7 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
         station_first = _free_exception_fallback_mode() == "station-first"
         # [free_parallel hedge] N-wide race, first wins, winner-only compta, streaming OFF
         resp = resp_headers = None
+        _cli_tried = False
         _hedge_cands = []
         try:
             if (
@@ -17661,6 +17829,42 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                     except Exception:
                         _last_body = ""
                     _last_tunnel_exc = None
+                    # [official-cli 2026-12-12] La requête reconstruite est
+                    # refusée (429) sur des IP où le client officiel réel
+                    # répond encore 200 : l'amont limite l'identité de la
+                    # requête, pas l'IP d'egress. Essai unique via le client
+                    # officiel (format/session réels) avant la rotation.
+                    # Même limite que le fast path : le CLI ne transporte pas
+                    # les outils, donc une requête agentique ne doit pas
+                    # dégrader un 429 en réponse texte sans tool_calls.
+                    if (
+                        not _cli_tried
+                        and protocol == "openai"
+                        and not str(free_model).startswith("jev-")
+                        and not (
+                            free_body.get("tools")
+                            if isinstance(free_body, dict)
+                            else None
+                        )
+                    ):
+                        _cli_tried = True
+                        try:
+                            _cli_result = await _official_cli_free_attempt(
+                                free_body, free_model
+                            )
+                        except Exception:
+                            _cli_result = None
+                        if _cli_result is not None:
+                            _cli_resp, _cli_ip = _cli_result
+                            _log(
+                                "  [official-cli] 429 contourné via le client officiel"
+                            )
+                            return (
+                                _cli_resp,
+                                None,
+                                free_model,
+                                (_cli_ip or free_ip),
+                            )
                     # 429 sur la première station : ne pas brûler tout le
                     # budget sur les autres stations du même provider alors
                     # que WARP/proxys peuvent servir CE modèle. La boucle
@@ -27812,6 +28016,38 @@ async def chat_completions(request: Request):
 
     original_model = body.get("model", "")
     _mark_requested_model(original_model)
+    # [official-cli 2026-12-12] Fast path pour les modèles chat free. La
+    # requête HTTP reconstruite est refusée en 429 sur des IP où le client
+    # officiel réel répond 200 (limite d'identité, pas quota IP). Émission
+    # via le client officiel opt-in, avant le chemin HTTP multi-stations.
+    try:
+        from free.official_cli import enabled as _oc_enabled
+    except Exception:
+        _oc_enabled = None  # type: ignore[assignment]
+    if _oc_enabled is not None and _oc_enabled():
+        _oc_original = str(original_model or "").strip()
+        _oc_target = None
+        try:
+            _oc_target = _resolve_free_model(_oc_original)
+        except Exception:
+            _oc_target = None
+        # Le CLI ne transporte que le dernier message texte : une requête à
+        # outils doit suivre le chemin HTTP free complet pour garder tool_calls.
+        if _official_cli_fast_path_applies(_oc_original, _oc_target, body):
+            try:
+                _oc_result = await _official_cli_free_attempt(body, _oc_target)
+            except Exception:
+                _oc_result = None
+            if _oc_result is not None:
+                _oc_resp, _oc_ip = _oc_result
+                _oc_headers = {"X-Free-IP": str(_oc_ip or "")}
+                if bool(body.get("stream")):
+                    return StreamingResponse(
+                        _oc_resp.aiter_bytes(),
+                        media_type="text/event-stream",
+                        headers=_oc_headers,
+                    )
+                return JSONResponse(_oc_resp.json(), headers=_oc_headers)
     tool_names = _extract_tool_names(body)
     request_body = body  # Capture original request before mutation
     _install_client_tool_schemas(body)
