@@ -21,7 +21,7 @@ avec :
 | `ports` | `127.0.0.1:800N:8000` | expose le control plane (8001…8006) |
 | `CONTROL_PLANE_ENABLED` | `"true"` | active `/v1/vpn/*` |
 | `CONTROL_EGRESS_SOURCES` | 5 sources | mesure d'egress multi-sources (principe XI) |
-| `DNS_LADDER` | `doh,plain,dot` | chaîne de repli DNS |
+| `DNS_LADDER` | `doh,dot,plain` | chaîne de repli DNS (fail-open, plain NordVPN dernier) |
 | `TRANSPORT_*` | 100 s / 1 essai | budget de transport borné |
 
 ## Pourquoi `pull_policy: never`
