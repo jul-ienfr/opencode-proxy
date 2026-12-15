@@ -5,8 +5,9 @@ import json
 from fastapi.testclient import TestClient
 
 
-def test_sse_keepalive_headers(monkeypatch):
+def test_sse_keepalive_headers(monkeypatch, tmp_path):
     """StreamingResponse doit envoyer Cache-Control no-cache et Connection keep-alive."""
+    import sqlite3
     import time
 
     import opencode as oc
@@ -21,6 +22,13 @@ def test_sse_keepalive_headers(monkeypatch):
     monkeypatch.setattr(oc, "_health_cache", (time.monotonic(), True))
     monkeypatch.setattr(oc, "_circuit_breakers", {})
     monkeypatch.setattr(oc._key_pauser, "get_all_status", lambda: {})
+    # [025 T026] La connexion n'est plus ouverte à l'import : /health sonde
+    # `_db_path` en read-only. Sans lifespan (TestClient nu) sur un clone
+    # frais, le fichier n'existe pas → db "busy" → degraded. On pointe la
+    # sonde sur une base sqlite valide temporaire.
+    db_file = tmp_path / "requests.db"
+    sqlite3.connect(db_file).close()
+    monkeypatch.setattr(oc, "_db_path", str(db_file))
 
     client = TestClient(app)
     # health is non-stream, but we test that app mounts correctly and SSE helpers exist
