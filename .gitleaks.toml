@@ -10,13 +10,12 @@
 [extend]
 useDefault = true
 
+# Une seule table [allowlist] : la mélanger avec [[allowlist]] casse le
+# parsing gitleaks (run 49437346689 : "key table already exists as a
+# allowlist, but should be an array table").
 [allowlist]
-  description = "cle locale du proxy (source unique config.yaml -> credentials.env) + backups versionnes de cette meme cle"
-  paths = ['''config\.yaml(\.v\d+\.bak\.\d{4}-\d{2}-\d{2})?$''']
-
-# [P1.C/025] Fork Gluetun versionné : ses 4 clés PKCS#8 de testdata sont des
-# fixtures de test upstream (clés jetables connues, jamais des secrets
-# déployés). Allowlist scopée au seul répertoire testdata/pkcs8.
-[[allowlist]]
-  description = "fixtures de test PKCS#8 du fork gluetun (cles jetables upstream)"
-  paths = ['''gluetun/internal/openvpn/pkcs8/testdata/.*\.pem$''']
+  description = "cle locale du proxy + fixtures PKCS#8 du fork gluetun"
+  paths = [
+    '''config\.yaml(\.v\d+\.bak\.\d{4}-\d{2}-\d{2})?$''',
+    '''gluetun/internal/openvpn/pkcs8/testdata/.*\.pem$''',
+  ]
