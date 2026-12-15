@@ -290,10 +290,10 @@ def openai_to_anthropic(
         )
 
     if not blocks:
-        if dropped:
-            blocks.append({"type": "text", "text": dropped_tool_call_text(*dropped[0])})
-        else:
-            blocks.append({"type": "text", "text": ""})
+        # [026/T010] Rendu todo uniquement ; sinon bloc texte vide (jamais de
+        # note « tried to call »).
+        _rendered = dropped_tool_call_text(*dropped[0]) if dropped else ""
+        blocks.append({"type": "text", "text": _rendered})
 
     stop = "tool_use" if any(b.get("type") == "tool_use" for b in blocks) else "end_turn"
     if choice.get("finish_reason") == "length":

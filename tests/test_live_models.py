@@ -240,6 +240,60 @@ def test_commit_does_not_replay_the_same_catalog_on_restart():
     assert "bb" in third["event"]["added"]
 
 
+def test_first_sync_absent_model_does_not_notify_again():
+    """[026/T012] Un modèle déjà absent au premier relevé (ex. seaglass retiré
+    de l'amont) est l'état de base : aucune notice recréée à chaque démarrage.
+    Un retrait observé ensuite, lui, notifie."""
+    current = {"gone": {"protocol": "openai"}, "kept": {"protocol": "openai"}}
+    route_fn = lambda _mid, _entry: {"endpoint": "https://x", "protocol": "openai"}  # noqa: E731
+    snap1 = lm.build_snapshot(
+        live_by_leg={PAID: {"kept"}, FREE: set()},
+        current_models=dict(current),
+        catalog=_catalog(paid={"kept": {}}),
+        fetched_legs={PAID, FREE},
+    )
+    applied1 = lm.apply_snapshot(snap1, models=dict(current), route_fn=route_fn)
+    first = lm.commit_snapshot(snap1, applied1, model_ids={"kept"})
+    assert "gone" not in first["notified_ids"]
+
+    # Redémarrage simulé : même constat, toujours aucune notice.
+    _persisted = lm.persisted()
+    lm.reset_state()
+    lm.load_persisted(
+        announced=_persisted["announced"],
+        available_ids=_persisted["available_ids"],
+    )
+    snap2 = lm.build_snapshot(
+        live_by_leg={PAID: {"kept"}, FREE: set()},
+        current_models=dict(current),
+        catalog=_catalog(paid={"kept": {}}),
+        fetched_legs={PAID, FREE},
+    )
+    applied2 = lm.apply_snapshot(snap2, models=dict(current), route_fn=route_fn)
+    second = lm.commit_snapshot(snap2, applied2, model_ids={"kept"})
+    assert "gone" not in second["notified_ids"]
+
+    # Retrait réellement observé après le baseline : notification.
+    current3 = {"kept": {"protocol": "openai"}, "later": {"protocol": "openai"}}
+    snap3 = lm.build_snapshot(
+        live_by_leg={PAID: {"kept", "later"}, FREE: set()},
+        current_models=dict(current3),
+        catalog=_catalog(paid={"kept": {}, "later": {}}),
+        fetched_legs={PAID, FREE},
+    )
+    applied3 = lm.apply_snapshot(snap3, models=dict(current3), route_fn=route_fn)
+    lm.commit_snapshot(snap3, applied3, model_ids={"kept", "later"})
+    snap4 = lm.build_snapshot(
+        live_by_leg={PAID: {"kept"}, FREE: set()},
+        current_models=dict(current3),
+        catalog=_catalog(paid={"kept": {}}),
+        fetched_legs={PAID, FREE},
+    )
+    applied4 = lm.apply_snapshot(snap4, models=dict(current3), route_fn=route_fn)
+    fourth = lm.commit_snapshot(snap4, applied4, model_ids={"kept"})
+    assert "later" in fourth["notified_ids"]
+
+
 def test_partial_fetch_never_removes_a_model():
     catalog = _catalog(paid={"kept": {}})
     snapshot = lm.build_snapshot(
@@ -487,10 +541,9 @@ def test_deprecated_model_gets_an_explicit_410(monkeypatch):
     assert oc._deprecated_model_response("new", "anthropic") is None
 
 
-def test_notice_middleware_adds_headers_without_buffering():
+def _run_notice_middleware(requested_model):
     import opencode as oc
 
-    lm.record_deprecation_notices({"old": [{"client_ip": "1.2.3.4", "account_alias": ""}]})
     sent: list[dict] = []
 
     async def _app(scope, receive, send):
@@ -499,18 +552,35 @@ def test_notice_middleware_adds_headers_without_buffering():
 
     middleware = oc.ModelDeprecationNoticeMiddleware(_app)
     scope = {"type": "http", "path": "/v1/messages", "client": ("1.2.3.4", 1234)}
+    token = oc._current_requested_model.set(requested_model)
+    try:
 
-    async def _run():
-        async def receive():
-            return {"type": "http.request", "body": b"", "more_body": False}
+        async def _run():
+            async def receive():
+                return {"type": "http.request", "body": b"", "more_body": False}
 
-        async def send(message):
-            sent.append(message)
+            async def send(message):
+                sent.append(message)
 
-        await middleware(scope, receive, send)
+            await middleware(scope, receive, send)
 
-    asyncio.run(_run())
-    headers = dict(sent[0].get("headers") or [])
+        asyncio.run(_run())
+    finally:
+        oc._current_requested_model.reset(token)
+    return dict(sent[0].get("headers") or []), sent
+
+
+def test_notice_middleware_adds_headers_without_buffering():
+    lm.record_deprecation_notices({"old": [{"client_ip": "1.2.3.4", "account_alias": ""}]})
+    headers, sent = _run_notice_middleware("old")
     assert headers[b"x-opencode-model-deprecated"] == b"old"
     assert b"x-opencode-notice" in headers
     assert sent[-1]["type"] == "http.response.body"
+
+
+def test_notice_middleware_skips_other_models():
+    # [026/US2] Notice pour `old`, modele demande `new` : aucun en-tete.
+    lm.record_deprecation_notices({"old": [{"client_ip": "1.2.3.4", "account_alias": ""}]})
+    headers, _sent = _run_notice_middleware("new")
+    assert b"x-opencode-model-deprecated" not in headers
+    assert b"x-opencode-notice" not in headers

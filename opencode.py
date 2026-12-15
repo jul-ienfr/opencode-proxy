@@ -5063,6 +5063,11 @@ class UnsupportedModelFamily(RuntimeError):
         super().__init__(self.client_message)
 
 
+# [026/T010 suite] Définition unique dans core.errors (sous-classe
+# UpstreamError 502, importée plus bas avec FreeRefusal/UpstreamError) :
+# les handlers existants la rendent telle quelle, sans repli paid.
+
+
 def _can_fail_with_http_status(bytes_sent: bool) -> bool:
     """Peut-on encore changer le statut HTTP ? (pur, testable)
 
@@ -5585,9 +5590,17 @@ class ModelDeprecationNoticeMiddleware:
     ``http.response.start``, y compris pour les réponses streamées, sans
     bufferiser le corps. Le client voit la notice sur sa prochaine requête,
     même s'il a changé de modèle entre-temps.
+
+    [026/US2] La notice résolue au moment de ``http.response.start`` est
+    filtrée sur le modèle **demandé** (contexte posé par les handlers) ou
+    le modèle free **résolu** : un client qui demande un modèle actif ne
+    reçoit jamais la notice d'un autre modèle. Aucun corps n'est relu ici
+    (pas de rejeu ``receive``) ; `/v1/models` et les chemins sans modèle
+    posé ne portent aucune notice cliente.
     """
 
     PREFIXES = ("/v1/", "/anthropic/")
+    EXCLUDE = ("/v1/models", "/v1/messages/count_tokens")
 
     def __init__(self, app):
         self.app = app
@@ -5597,32 +5610,42 @@ class ModelDeprecationNoticeMiddleware:
             await self.app(scope, receive, send)
             return
         path = str(scope.get("path") or "")
-        if not path.startswith(self.PREFIXES):
+        if not path.startswith(self.PREFIXES) or path.startswith(self.EXCLUDE):
             await self.app(scope, receive, send)
             return
         try:
             client = scope.get("client")
             ip = str(client[0] or "") if isinstance(client, (tuple, list)) and client else ""
-            notice = _cfg_live.notice_for(ip, "") if ip else None
         except Exception:
-            notice = None
-        if not notice:
+            ip = ""
+        if not ip:
             await self.app(scope, receive, send)
             return
-
-        model = str(notice.get("model") or "")
-        message = str(notice.get("message") or _cfg_live.notice_message(model))
 
         async def send_wrapper(message_obj):
             if message_obj.get("type") == "http.response.start":
                 try:
-                    headers = list(message_obj.get("headers") or [])
-                    headers.append((b"x-opencode-model-deprecated", model.encode("latin-1", "replace")))
-                    headers.append((b"x-opencode-notice", message.encode("latin-1", "replace")))
-                    headers.append(
-                        (b"warning", ('299 - "' + message.replace('"', "'") + '"').encode("latin-1", "replace"))
-                    )
-                    message_obj["headers"] = headers
+                    notice = None
+                    for candidate in (
+                        _current_requested_model.get(),
+                        _current_actual_model.get(),
+                    ):
+                        model_id = str(candidate or "").strip()
+                        if not model_id:
+                            continue
+                        notice = _cfg_live.notice_for(ip, "", model=model_id)
+                        if notice:
+                            break
+                    if notice:
+                        model = str(notice.get("model") or "")
+                        message = str(notice.get("message") or _cfg_live.notice_message(model))
+                        headers = list(message_obj.get("headers") or [])
+                        headers.append((b"x-opencode-model-deprecated", model.encode("latin-1", "replace")))
+                        headers.append((b"x-opencode-notice", message.encode("latin-1", "replace")))
+                        headers.append(
+                            (b"warning", ('299 - "' + message.replace('"', "'") + '"').encode("latin-1", "replace"))
+                        )
+                        message_obj["headers"] = headers
                 except Exception:
                     pass
             await send(message_obj)
@@ -5967,7 +5990,7 @@ app.add_middleware(
 
 # Erreurs extraites (phases 3/5/9) : upstream/breaker.py, core/keys.py,
 # core/errors.py — imports regroupés (isort), détails par phase ci-dessus.
-from core.errors import FreeRefusal, UpstreamError  # noqa: E402
+from core.errors import FreeRefusal, UpstreamError, _EmptyAfterToolDropError  # noqa: E402,F401
 from core.errors import anthropic_error as _anthropic_error  # noqa: E402
 from core.errors import classify_upstream_error as _classify_upstream_error  # noqa: E402
 from core.errors import extract_upstream_error_type as _extract_upstream_error_type  # noqa: E402
@@ -8378,13 +8401,29 @@ def _strict_official_chat_body(body, version: str | None = None, egress_ip: str 
                 False,
             )
     messages = []
+    client_system_texts: list[str] = []
     if isinstance(body.get("messages"), list):
         messages, _ = _sanitize_free_messages(body["messages"])
-    messages = [
-        copy.deepcopy(message)
-        for message in messages
-        if not (isinstance(message, dict) and message.get("role") == "system")
-    ]
+    # [026/US3] Le system client ne disparait plus : il est conserve sous
+    # le system officiel (note borne par `free.max_client_system_chars`,
+    # comme le chemin summary), jamais supprime sans trace.
+    _kept = []
+    for message in messages:
+        if isinstance(message, dict) and message.get("role") == "system":
+            content = message.get("content")
+            if isinstance(content, str) and content.strip():
+                client_system_texts.append(content)
+            elif isinstance(content, list):
+                joined = "".join(
+                    str(part.get("text") or "")
+                    for part in content
+                    if isinstance(part, dict)
+                ).strip()
+                if joined:
+                    client_system_texts.append(joined)
+            continue
+        _kept.append(copy.deepcopy(message))
+    messages = _kept
     _official_raw = payload.get("messages")
     official: list = _official_raw if isinstance(_official_raw, list) else []
     system = copy.deepcopy(payload.get("system"))
@@ -8407,14 +8446,109 @@ def _strict_official_chat_body(body, version: str | None = None, egress_ip: str 
     requested_cap = body.get("max_completion_tokens") or body.get("max_tokens")
     if isinstance(requested_cap, int) and not isinstance(requested_cap, bool) and requested_cap > 0:
         official_cap = min(requested_cap, official_cap)
+    # [026/US3] Fusion des outils : grille officielle en tete (noms exacts
+    # du gate), schemas client exacts quand le nom existe deja chez le
+    # client, extras client ensuite (plafonnes par `free.max_client_tools`).
+    # Avant ce correctif, `tools` etait remplace par ceux du payload
+    # officiel seuls : le modele ne voyait jamais les outils du client.
+    _official_defs = [
+        t for t in (payload.get("tools") or []) if isinstance(t, dict)
+    ]
+    _raw_client_tools = body.get("tools")
+    _client_tools = (
+        [t for t in _raw_client_tools if isinstance(t, dict)]
+        if isinstance(_raw_client_tools, list)
+        else []
+    )
+    _filtered_client_tools, _blocked_client_tools = _filter_free_tools(_client_tools)
+    _client_tools = (
+        [t for t in _filtered_client_tools if isinstance(t, dict)]
+        if isinstance(_filtered_client_tools, list)
+        else []
+    )
+    _wire_tools = copy.deepcopy(_official_defs)
+    _allowed_names: list[str] = []
+    _forbidden_names: list[str] = []
+    if not _client_tools:
+        # [Cas l2/c8, batterie 026] Le client ne déclare AUCUN outil : la
+        # grille officielle reste sur le fil pour le gate, mais toutes ses
+        # définitions deviennent des placeholders DO NOT CALL et la note
+        # ci-dessous interdit tout appel. Sans cela, le modèle (dont le
+        # prompt officiel décrit un harnais avec shell) appelle `shell` et
+        # le tour, une fois l'appel retiré, revient vide au client.
+        _wire_tools = _free_official_placeholder_defs(_official_defs)
+        _forbidden_names = [
+            str(_free_tool_display_name(t) or "").strip()
+            for t in _official_defs
+            if str(_free_tool_display_name(t) or "").strip()
+        ]
+    if _client_tools:
+        _client_by_exact: dict[str, dict] = {}
+        for _ct in _client_tools:
+            _exact = str(_free_tool_display_name(_ct) or "").strip()
+            if _exact:
+                _client_by_exact.setdefault(_exact, _ct)
+        _grid: list[dict] = []
+        for _off in _official_defs:
+            _off_name = str(_free_tool_display_name(_off) or "").strip()
+            _client_def = _client_by_exact.get(_off_name)
+            if _client_def is not None:
+                _grid.append(copy.deepcopy(_client_def))
+                _allowed_names.append(_off_name)
+            else:
+                _grid.append(_free_official_placeholder_defs([_off])[0])
+                _forbidden_names.append(_off_name)
+        _official_exact = {
+            str(_free_tool_display_name(t) or "").strip() for t in _official_defs
+        }
+        _extras = [
+            t
+            for t in _client_tools
+            if str(_free_tool_display_name(t) or "").strip() not in _official_exact
+        ]
+        _extras = _select_free_client_tools(_extras, _free_max_client_tools())
+        _wire_tools = _grid + [copy.deepcopy(t) for t in _extras]
+        _allowed_names += [_free_tool_display_name(t) for t in _extras]
+    _has_client_tools = bool(_client_tools)
     wire = {
         "model": model,
         "messages": ([system] if system is not None else []) + messages,
-        "tools": copy.deepcopy(payload.get("tools") or []),
+        "tools": _wire_tools,
         "stream": True,
         "stream_options": copy.deepcopy(payload.get("stream_options") or {"include_usage": True}),
         "max_completion_tokens": official_cap,
     }
+    if _has_client_tools and body.get("tool_choice") == "none":
+        # [026/US3] `"none"` reste retire de la copie free (le gate le
+        # refuse mesure) ; les autres choix client sont preserves plus bas.
+        _log("  [free] tool_choice 'none' du client retire de la copie free (gate)")
+    if _has_client_tools and "tool_choice" in body and body.get("tool_choice") != "none":
+        wire["tool_choice"] = copy.deepcopy(body.get("tool_choice"))
+    if client_system_texts:
+        # [026/US3] System client conserve sous le system officiel, borne
+        # par `free.max_client_system_chars` (defaut partage avec le
+        # summary), jamais supprime sans trace.
+        try:
+            _max_sys = _free_max_client_system_chars()
+        except Exception:
+            _max_sys = 0
+        _joined = "\n\n".join(client_system_texts)
+        if _max_sys and len(_joined) > _max_sys:
+            _joined = _joined[:_max_sys]
+        _client_msg = {"role": "system", "content": _joined}
+        _insert_at = 1 if wire["messages"] and wire["messages"][0] is system else 0
+        wire["messages"].insert(_insert_at, _client_msg)
+    if isinstance(system, dict) and isinstance(system.get("content"), str):
+        # Note finale : seuls les outils client declares sont appelables.
+        # Sans aucun outil client, `_allowed_names` est vide et la note
+        # devient « Call ONLY these client tools: (none) » (cas l2/c8).
+        wire["messages"][0] = {
+            **wire["messages"][0],
+            "content": _replace_free_tools_note(
+                str(wire["messages"][0].get("content") or ""),
+                _free_client_tools_note(_allowed_names, _forbidden_names),
+            ),
+        }
     if _effort_level:
         wire["reasoning_effort"] = _effort_level
     try:
@@ -9640,11 +9774,17 @@ class _ChatToolCallHealer:
         return base
 
     def _dropped_note_chunks(self) -> list[dict]:
-        """Texte de repli quand le tour ne contenait qu'un appel retiré."""
+        """Rendu todo quand le tour ne contenait qu'un appel retiré.
+
+        [026/T010] Jamais de note « tried to call » : si le rendu est vide,
+        aucun chunk n'est émis (appel retiré et journalisé par le helper).
+        """
         if self.emitted_indices or self.saw_content or not self.dropped_tool_names:
             return []
-        self.saw_content = True
         note = dropped_tool_call_text(*self.dropped_tool_names[0])
+        if not note:
+            return []
+        self.saw_content = True
         base: dict = {
             k: v
             for k, v in (self._template or {}).items()
@@ -9870,6 +10010,17 @@ class _ChatToolCallHealer:
         return out
 
 
+def _client_declared_no_tools(tools) -> bool:
+    """Le client a explicitement déclaré zéro outil (`tools=[]`).
+
+    Distinction clé (cas l2/c8) : ``tools=None`` = « inconnu » (l'appelant
+    n'a pas la liste ; comportement historique permissif), ``tools=[]`` =
+    « aucun outil, point final » — un nom de famille connue émis par l'amont
+    est alors prouvablement hors liste et doit être retiré.
+    """
+    return tools is not None and not tools
+
+
 def _collect_chat_completion(lines, model, tools=None) -> dict | None:
     """Reconstitue un chat.completion JSON depuis des chunks SSE OpenAI.
 
@@ -9992,6 +10143,9 @@ def _collect_chat_completion(lines, model, tools=None) -> dict | None:
             if not tool_call_supported(fn["name"], _aliases):
                 # [2026-11-14] Outil absent du client (``todowrite`` sans todo) :
                 # le client répondrait « No such tool available ».
+                # [Cas l2/c8] Client sans aucun outil déclaré (`tools=[]`) :
+                # `build_tool_alias_map([])` est faussement permissif, donc
+                # un nom de famille connue (shell/read/…) est retiré ici.
                 dropped_tools.append((fn["name"], fn["arguments"]))
                 continue
             # [2026-11-12] Nom officiel amont (``bash``) → nom déclaré par le
@@ -10016,12 +10170,24 @@ def _collect_chat_completion(lines, model, tools=None) -> dict | None:
             if not finish:
                 finish = "tool_calls"
         else:
+            # [026/US3] Appel hors liste cliente : il est ECARTE et
+            # journalise, jamais remplace par un texte substitut dans le
+            # contenu assistant. Le client recoit un finish_reason
+            # explicite (`stop`) sans tool_calls fabrique.
+            if dropped_tools:
+                _log(
+                    "  [collect] appel(s) hors liste cliente ecartes: "
+                    + ", ".join(f"{n}({a[:60]})" for n, a in dropped_tools)
+                )
             if finish == "tool_calls":
                 # Tous les appels ont été écartés : un « tool_calls » sans appel
                 # laisserait le client attendre un résultat qui n'arrivera jamais.
                 finish = "stop"
-            if dropped_tools and not message["content"]:
-                message["content"] = dropped_tool_call_text(*dropped_tools[0])
+            if dropped_tools and not message["content"] and not reasoning:
+                # [Cas l2/c8] Le tour entier était un appel natif parasite :
+                # servir un 200 vide enregistrerait un tour assistant sans
+                # contenu. Erreur explicite (502) pour forcer un retry.
+                raise _EmptyAfterToolDropError([n for n, _a in dropped_tools])
     return {
         "id": f"chatcmpl-free-{int(time.time() * 1000):x}",
         "object": "chat.completion",
@@ -16796,171 +16962,10 @@ def _mark_actual_stream(use_free: bool, body, resp) -> None:
         pass
 
 
-def _official_cli_fast_path_applies(
-    original_model: str, target: str | None, body: dict
-) -> bool:
-    """Décide si la requête peut partir par le fast path `official_cli`.
-
-    Le CLI officiel ne transporte que le dernier message utilisateur en texte
-    brut : il ne transmet ni outils, ni historique, ni paramètres de génération.
-    Une requête agentique (avec `tools`) doit donc suivre le chemin HTTP free
-    complet pour produire de vrais `tool_calls`."""
-    if not isinstance(body, dict):
-        return False
-    return (
-        str(original_model or "").strip().lower().endswith("-free")
-        and bool(target)
-        and not str(target).lower().startswith("jev-")
-        and not body.get("tools")
-    )
-
-
-async def _official_cli_free_attempt(body, free_model):
-    """[2026-12-10] Opt-in `free.official_cli` : émettre la requête free via le
-    client officiel à travers une station, pour un format réellement client.
-    Retourne un objet compatible réponse HTTP, ou None (repli voie normale)."""
-    try:
-        from free.official_cli import enabled as _enabled
-        from free.official_cli import run as _run
-    except Exception:
-        return None
-    if not _enabled():
-        return None
-    pool = _free_ip_pool
-    stations = list(getattr(pool, "_stations", None) or []) if pool is not None else []
-    if not stations:
-        return None
-    station = None
-    if pool is not None:
-        # Only a station that the model ledger marks usable can prove a 200
-        # with the official client; a 429 station makes the CLI hang until
-        # its timeout instead of answering.
-        try:
-            usable = [
-                item
-                for item in stations
-                if pool.station_usable(item, model=free_model)
-            ]
-        except Exception:
-            usable = []
-        if not usable:
-            # Right after a restart the health probes are still pending and
-            # station_usable is false even though a real 200 is recorded for
-            # this exact IP/model. Trust the ledger proof.
-            try:
-                ledger = pool._get_ledger()
-                for item in stations:
-                    ip = str(getattr(item, "current_ip", "") or "")
-                    if not ip:
-                        continue
-                    ok, _why = ledger.usable(ip, free_model)
-                    if ok:
-                        usable.append(item)
-            except Exception:
-                pass
-        if usable:
-            station = usable[0]
-    if station is None:
-        _log("  [official-cli] aucune station usable pour ce modèle — pas d'essai")
-        return None
-    text = ""
-    try:
-        msgs = list((body or {}).get("messages") or [])
-        for msg in reversed(msgs):
-            if isinstance(msg, dict) and msg.get("role") == "user":
-                c = msg.get("content")
-                text = c if isinstance(c, str) else ""
-                break
-        if not isinstance(body, dict) or body.get("input"):
-            text = text or ""
-    except Exception:
-        text = ""
-    if not text:
-        return None
-    station_id = max(1, int(getattr(station, "_station", 0) or 1))
-    # The official client was proven through the station's HTTP proxy
-    # (8887+n), not its SOCKS port.
-    proxy_port = 8887 + station_id
-    code, out = _run(
-        text,
-        str(free_model),
-        proxy_port,
-        timeout_s=35.0,
-        station=station_id,
-    )
-    if code != 0 or not out.strip():
-        _log(f"  [official-cli] echec rc={code} — repli voie normale")
-        return None
-    class _CliResponse:
-        status_code = 200
-        headers = {"content-type": "application/json"}
-        def __init__(self, text_out, model_out=""):
-            self._t = text_out
-            self._model = str(model_out or "")
-        @property
-        def text(self):
-            return self._t
-        def json(self):
-            import time as _time
-
-            return {
-                "id": "chatcmpl-official-cli",
-                "object": "chat.completion",
-                "created": int(_time.time()),
-                "model": self._model,
-                "choices": [
-                    {
-                        "index": 0,
-                        "message": {"role": "assistant", "content": self._t},
-                        "finish_reason": "stop",
-                    }
-                ],
-                "usage": {
-                    "prompt_tokens": 0,
-                    "completion_tokens": 0,
-                    "total_tokens": 0,
-                },
-            }
-        async def aclose(self):
-            return None
-        async def aiter_bytes(self):
-            import json as _json
-            import time as _time
-
-            payload = {
-                "id": "chatcmpl-official-cli",
-                "object": "chat.completion.chunk",
-                "created": int(_time.time()),
-                "model": self._model,
-                "choices": [
-                    {
-                        "index": 0,
-                        "delta": {"role": "assistant", "content": self._t},
-                        "finish_reason": None,
-                    }
-                ],
-            }
-            yield ("data: " + _json.dumps(payload) + "\n\n").encode("utf-8")
-            stop_payload = {
-                "id": "chatcmpl-official-cli",
-                "object": "chat.completion.chunk",
-                "created": int(_time.time()),
-                "model": self._model,
-                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-            }
-            yield ("data: " + _json.dumps(stop_payload) + "\n\n").encode("utf-8")
-            yield b"data: [DONE]\n\n"
-    clean_lines = [
-        line
-        for line in out.strip().splitlines()
-        if not line.lstrip().startswith(">") and "build ·" not in line
-    ]
-    import re as _re
-
-    clean_out = _re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(clean_lines)).strip()
-    clean_out = clean_out or _re.sub(r"\x1b\[[0-9;]*m", "", out).strip()
-    _log(f"  [official-cli] reponse emise par le client officiel (station {station_id})")
-    return _CliResponse(clean_out, free_model), str(getattr(station, "current_ip", "") or "")
+# [026/US1] Le CLI officiel ne sert plus les handlers API : il ne transporte
+# que le dernier message utilisateur, ignore historique/parametres/outils et
+# execute ses propres outils shell sur l'hote. Les sondes internes
+# appellent ``free.official_cli.run()`` directement en code.
 
 
 async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=None, req_id=None, is_compaction="auto"):
@@ -17371,7 +17376,6 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
         station_first = _free_exception_fallback_mode() == "station-first"
         # [free_parallel hedge] N-wide race, first wins, winner-only compta, streaming OFF
         resp = resp_headers = None
-        _cli_tried = False
         _hedge_cands = []
         try:
             if (
@@ -17657,43 +17661,6 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                     except Exception:
                         _last_body = ""
                     _last_tunnel_exc = None
-                    # [official-cli 2026-12-12] The reconstructed request is
-                    # refused (429) on IPs where the real official client
-                    # still answers 200: the upstream rate-limits the request
-                    # identity, not the egress IP. Try the opt-in official
-                    # client once, with its real format/session, before the
-                    # normal rotation/fallback path.
-                    # Même limite que le fast path : le CLI ne transporte pas
-                    # les outils, donc une requête agentique ne doit pas
-                    # dégrader un 429 en réponse texte sans tool_calls.
-                    if (
-                        not _cli_tried
-                        and protocol == "openai"
-                        and not str(free_model).startswith("jev-")
-                        and not (
-                            free_body.get("tools")
-                            if isinstance(free_body, dict)
-                            else None
-                        )
-                    ):
-                        _cli_tried = True
-                        try:
-                            _cli_result = await _official_cli_free_attempt(
-                                free_body, free_model
-                            )
-                        except Exception:
-                            _cli_result = None
-                        if _cli_result is not None:
-                            _cli_resp, _cli_ip = _cli_result
-                            _log(
-                                "  [official-cli] 429 contourné via le client officiel"
-                            )
-                            return (
-                                _cli_resp,
-                                None,
-                                free_model,
-                                (_cli_ip or free_ip),
-                            )
                     # 429 sur la première station : ne pas brûler tout le
                     # budget sur les autres stations du même provider alors
                     # que WARP/proxys peuvent servir CE modèle. La boucle
@@ -17818,6 +17785,12 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                         pass
                     continue
                 break  # 200, final-429 or other status → shared handling below
+            except _EmptyAfterToolDropError:
+                # [Cas l2/c8] Contribution amont valide mais tour vide après
+                # retrait : ce n'est pas un tunnel mort. Ne pas bad-mark la
+                # station ni épuiser le budget d'essais sur les autres IP —
+                # échouer explicitement (502) au client.
+                raise
             except Exception as e:
                 # [P0 2026-11-10] Admission fail-closed : ne jamais la traiter
                 # comme un tunnel mort (elle n'a envoyé AUCUNE requête).
@@ -20870,10 +20843,11 @@ async def _finalize_and_close_stream(
             f"  [stream-oai] WARNING: thinking requested (type={thinking_type}, effort={effort}) but upstream returned no reasoning_content"
         )
     # [2026-11-14] Le tour ne contenait que des appels retirés (outil absent du
-    # client) : un message sans bloc serait traité comme une panne. On rend la
-    # liste de tâches en texte, ou une note explicite.
-    if not open_blocks and dropped_tools:
-        _note = dropped_tool_call_text(*dropped_tools[0])
+    # client) : on rend la liste de tâches en texte si elle existe.
+    # [026/T010] Jamais de note « tried to call » : rendu vide ⇒ aucun bloc.
+    _dropped_note = dropped_tool_call_text(*dropped_tools[0]) if dropped_tools and not open_blocks else ""
+    if _dropped_note:
+        _note = _dropped_note
         yield _sse(
             "content_block_start",
             {
@@ -27453,11 +27427,22 @@ def _model_capabilities(model_id: str, cfg: dict, entry: dict | None) -> dict:
     # Anthropic Messages et Responses natifs savent porter context_management
     # (le proxy le relaie + ajoute le beta compact) ; Chat/Gemini non.
     _native_ctx = _proto == "anthropic" or "/responses" in _ep
+    # [026/FR-010] Capacité `tools` déclarée = comportement réel : outil
+    # transmis ou refus explicite, jamais de texte substitut. Source unique :
+    # `toolcall` des capabilities internes (famille/config). Jev/SystemOne
+    # (décision-only) restent à False.
+    try:
+        _tools_supported = bool(
+            (_cfg_settings.get_model_capabilities(model_id, cfg) or {}).get("toolcall")
+        )
+    except Exception:
+        _tools_supported = False
     cap = {
         "batch": {"supported": False},
         "citations": {"supported": False},
         "code_execution": {"supported": False},
         "context_management": {"supported": bool(_native_ctx)},
+        "tools": {"supported": _tools_supported},
         "effort": _effort_capability(model_id),
         "image_input": {"supported": "image" in inputs},
         "pdf_input": {"supported": "pdf" in inputs},
@@ -27788,13 +27773,8 @@ async def list_models(
         "counts": counts,
         "cache": _response_cache.stats(),
     }
-    try:
-        client_ip = _get_client_ip(request) if request is not None else ""
-        notice = _cfg_live.notice_for(client_ip, "") if client_ip else None
-        if notice:
-            payload["notice"] = notice
-    except Exception:
-        pass
+    # [026/US2] Aucun modele demande sur /v1/models : pas de notice cliente
+    # par IP (la synthese operateur reste sur l'endpoint dashboard).
     return payload
 
 
@@ -27832,39 +27812,6 @@ async def chat_completions(request: Request):
 
     original_model = body.get("model", "")
     _mark_requested_model(original_model)
-    # [official-cli 2026-12-12] Fast path for free chat models. The
-    # reconstructed HTTP request is refused with 429 on IPs where the real
-    # official client answers 200 (identity rate-limit, not IP quota). Emit
-    # the request through the opt-in official client and return directly,
-    # before the multi-station HTTP path.
-    try:
-        from free.official_cli import enabled as _oc_enabled
-    except Exception:
-        _oc_enabled = None  # type: ignore[assignment]
-    if _oc_enabled is not None and _oc_enabled():
-        _oc_original = str(original_model or "").strip()
-        _oc_target = None
-        try:
-            _oc_target = _resolve_free_model(_oc_original)
-        except Exception:
-            _oc_target = None
-        # Le CLI ne transporte que le dernier message texte : une requête à
-        # outils doit suivre le chemin HTTP free complet pour garder tool_calls.
-        if _official_cli_fast_path_applies(_oc_original, _oc_target, body):
-            try:
-                _oc_result = await _official_cli_free_attempt(body, _oc_target)
-            except Exception:
-                _oc_result = None
-            if _oc_result is not None:
-                _oc_resp, _oc_ip = _oc_result
-                _oc_headers = {"X-Free-IP": str(_oc_ip or "")}
-                if bool(body.get("stream")):
-                    return StreamingResponse(
-                        _oc_resp.aiter_bytes(),
-                        media_type="text/event-stream",
-                        headers=_oc_headers,
-                    )
-                return JSONResponse(_oc_resp.json(), headers=_oc_headers)
     tool_names = _extract_tool_names(body)
     request_body = body  # Capture original request before mutation
     _install_client_tool_schemas(body)
@@ -31101,6 +31048,8 @@ async def _systemone_free_via_pool(endpoint: str, body: dict, headers: dict, for
                         station=attempt,
                         endpoint=endpoint,
                     )
+            except _EmptyAfterToolDropError:
+                raise  # [Cas l2/c8] tour vide après retrait : échec explicite, pas de retry station
             except Exception as e:
                 if _is_model_slot_timeout(e):
                     _log(
@@ -33656,8 +33605,13 @@ async def responses(request: Request):
                     _full_item = {**_item, "arguments": _args}
                     yield _ev(_em.output_item_done(_full_item, _oix))
                     _out.append(_full_item)
-                if _dropped_tool_names and not _out and not _failed_msg:
-                    _note = dropped_tool_call_text(*_dropped_tool_names[0])
+                _drop_note = (
+                    dropped_tool_call_text(*_dropped_tool_names[0])
+                    if _dropped_tool_names and not _out and not _failed_msg
+                    else ""
+                )
+                if _drop_note:
+                    _note = _drop_note
                     _drop_id = _fast_id("msg")
                     _drop_idx = len(_out)
                     yield _ev(

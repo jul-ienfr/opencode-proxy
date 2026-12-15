@@ -1061,7 +1061,7 @@ retry_until_success:
   keepalive_interval_s: 10.0
   buffer_max_bytes: 10485760
 free:
-  official_cli: true
+  official_cli: false
   station_identity: true
   workspace_path_masking: false
   cooldown_cap_s: 1200

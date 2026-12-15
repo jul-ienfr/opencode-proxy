@@ -2033,11 +2033,13 @@ def _load_live_models_persisted() -> None:
         return
     try:
         _live_models.load_persisted(
-            # Les notices sont volontairement reconstruites au démarrage :
-            # un client qui a utilisé un modèle déprécié doit être prévenu
-            # même si le proxy a redémarré entre-temps. Le pop-up dashboard,
-            # lui, est dédupliqué par `available_ids`.
-            announced=None,
+            # [026/T012] `announced` est restauré : sans cela, un modèle déjà
+            # absent avant le redémarrage (ex. seaglass-alpha-free, retiré de
+            # l'amont) recréait sa notice à chaque démarrage et polluait les
+            # clients en continu. Les notices elles-mêmes ne sont pas
+            # persistées : un retrait réellement observé après le baseline
+            # du processus notifie toujours.
+            announced=data.get("announced") or None,
             events=data.get("events") or [],
             revision=int(data.get("revision") or 0),
             available_ids=(data.get("available_ids") if "available_ids" in data else None),
