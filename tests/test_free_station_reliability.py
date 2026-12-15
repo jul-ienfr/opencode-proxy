@@ -110,12 +110,13 @@ def test_strict_health_rejects_auth_failed_and_stale_egress():
     assert pool.station_usable(st1) is False
     assert pool.model_usable("m", st1)[0] is False
     st1._auth_failed = False
-    # Fenetre stale effective = max(180, cfg 60) = 180 s (pool). Sur un
-    # runner frais, monotonic() < 600 donnerait une valeur NEGATIVE :
-    # last_ok <= 0 desactive le controle stale (station_contract ignore
-    # les preuves <= 0). On vise donc une preuve bien dans le passe
-    # relatif a l'horloge courante, jamais negative.
-    st1._last_effective_ok_at = max(1.0, time.monotonic() - 600.0)
+    # Fenetre stale effective = max(180, cfg 60) = 180 s (pool). Il faut une
+    # preuve POSITIVE mais vieille de plus de 180 s : sur un runner frais
+    # (monotonic() petit), `max(1.0, now - 600)` file a 1.0 et l'age reel
+    # (now - 1.0) peut rester sous le seuil. On prend donc la preuve a
+    # mi-chemin du passe relatif, bornee a >= 0.5 s : toujours > 0 (le
+    # contrat ignore les preuves <= 0) et toujours stale quel que soit now.
+    st1._last_effective_ok_at = max(0.5, time.monotonic() * 0.5)
     # Le contrat prend aussi health.last_ok_at en compte (preuve watchdog) :
     # sur un pool neuf il vaut 0.0, donc stale doit rejeter. Si un etat
     # restaure a laisse une preuve recente, on la neutralise explicitement.
