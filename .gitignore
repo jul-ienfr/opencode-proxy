@@ -181,6 +181,7 @@ static/*.br
 # worktrees d'agents d'audit (jetables, mais lintes par ruff s'ils sont visibles)
 .trou*-wt/
 tmp_p1b_*/
+tmp_p1b_apply.patch
 tmp_p1c_wt/
 tmp_gluetun_remote/
 _dbg_plugin.py
