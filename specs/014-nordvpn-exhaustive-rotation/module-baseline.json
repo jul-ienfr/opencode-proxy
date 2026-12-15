@@ -633,7 +633,7 @@
     "upstream/station_faults.py": 131,
     "vpn/__init__.py": 37,
     "vpn/auth.py": 120,
-    "vpn/manager.py": 11605,
+    "vpn/manager.py": 11607,
     "vpn_manager.py": 118,
     "wstest.py": 7
   },
