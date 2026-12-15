@@ -47,9 +47,11 @@ def test_api_handlers_call_official_cli_only_without_tools():
 
 
 def test_config_official_cli_enabled():
+    from pathlib import Path
+
     import yaml
 
-    cfg = yaml.safe_load(open(oc.__file__.rsplit("\\", 1)[0] + "\\config.yaml", encoding="utf-8"))
+    cfg = yaml.safe_load((Path(oc.__file__).resolve().parent / "config.yaml").open(encoding="utf-8"))
     assert (cfg.get("free") or {}).get("official_cli") is True
 
 
