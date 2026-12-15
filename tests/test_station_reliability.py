@@ -10,7 +10,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from free.best_ip import BestIpSelector
-from free.ip_quota import ACTIVE, BAD, DRAINING, EXHAUSTED, IpQuotaRegistry, QuotaProfile
+from free.ip_quota import BAD, DRAINING, EXHAUSTED, IpQuotaRegistry, QuotaProfile
 from free.repair import (
     AUTH_GLOBAL,
     AUTH_THROTTLE,
@@ -177,7 +177,12 @@ def test_apply_profile_refreshes_existing_leases_and_restore_uses_current_profil
     assert reg2.lease_for("m", _station(ip="6.6.6.6"), now=12.0).quota_estimate == 500
 
 
-def test_lease_bad_429_without_success_is_blacklisted_then_recovers_after_ttl():
+def test_lease_bad_429_without_success_is_blacklisted_until_provider_deadline():
+    """[2026-12-13 — contrat provider] Un 429 sans succès passe le lease
+    BAD immédiatement ; il ne redevient candidate qu'à l'échéance de
+    réutilisation donnée par le provider (``reset_at_monotonic``), jamais
+    sur un TTL local (``bad_ip_ttl_s``).
+    """
     profile = QuotaProfile.from_config(
         {
             "quota_per_ip_by_model": {"m": 20},
@@ -187,16 +192,16 @@ def test_lease_bad_429_without_success_is_blacklisted_then_recovers_after_ttl():
     reg = IpQuotaRegistry(profile)
     st = _station(ip="1.1.1.1")
     reg.note_request("m", st, now=10.0)
-    # Un premier 429 sans succès n'est qu'un blocage court : la preuve de
-    # mauvaise IP demande deux refus sans aucun succès.
-    assert reg.note_429("m", st, now=11.0) == ACTIVE
+    # Échéance provider à t=111 (100 s après le 429 à t=11).
+    assert (
+        reg.note_429("m", st, now=11.0, reset_at_monotonic=111.0) == BAD
+    )
     ok, reason = reg.model_usable("m", st, now=12.0)
-    assert ok is False and reason == "quota-blocked"
-    assert reg.note_429("m", st, now=12.0) == BAD
-    ok, reason = reg.model_usable("m", st, now=13.0)
     assert ok is False and reason == "bad-ip"
-    # TTL expiré : redevient qualifiée, mais pas active sans preuve.
-    ok, reason = reg.model_usable("m", st, now=12.0 + profile.bad_ip_ttl_s + 1.0)
+    ok, reason = reg.model_usable("m", st, now=110.9)
+    assert ok is False and reason == "bad-ip"
+    # Échéance provider atteinte : redevient qualifiée, pas active sans preuve.
+    ok, reason = reg.model_usable("m", st, now=111.0)
     assert ok is True and reason is None
 
 
@@ -218,6 +223,34 @@ def test_lease_429_after_success_is_quota_not_bad_ip():
     ok, reason = reg.model_usable("m", st, now=31.0)
     assert ok is False
     assert reason in ("quota-blocked", "draining", "reserve", "exhausted")
+
+
+def test_lease_provider_deadline_holds_until_due_then_new_200_lifts():
+    """[2026-12-13 — contrat provider] Le lease reste ``quota-blocked``
+    jusqu'à l'échéance provider enregistrée ; un 200 ANTÉRIEUR au 429 ne
+    la lève pas. Seul un nouveau 200 postérieur au 429 libère le lease
+    avant l'échéance (preuve réelle, pas minuteur).
+    """
+    profile = QuotaProfile.from_config(
+        {
+            "quota_per_ip_by_model": {"m": 200},
+            "ip_quota": {"quota_reserve_pct": 10, "rotation_threshold_pct": 20},
+        }
+    )
+    reg = IpQuotaRegistry(profile)
+    st = _station(ip="3.3.3.3")
+    reg.note_success("m", st, now=100.0)
+    # Échéance provider à t=410 (300 s après le 429 à t=110).
+    reg.note_429("m", st, now=110.0, reset_at_monotonic=410.0)
+    ok, reason = reg.model_usable("m", st, now=115.0)
+    assert ok is False and reason == "quota-blocked"
+    # Le 200 de t=100 (antérieur) ne lève rien : toujours bloqué à t=409.
+    ok, reason = reg.model_usable("m", st, now=409.0)
+    assert ok is False and reason == "quota-blocked"
+    # Nouveau 200 après le 429 : preuve réelle, le blocage tombe.
+    reg.note_success("m", st, now=120.0)
+    ok, reason = reg.model_usable("m", st, now=121.0)
+    assert ok is True and reason is None
 
 
 def test_selector_prefers_headroom_over_raw_latency():

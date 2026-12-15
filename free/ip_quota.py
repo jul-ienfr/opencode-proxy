@@ -220,26 +220,40 @@ class IpQuotaLease:
         *,
         profile: QuotaProfile,
         status: int | None = 429,
+        reset_at_monotonic: float | None = None,
     ) -> str:
+        """Enregistre un 429 sur ce lease.
+
+        [2026-12-13 — contrat provider] ``reset_at_monotonic`` est la date/
+        heure de réutilisation **donnée par le provider** (Retry-After
+        explicite, sinon reset journalier), convertie par l'appelant sur
+        l'horloge monotone de ce lease (le ledger wall-clock reste la
+        source persistée). Quand elle est fournie, ``blocked_until`` vaut
+        exactement cette échéance : aucun TTL inventé (``bad_ip_ttl_s`` /
+        ``quota_ip_block_s``) ne raccourcit ni ne remplace le blocage.
+        Sans échéance provider connue, le lease passe seulement non
+        sélectionnable (``BAD`` si aucun succès) sans minuteur local —
+        l'absence d'échéance n'invente pas une date.
+        """
         ts = _now(now)
         self.error_count += 1
         self.recent_429 += 1
         self.last_429_at = ts
         if int(status or 0) != 429:
             return self.state
+        if reset_at_monotonic is not None:
+            try:
+                self.blocked_until = max(
+                    float(self.blocked_until), float(reset_at_monotonic)
+                )
+            except (TypeError, ValueError):
+                pass
         if self.success_count <= 0:
-            # 429 sans aucun succès : un seul refus ne prouve pas une
-            # mauvaise IP (rafale, lease neuf après redémarrage, quota
-            # transitoire). Blocage court d'abord ; la quarantaine longue
-            # n'arrive qu'après ``bad_ip_min_429`` refus sans succès.
-            if self.recent_429 < max(1, int(profile.bad_ip_min_429)):
-                self.blocked_until = max(self.blocked_until, ts + profile.quota_ip_block_s)
-                self.state = ACTIVE
-                return self.state
+            # 429 sans aucun succès : l'IP est écartée de la sélection dès
+            # maintenant (BAD) ; sa réutilisation ne redevient possible
+            # qu'à l'échéance provider ci-dessus (ou après un vrai 200).
             self.state = BAD
-            self.blocked_until = max(self.blocked_until, ts + profile.bad_ip_ttl_s)
             return self.state
-        self.blocked_until = max(self.blocked_until, ts + profile.quota_ip_block_s)
         if self.headroom <= 0:
             self.state = EXHAUSTED
         elif self.headroom <= profile.rotation_headroom_for(self.model):
@@ -352,11 +366,17 @@ class IpQuotaRegistry:
         ip: str | None = None,
         now: float | None = None,
         status: int | None = 429,
+        reset_at_monotonic: float | None = None,
     ) -> str:
         item = self.lease_for(model, station, ip=ip, now=now)
         if item is None:
             return BAD
-        return item.note_429(now, profile=self.profile, status=status)
+        return item.note_429(
+            now,
+            profile=self.profile,
+            status=status,
+            reset_at_monotonic=reset_at_monotonic,
+        )
 
     def note_result(
         self,
@@ -366,12 +386,20 @@ class IpQuotaRegistry:
         *,
         ip: str | None = None,
         now: float | None = None,
+        reset_at_monotonic: float | None = None,
     ) -> None:
         code = int(status or 0)
         if 200 <= code < 300:
             self.note_success(model, station, ip=ip, now=now)
         elif code == 429:
-            self.note_429(model, station, ip=ip, now=now, status=code)
+            self.note_429(
+                model,
+                station,
+                ip=ip,
+                now=now,
+                status=code,
+                reset_at_monotonic=reset_at_monotonic,
+            )
 
     def headroom(self, model: str | None, station: Any, *, ip: str | None = None, now: float | None = None) -> int:
         item = self.lease_for(model, station, ip=ip, now=now)
@@ -398,6 +426,11 @@ class IpQuotaRegistry:
         if item.state == BAD:
             return False, "bad-ip"
         if item.blocked_until > ts:
+            # [2026-12-13 — contrat provider] ``blocked_until`` est
+            # l'échéance de réutilisation donnée par le provider : elle
+            # ne se lève pas sur un 200 ANTÉRIEUR au 429. Seul un 200
+            # réel postérieur au 429 (``note_success`` remet
+            # ``blocked_until`` à 0) libère le lease avant l'échéance.
             return False, "quota-blocked"
         if item.state == WARMING:
             return False, "warming"
