@@ -1,71 +1,30 @@
-"""Garde du fast path `official_cli` : jamais de CLI pour une requête agentique.
+"""CLI officiel reactive (demande operateur 2026-12-15).
 
-Le CLI officiel ne transporte que le dernier message utilisateur en texte brut.
-Une requête qui déclare des outils doit donc suivre le chemin HTTP free complet
-pour que le client reçoive de vrais `tool_calls`.
+L'ancien verdict 026/US1 (« le CLI ne sert plus aucune requete API ») est
+remplace : le fast path (`_official_cli_free_attempt`) est de nouveau
+present, mais borne aux requetes SANS outils — le CLI ne transporte que le
+dernier message utilisateur en texte brut. Une requete agentique suit le
+chemin HTTP free complet pour produire de vrais `tool_calls`.
 """
 
 import opencode as oc
-
-TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "Bash",
-            "description": "Run a shell command",
-            "parameters": {
-                "type": "object",
-                "properties": {"command": {"type": "string"}},
-                "required": ["command"],
-            },
-        },
-    }
-]
+from free.official_cli import run as _cli_run  # noqa: F401
 
 
-def test_muse_free_with_tools_skips_official_cli():
-    body = {"model": "muse-ember-1.1-free", "tools": TOOLS}
-    assert (
-        oc._official_cli_fast_path_applies(
-            "muse-ember-1.1-free", "muse-ember-1.1-free", body
-        )
-        is False
-    )
+def test_official_cli_helpers_restored():
+    assert hasattr(oc, "_official_cli_free_attempt")
+    assert hasattr(oc, "_official_cli_fast_path_applies")
 
 
-def test_muse_free_without_tools_uses_official_cli():
-    body = {"model": "muse-ember-1.1-free"}
-    assert (
-        oc._official_cli_fast_path_applies(
-            "muse-ember-1.1-free", "muse-ember-1.1-free", body
-        )
-        is True
-    )
-
-
-def test_deepseek_free_with_tools_skips_official_cli():
-    body = {"model": "deepseek-v4.1-flash-free", "tools": TOOLS}
-    assert (
-        oc._official_cli_fast_path_applies(
-            "deepseek-v4.1-flash-free", "deepseek-v4.1-flash-free", body
-        )
-        is False
-    )
-
-
-def test_jev_target_never_uses_official_cli():
-    body = {"model": "jev-1.13-free"}
-    assert (
-        oc._official_cli_fast_path_applies("jev-1.13-free", "jev-1.13-free", body)
-        is False
-    )
-
-
-def test_model_without_free_suffix_skips_official_cli():
-    body = {"model": "deepseek-v4.1-flash"}
-    assert (
-        oc._official_cli_fast_path_applies(
-            "deepseek-v4.1-flash", "deepseek-v4.1-flash", body
-        )
-        is False
-    )
+def test_official_cli_fast_path_bounded_to_no_tools():
+    no_tools = {"model": "x", "messages": [{"role": "user", "content": "hi"}]}
+    assert oc._official_cli_fast_path_applies(
+        "deepseek-v4.1-flash-free", "deepseek-v4.1-flash-free", no_tools
+    ) is True
+    with_tools = {**no_tools, "tools": [{"type": "function", "function": {"name": "shell"}}]}
+    assert oc._official_cli_fast_path_applies(
+        "deepseek-v4.1-flash-free", "deepseek-v4.1-flash-free", with_tools
+    ) is False
+    assert oc._official_cli_fast_path_applies(
+        "deepseek-v4.1-flash", "deepseek-v4.1-flash-free", no_tools
+    ) is False

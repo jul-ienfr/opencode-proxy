@@ -1,12 +1,15 @@
-"""Option « requêtes via le client officiel » (opt-in).
+"""Sonde interne via le binaire officiel OpenCode.
 
-Quand `free.official_cli` (config.yaml) ou FREE_OFFICIAL_CLI=on est actif,
-les requêtes de la jambe free peuvent être émises par le binaire officiel
-OpenCode (celui du dépôt, _research/oc-*/bin/opencode.exe) au lieu de notre
-reconstruction HTTP. C'est le seul moyen d'avoir un format *réellement*
-client, TLS et en-têtes compris — et de trancher la question du 429.
+[2026-12-15, demande operateur] Le CLI officiel est reactive : le fast path
+API (`_official_cli_free_attempt`, borne aux requetes sans outils) et le
+contournement 429 l'utilisent de nouveau. Le CLI ne transporte que le
+dernier message utilisateur ; une requete agentique (avec `tools`) suit le
+chemin HTTP free complet. ``run()`` est aussi utilise par les sondes
+internes qui l'appellent directement en code, avec le format *reellement*
+client du binaire du depot (_research/oc-*/bin/opencode.exe).
 
-Aucune requête n'est envoyée si l'option est inactive (défaut).
+`enabled()` groupe le flag `free.official_cli` (defaut `False` dans le code,
+`true` dans config.yaml deploye).
 """
 
 from __future__ import annotations

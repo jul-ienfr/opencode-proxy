@@ -547,22 +547,24 @@ class ChatSseToAnthropicState:
         events.extend(self._flush_deferred_events())
 
         # [2026-11-14] Tous les appels ont été retirés (outil absent du client)
-        # et rien d'autre n'a été produit : un message vide serait traité comme
-        # une panne. On restitue les todos en texte, ou une note explicite.
+        # et rien d'autre n'a été produit : on restitue les todos en texte.
+        # [026/T010] Jamais de note « tried to call » : si le rendu est vide on
+        # n'ouvre aucun bloc (le tour se termine en end_turn vide, journalisé).
         if not self.open_blocks and self.dropped_tool_names:
             _note = dropped_tool_call_text(*self.dropped_tool_names[0])
-            _block_idx, _opened = self._open_block({"type": "text", "text": ""})
-            events.extend(_opened)
-            events.append(
-                _sse(
-                    "content_block_delta",
-                    {
-                        "type": "content_block_delta",
-                        "index": _block_idx,
-                        "delta": {"type": "text_delta", "text": _note},
-                    },
+            if _note:
+                _block_idx, _opened = self._open_block({"type": "text", "text": ""})
+                events.extend(_opened)
+                events.append(
+                    _sse(
+                        "content_block_delta",
+                        {
+                            "type": "content_block_delta",
+                            "index": _block_idx,
+                            "delta": {"type": "text_delta", "text": _note},
+                        },
+                    )
                 )
-            )
 
         # opencode.py:8618-8632 — clôture des blocs ouverts, dans l'ordre.
         # Parité chemin natif : le bloc thinking reçoit sa `signature_delta`

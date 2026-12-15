@@ -27,6 +27,11 @@ def filter_tools(tools, client_names=None):
 
     Sans liste de noms client, on ne filtre pas : retirer des outils qu'on ne
     sait pas déclarés casserait un client dont la grille n'a pas été lue.
+
+    [026/US3] Un outil déclare par le client (nom exact present dans
+    `client_names`) est toujours expose, meme hors grille gate : sinon les
+    extras clients fusionnes dans le corps strict seraient retires ici
+    avant l'envoi et le modele ne les verrait jamais (defauts t1/t2/t3).
     """
     if not isinstance(tools, list):
         return tools
@@ -34,4 +39,8 @@ def filter_tools(tools, client_names=None):
     if not names:
         return tools
     allowed = exposed_names(names)
-    return [t for t in tools if not _tool_name(t) or _tool_name(t) in allowed]
+    return [
+        t
+        for t in tools
+        if not _tool_name(t) or _tool_name(t) in allowed or _tool_name(t) in names
+    ]

@@ -28,9 +28,12 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 import sys
 from urllib.parse import quote_plus
+
+logger = logging.getLogger(__name__)
 
 _FAMILY_MEMBERS = {
     "shell": {
@@ -231,9 +234,16 @@ def declared_tool_names(tools) -> list[str]:
 
 
 def build_tool_alias_map(tools) -> dict:
-    """Indexe les outils client pour remapper un appel amont sans ambiguïté."""
+    """Indexe les outils client pour remapper un appel amont sans ambiguïté.
+
+    [Cas l2/c8] ``tools=[]`` explicite (client sans aucun outil) retourne une
+    carte vide marquée ``{"empty": True}`` — distincte de ``{}`` inconnu —
+    pour que ``tool_call_supported`` retire les noms de famille connue.
+    """
     names = declared_tool_names(tools)
     if not names:
+        if isinstance(tools, list):
+            return {"empty": True, "exact": set()}
         return {}
     by_name = {}
     for tool in tools or []:
@@ -396,6 +406,11 @@ def tool_call_supported(name: str, aliases: dict | None) -> bool:
     raw = str(name or "").strip()
     if not raw or not aliases:
         return True
+    if aliases.get("empty"):
+        # Carte explicitement vide (``tools=[]``, client sans aucun outil) :
+        # un nom de famille connue est prouvablement hors liste (cas l2/c8).
+        # Un nom hors vocabulaire reste relayé (absence non prouvable).
+        return raw.lower() not in _FAMILY_OF
     if raw.lower() not in _FAMILY_OF:
         return True
     target = tool_call_target(raw, aliases)
@@ -443,22 +458,24 @@ def _todo_lines(arguments) -> list[str]:
 
 
 def dropped_tool_call_text(name: str, arguments=None) -> str:
-    """Texte de repli quand un appel vise un outil absent du client.
+    """Rendu texte d'un appel retiré (famille todo uniquement, sinon vide).
 
-    Un appel supprimé sans texte laisserait un tour assistant vide (certains
-    clients le traitent comme une erreur ou relancent la requête). Pour
-    ``todowrite`` on restitue la liste de tâches — c'est exactement ce que
-    l'outil aurait affiché — sinon une note courte et explicite.
+    [026/T010] Le texte substitut « (the assistant tried to call … was
+    skipped.) » ne doit plus apparaître dans une réponse servie (INV-5) :
+    un appel hors liste cliente est retiré et journalisé, jamais converti
+    en note assistant. Seul le rendu de la liste de tâches (famille todo)
+    subsiste — c'est exactement ce que l'outil aurait affiché, pas une note.
     """
     raw = str(name or "").strip() or "unknown"
+    logger.warning(
+        "tool_aliases: dropped unsupported tool call %r (client does not provide it)",
+        raw,
+    )
     if _FAMILY_OF.get(raw.lower()) == "todo":
         lines = _todo_lines(arguments)
         if lines:
             return "**Plan**\n" + "\n".join(lines)
-    return (
-        f"(the assistant tried to call `{raw}`, which this client does not "
-        "provide; the call was skipped.)"
-    )
+    return ""
 
 
 def _parse_object(arguments) -> tuple[dict | None, bool]:
@@ -1031,7 +1048,10 @@ def adapt_chat_completion(
             if choice.get("finish_reason") in ("tool_calls", "function_call"):
                 choice["finish_reason"] = "stop"
             if not _content_has_text(msg.get("content")):
-                msg["content"] = dropped_tool_call_text(*dropped[0])
+                # [026/T010] Rendu todo uniquement ; sinon "" (jamais de note).
+                _rendered = dropped_tool_call_text(*dropped[0])
+                if _rendered:
+                    msg["content"] = _rendered
     out = resp.get("output")
     if isinstance(out, list):
         kept_items = []
@@ -1045,7 +1065,9 @@ def adapt_chat_completion(
             kept_items.append(item)
         if len(kept_items) != len(out):
             resp["output"] = kept_items
-            if not _responses_output_has_text(kept_items):
+            # [026/T010] Rendu todo uniquement ; sinon aucun item fabriqué.
+            _rendered = dropped_tool_call_text(*dropped[0]) if dropped else ""
+            if _rendered and not _responses_output_has_text(kept_items):
                 resp["output"].append(
                     {
                         "id": "msg_dropped_tool",
@@ -1054,7 +1076,7 @@ def adapt_chat_completion(
                         "content": [
                             {
                                 "type": "output_text",
-                                "text": dropped_tool_call_text(*dropped[0]),
+                                "text": _rendered,
                             }
                         ],
                     }

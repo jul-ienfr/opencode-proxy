@@ -43,6 +43,23 @@ class UpstreamError(Exception):
         self.original = original
 
 
+# [026/T010 suite] Tour amont valide mais vide après retrait d'appels hors
+# liste cliente (cas l2/c8). Sous-classe d'UpstreamError (502) pour que les
+# handlers existants la rendent telle quelle, sans repli paid silencieux.
+class _EmptyAfterToolDropError(UpstreamError):
+    status_code = 502
+
+    def __init__(self, dropped_names, message: str | None = None):
+        self.dropped_names = list(dropped_names or ())
+        names = ", ".join(str(n) for n in self.dropped_names) or "unknown"
+        super().__init__(
+            message
+            or f"Upstream produced only tool calls this client cannot execute ({names}); "
+            "the turn was empty after dropping them.",
+            status_code=502,
+        )
+
+
 class FreeRefusal(Exception):
     """[PLAN_CORRECTION_FAUX_429 Lot A] Refus free véridique (remplace le faux 429).
 

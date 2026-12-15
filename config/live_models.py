@@ -131,6 +131,11 @@ def load_persisted(
     sont persistés : l'inventaire lui-même est reconstruit par le prochain
     relevé réseau. ``available_ids`` sert à ne pas rejouer un pop-up quand le
     relevé est identique au démarrage précédent.
+
+    [026/T012] ``announced`` est restauré quand l'hôte le fournit : sans
+    cela, un modèle déjà absent avant le redémarrage recréait sa notice
+    à chaque démarrage. L'hôte prod le passe désormais (voir
+    ``config/settings.py``).
     """
     with _LOCK:
         if announced:
@@ -752,7 +757,11 @@ def commit_snapshot(
     iso = _dt.datetime.fromtimestamp(now, _dt.UTC).isoformat()
     with _LOCK:
         previous_live = set(_STATE.get("available_ids") or ())
-        first_sync = not bool(_STATE.get("initialized")) and not previous_live
+        # [026/T012] « Baseline » = premier relevé complet où l'état n'a pas
+        # encore été committé dans ce processus (initialized False). Avec un
+        # inventaire persisté chargé, initialized est déjà True : les modèles
+        # absents à ce premier relevé restent l'état de base.
+        first_sync = not bool(_STATE.get("initialized"))
         available = snapshot.get("available") or {}
         deprecated = snapshot.get("deprecated") or {}
         partial = bool(snapshot.get("partial"))
@@ -765,9 +774,18 @@ def commit_snapshot(
                 for x in (set(deprecated) | set(apply_result.get("removed") or ()))
                 if str(x).strip()
             }
-            notified = sorted(model for model in candidates if model not in announced)
-            announced.update(notified)
-            _STATE["announced"] = announced
+            # [026/T012] Au premier relevé complet (démarrage), les modèles
+            # déjà absents/dépréciés sont l'état de base, pas un retrait
+            # observé : on les marque annoncés sans notifier. Sans cela,
+            # chaque redémarrage recréait les notices (ex. seaglass-alpha-free,
+            # retiré de l'amont, polluait `127.0.0.1` en continu).
+            if first_sync:
+                announced.update(candidates)
+                _STATE["announced"] = announced
+            else:
+                notified = sorted(model for model in candidates if model not in announced)
+                announced.update(notified)
+                _STATE["announced"] = announced
 
         # Ne rejoue pas un pop-up quand le relevé est identique à celui du
         # démarrage précédent (les ajouts/retraits réels sont comparés à
@@ -932,19 +950,34 @@ def _prune_notices_locked(now: float) -> None:
         notices.pop(key, None)
 
 
-def notice_for(client_ip: str, account_alias: str = "") -> dict | None:
-    """Notice la plus récente pour ce client, ou ``None``."""
+def notice_for(
+    client_ip: str, account_alias: str = "", *, model: str | None = None
+) -> dict | None:
+    """Notice pour ce client, ou ``None``.
+
+    [026/US2] Avec ``model``, seule la notice de CE modèle exact est
+    rendue (comparaison insensible à la casse) : un client qui demande un
+    modèle actif ne reçoit jamais la notice d'un autre modèle. Sans
+    ``model`` (``None``), comportement historique : la plus récente.
+    """
     if not _STATE.get("notices"):
         return None
+    wanted = str(model or "").strip().lower() if model is not None else None
     now = time.time()
     with _LOCK:
         _prune_notices_locked(now)
         notices = _STATE.get("notices") or {}
         for key in _client_keys(client_ip, account_alias):
             bucket = notices.get(key) or ()
-            if bucket:
+            if not bucket:
+                continue
+            if wanted is None:
                 # Le plus récent (les notices sont ajoutées dans l'ordre).
                 return dict(bucket[-1])
+            for notice in reversed(bucket):
+                if str(notice.get("model") or "").strip().lower() == wanted:
+                    return dict(notice)
+            return None
     return None
 
 

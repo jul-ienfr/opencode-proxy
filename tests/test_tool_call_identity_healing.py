@@ -355,11 +355,16 @@ def test_collecteur_non_stream_ecarte_un_outil_absent_du_client():
         'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_todo",'
         '"function":{"name":"todowrite","arguments":"{\\"todos\\":[{\\"content\\":'
         '\\"Fix the build\\",\\"status\\":\\"pending\\"}]}"}}]}}]}',
-        'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+        'data: {"choices":[{"delta":{"content":"Plan pret."},"finish_reason":"tool_calls"}]}',
         "data: [DONE]",
     ]
     out = oc._collect_chat_completion(lines, "m", tools=TOOLS)
     msg = out["choices"][0]["message"]
     assert "tool_calls" not in msg
-    assert "- [ ] Fix the build" in (msg.get("content") or "")
+    # [026/US3] Jamais de texte substitut : l'appel est ecarté, journalise,
+    # sans contenu fabrique ; le tour se termine en explicite `stop`.
+    # (Le tour porte ici du contenu réel : sans contenu ni reasoning, le
+    # collecteur lève `_EmptyAfterToolDropError` — voir test_026_tools_capability.)
+    assert "- [ ] Fix the build" not in (msg.get("content") or "")
+    assert "tried to call" not in (msg.get("content") or "")
     assert out["choices"][0]["finish_reason"] == "stop"
