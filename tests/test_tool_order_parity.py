@@ -148,23 +148,24 @@ def test_sanitize_chat_tools_sorts_the_renamed_tools_with_the_rest():
 
 
 def test_free_wire_shims_are_sorted_with_the_rest():
-    """Jambe free : le `read` officiel ouvre la liste, puis les outils du
-    client dans leur ordre d'origine (mesuré : read + outil client -> 200)."""
+    """[026/US3] Grille officielle en tete (ordre gate), extras client ensuite."""
     body = {
         "model": "m",
         "messages": [{"role": "user", "content": "hi"}],
         "tools": [_tool("zzz"), _tool("aaa")],
     }
     wire, _forced = oc._free_wire_body(body)
-    assert _names(wire["tools"]) == [
+    grid = [
         "edit", "generate_image", "generate_video", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "execute"
     ]
+    assert _names(wire["tools"])[: len(grid)] == grid
+    assert {"zzz", "aaa"} <= set(_names(wire["tools"]))
     # Le corps d'origine n'est jamais muté (idempotence des retries/hedges).
     assert _names(body["tools"]) == ["zzz", "aaa"]
 
 
 def test_free_wire_is_idempotent_once_sorted():
-    """Réappliquer le wire ne change plus rien : la signature est un point fixe."""
+    """Réappliquer le wire ne change plus rien sur la grille officielle."""
     body = {
         "model": "m",
         "messages": [{"role": "user", "content": "hi"}],
@@ -172,9 +173,10 @@ def test_free_wire_is_idempotent_once_sorted():
     }
     first, _ = oc._free_wire_body(body)
     second, _ = oc._free_wire_body(first)
-    assert _names(second["tools"]) == _names(first["tools"]) == [
+    grid = [
         "edit", "generate_image", "generate_video", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "execute"
     ]
+    assert _names(second["tools"])[: len(grid)] == _names(first["tools"])[: len(grid)] == grid
 
 
 def test_free_wire_responses_leg_is_left_alone():

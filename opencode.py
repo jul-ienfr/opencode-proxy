@@ -15394,6 +15394,40 @@ def _free_cooldown_key(free_model: str, station=None) -> str:
     return f"{free_model}|{ip}"
 
 
+def _free_429_provider_retry_seconds(retry_after: str = "", body=None) -> float | None:
+    """Délai explicitement fourni par le provider, sans défaut ni plafond.
+
+    L'en-tête ``Retry-After`` et les durées explicites du corps sont les
+    seules valeurs retournées. ``None`` signifie qu'aucune échéance
+    explicite n'a été fournie : l'appelant doit laisser le pool/ledger
+    appliquer son reset journalier provider.
+    """
+    if retry_after:
+        v = 0.0
+        try:
+            v = float(retry_after)
+        except (TypeError, ValueError):
+            try:
+                parsed = email.utils.parsedate_to_datetime(retry_after)
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=datetime.UTC)
+                v = (parsed - datetime.datetime.now(datetime.UTC)).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                v = 0.0
+        if 0 < v <= _FREE_COOLDOWN_MAX:
+            return v
+    if body:
+        try:
+            from core.errors import parse_body_retry_seconds as _parse_body_retry
+
+            _bv = _parse_body_retry(body)
+            if _bv is not None and 0 < _bv <= _FREE_COOLDOWN_MAX:
+                return float(_bv)
+        except Exception:
+            pass
+    return None
+
+
 def _free_429_cooldown_seconds(retry_after: str = "", body=None) -> float:
     """Duration (seconds) to cooldown a free model after a 429.
 
@@ -25177,22 +25211,28 @@ def _free_post_rotation_probe(endpoint) -> bool:
             try:
                 if _free_ip_pool is not None and _last_model:
                     if status == 429:
-                        _cap = 1200.0
+                        # [2026-12-13 — contrat provider] Aucun Retry-After
+                        # synthétique (ni 1200 s, ni plafond config) : le
+                        # pool/ledger enregistre l'IP avec l'échéance
+                        # donnée par le provider (Retry-After explicite de
+                        # la réponse, sinon reset journalier 00:00 UTC).
+                        _ra_probe = None
                         try:
-                            _cap = float(
-                                (IP_ROTATION.get("ip_quota") or {}).get(
-                                    "ledger_max_block_s", 1200
-                                )
-                                or 1200
+                            _ra_probe = _free_429_provider_retry_seconds(
+                                str(getattr(evidence, "retry_after", "") or ""),
+                                getattr(evidence, "body", None)
+                                if isinstance(getattr(evidence, "body", None), str)
+                                else None,
                             )
-                        except (TypeError, ValueError):
-                            _cap = 1200.0
+                        except Exception:
+                            _ra_probe = None
                         _free_ip_pool.note_model_ip(
                             _last_model,
                             endpoint,
                             429,
                             error_type="FreeUsageLimitError",
-                            retry_after=_cap,
+                            retry_after=_ra_probe if (_ra_probe or 0) > 0 else None,
+                            body=getattr(evidence, "body", None) or None,
                         )
                     elif 200 <= status < 300:
                         _free_ip_pool.note_model_ip(_last_model, endpoint, 200)
@@ -26343,14 +26383,10 @@ async def _probe_unproven_managed_endpoints(
         candidates.append(ep)
         if len(candidates) >= limit:
             break
-    retry_after = 1200.0
-    try:
-        retry_after = float(
-            (IP_ROTATION.get("ip_quota") or {}).get("ledger_max_block_s", 1200)
-            or 1200
-        )
-    except (TypeError, ValueError):
-        retry_after = 1200.0
+    # [2026-12-13 — contrat provider] Aucun Retry-After synthétique : pour
+    # chaque candidat 429, l'échéance enregistrée est celle donnée par le
+    # provider dans SA réponse (Retry-After explicite sinon reset
+    # journalier), calculée par le pool/ledger au moment du note_model_ip.
     results = []
     for ep in candidates:
         label = str(getattr(ep, "label", "") or "")
@@ -26385,7 +26421,18 @@ async def _probe_unproven_managed_endpoints(
                 }
                 if status == 429:
                     kwargs["error_type"] = "FreeUsageLimitError"
-                    kwargs["retry_after"] = retry_after
+                    # Échéance provider de CETTE réponse uniquement :
+                    # Retry-After explicite s'il existe, sinon le
+                    # pool/ledger applique le reset journalier provider.
+                    _ra_idle = None
+                    try:
+                        _ra_idle = _free_429_provider_retry_seconds(
+                            str(getattr(outcome, "retry_after", "") or ""),
+                            kwargs.get("body") if isinstance(kwargs.get("body"), str) else None,
+                        )
+                    except Exception:
+                        _ra_idle = None
+                    kwargs["retry_after"] = _ra_idle if (_ra_idle or 0) > 0 else None
                 pool.note_model_ip(model, ep, status, **kwargs)
             except Exception:
                 pass
@@ -26788,7 +26835,26 @@ async def _prove_connected_stations_once(
                     }
                     if proof == 429:
                         kwargs["error_type"] = "FreeUsageLimitError"
-                        kwargs["retry_after"] = 1200.0
+                        # [2026-12-13 — contrat provider] Aucun Retry-After
+                        # synthétique (ni 1200 s, ni 0 s raccourci) : le
+                        # pool/ledger enregistre l'IP avec l'échéance
+                        # donnée par le provider pour CETTE réponse —
+                        # Retry-After explicite s'il existe, sinon reset
+                        # journalier 00:00 UTC. Un 200 antérieur sur l'IP
+                        # ne raccourcit pas l'échéance.
+                        _ra_reprobe = None
+                        try:
+                            _ra_reprobe = _free_429_provider_retry_seconds(
+                                str(getattr(outcome, "retry_after", "") or ""),
+                                kwargs.get("body")
+                                if isinstance(kwargs.get("body"), str)
+                                else None,
+                            )
+                        except Exception:
+                            _ra_reprobe = None
+                        kwargs["retry_after"] = (
+                            _ra_reprobe if (_ra_reprobe or 0) > 0 else None
+                        )
                     pool.note_model_ip(mid, mgr, proof, **kwargs)
                     if proof == 200:
                         # [stations-recovery D8] Un 200 de re-sonde doit aussi

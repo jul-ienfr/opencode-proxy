@@ -58,9 +58,10 @@ def test_station_homes_are_isolated(tmp_path):
     assert home1 != home2
     assert home1.name.endswith("-station1")
     assert home2.name.endswith("-station2")
-    # Copie complète (auth incluse), locks exclus.
+    # Auth copiée, base verrouillée JAMAIS copiée (DB neuve par station).
     assert (home1 / ".local" / "share" / "opencode" / "auth.json").is_file()
     assert not (home1 / ".local" / "state" / "opencode" / "locks" / "x.lock").exists()
+    assert not (home1 / ".local" / "share" / "opencode" / "opencode.db").exists()
     # Deuxième appel : réutilise, ne recopille pas.
     assert probe._station_home(1) == home1
     env = probe._env(3)

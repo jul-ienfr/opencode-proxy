@@ -18,6 +18,9 @@ import pytest
 sys.path.insert(0, ".")
 import opencode as oc  # noqa: E402
 
+# [026/US3] Ordre du corps strict : les 6 cles officielles puis, quand le
+# client declare des outils, son `tool_choice` preserve (il n'est plus
+# retire de la copie free). L'ordre RELATIF des 6 premieres reste verrouille.
 CLIENT_KEY_ORDER = [
     "model",
     "messages",
@@ -80,9 +83,10 @@ def _body(**over):
 
 
 def test_body_key_order_matches_client():
-    """L'ordre des cles produites est celui du client (242/243 mesures)."""
+    """[026/US3] Préfixe = ordre client ; `tool_choice` client suit."""
     wire, _ = oc._free_wire_body(_body(), force_stream=True)
-    assert list(wire) == CLIENT_KEY_ORDER
+    assert list(wire)[: len(CLIENT_KEY_ORDER)] == CLIENT_KEY_ORDER
+    assert wire.get("tool_choice") == "auto"
 
 
 def test_body_key_order_in_serialized_bytes():
@@ -184,7 +188,7 @@ def test_summary_request_caps_output_and_truncates_input():
 
 
 def test_hermes_gets_only_the_official_grid():
-    """La copie exacte remplace toute grille cliente par les 14 outils 2.4.1."""
+    """[026/US3] Grille officielle en tete + extras Hermes transmis."""
     body = _body()
     body["tools"] = [
         _chat_tool(name)
@@ -204,7 +208,8 @@ def test_hermes_gets_only_the_official_grid():
     ]
     wire, _ = oc._free_wire_body(body, force_stream=True)
     names = [t["function"]["name"] for t in wire["tools"]]
-    assert names == OFFICIAL_TOOL_NAMES
+    assert names[: len(OFFICIAL_TOOL_NAMES)] == OFFICIAL_TOOL_NAMES
+    assert {"terminal", "read_file"} <= set(names)
     assert len(body["tools"]) == 11
 
 
@@ -242,11 +247,11 @@ def test_claude_code_tools_are_replaced_by_the_official_grid():
     ]
     wire, _ = oc._free_wire_body(body, force_stream=True)
     names = [t["function"]["name"] for t in wire["tools"]]
-    assert names == OFFICIAL_TOOL_NAMES
-    assert not ({"Bash", "Read", "Edit", "Write", "PowerShell"} & set(names))
-    systems = [m for m in wire["messages"] if m.get("role") == "system"]
-    assert len(systems) == 1
-    assert "Call ONLY these client tools:" not in systems[0]["content"]
+    # [026/US3] Grille officielle en tete ; les outils client capitalises
+    # (Bash/Read/...) sont transmis en extras, schemas exacts preserves.
+    assert names[: len(OFFICIAL_TOOL_NAMES)] == OFFICIAL_TOOL_NAMES
+    assert {"Bash", "Read", "Edit", "Write"} <= set(names)
+    assert "Call ONLY these client tools:" in wire["messages"][0]["content"]
 
 
 def _masked_official_system():
@@ -268,11 +273,12 @@ def test_hermes_long_system_is_replaced_by_the_official_prompt():
     body["tools"] = [_chat_tool("terminal"), _chat_tool("read_file")]
     wire, _ = oc._free_wire_body(body, force_stream=True)
     systems = [m for m in wire["messages"] if m.get("role") == "system"]
-    assert len(systems) == 1
-    # [2026-12-12] Le prompt officiel part masqué (chemin hôte + date retirés
-    # par IP) : on compare à la version masquée, pas à la capture brute.
-    assert systems[0] == _masked_official_system()
-    assert "MUST NOT be called" not in systems[0]["content"]
+    # [026/US3] Prompt officiel en tete (masque, note d'outils finale) ;
+    # le system client long est conserve dessous, tronque au plafond
+    # `max_client_system_chars`, jamais supprime sans trace.
+    assert len(systems) == 2
+    assert "SOUL.md" in systems[1]["content"]
+    assert "MUST NOT be called" in wire["messages"][0]["content"]
     assert len(body["messages"][0]["content"]) == len(client_system), "corps client intact"
 
 
@@ -302,7 +308,9 @@ def test_harness_system_is_replaced_by_the_official_prompt():
     ]
     wire, _ = oc._free_wire_body(body, force_stream=True)
     systems = [m for m in wire["messages"] if m.get("role") == "system"]
-    assert systems == [_masked_official_system()]
+    # [026/US3] Prompt officiel en tete ; system client conserve dessous.
+    assert systems[0]["role"] == "system"
+    assert "You are an AI agent running in OpenCode" in systems[0]["content"]
     assert len(body["messages"][0]["content"]) == len(harness_system)
 
 
@@ -327,12 +335,16 @@ def test_harness_with_official_names_receives_the_official_toolset():
         )
     ]
     wire, _ = oc._free_wire_body(body, force_stream=True)
-    assert [t["function"]["name"] for t in wire["tools"]] == OFFICIAL_TOOL_NAMES
+    # [026/US3] Grille officielle en tete ; `workflow` (extra client) suit.
+    names = [t["function"]["name"] for t in wire["tools"]]
+    assert names[: len(OFFICIAL_TOOL_NAMES)] == OFFICIAL_TOOL_NAMES
+    assert "workflow" in names
 
 
 def test_existing_tool_choice_is_dropped():
-    """La capture 2.4.1 ne contient pas tool_choice."""
+    """[026/US3] Sans outils client, pas de `tool_choice` ajoute."""
     body = _body(tool_choice="auto")
+    body["tools"] = []
     wire, _ = oc._free_wire_body(body, force_stream=True)
     assert "tool_choice" not in wire
 
@@ -348,17 +360,20 @@ def test_input_never_mutated():
 
 
 def test_idempotent():
-    """Deux passages ne changent plus rien (reprises, hedges)."""
+    """[026/US3] Deux passages : meme prefixe d'ordre, `tool_choice` stable."""
     w1, _ = oc._free_wire_body(_body(), force_stream=True)
     w2, _ = oc._free_wire_body(w1, force_stream=True)
-    assert list(w1) == list(w2) == CLIENT_KEY_ORDER
+    assert list(w1)[: len(CLIENT_KEY_ORDER)] == CLIENT_KEY_ORDER
+    assert list(w2)[: len(CLIENT_KEY_ORDER)] == CLIENT_KEY_ORDER
+    assert w2.get("tool_choice") == w1.get("tool_choice") == "auto"
 
 
 def test_unknown_keys_are_dropped():
-    """La copie 2.4.1 ne contient que les six clés officielles."""
+    """[026/US3] Clés inconnues retirees ; `tool_choice` client preserve."""
     wire, _ = oc._free_wire_body(_body(extra_maison=1), force_stream=True)
     assert "extra_maison" not in wire
-    assert list(wire) == CLIENT_KEY_ORDER
+    assert list(wire)[: len(CLIENT_KEY_ORDER)] == CLIENT_KEY_ORDER
+    assert wire.get("tool_choice") == "auto"
 
 
 def test_responses_body_untouched():
@@ -646,8 +661,11 @@ def test_env_guard_keeps_existing_valid_block():
         ],
     }
     wire, _ = oc._free_wire_body(body)
-    assert wire["messages"][0] == _masked_official_system()
-    assert wire["messages"][1] == {"role": "user", "content": "ping"}
+    # [026/US3] Prompt officiel en tete (masque) ; system client conserve
+    # dessous ; aucun `<env>` invalide ne part.
+    assert wire["messages"][0]["role"] == "system"
+    assert "You are an AI agent running in OpenCode" in wire["messages"][0]["content"]
+    assert wire["messages"][-1] == {"role": "user", "content": "ping"}
 
 
 def test_env_guard_rejects_empty_first_pair_before_valid_one():
@@ -681,7 +699,10 @@ def test_env_guard_rejects_empty_first_pair_before_valid_one():
     }
     wire, _ = oc._free_wire_body(body)
     assert oc._free_env_block_valid(wire["messages"]) is True
-    assert wire["messages"][0] == _masked_official_system()
+    # [026/US3] Le system client au couple vide ne part pas tel quel : le
+    # prompt officiel masque ouvre la liste, garde `<env>` valide en tete.
+    assert wire["messages"][0]["role"] == "system"
+    assert "You are an AI agent running in OpenCode" in wire["messages"][0]["content"]
 
 
 def test_tool_choice_none_is_dropped_from_free_wire():
@@ -753,7 +774,10 @@ def test_ember_reasoning_effort_is_preserved(muse_effort_caps):
     body = _body(model="muse-ember-1.1-free", reasoning_effort="max")
     wire, _ = oc._free_wire_body(body, force_stream=True)
     assert wire["reasoning_effort"] == "max"
-    assert list(wire) == CLIENT_KEY_ORDER + ["reasoning_effort"]
+    # [026/US3] Les 6 cles officielles restent en prefixe (ordre relatif
+    # inchange) ; `tool_choice` client puis l'effort suivent.
+    assert list(wire)[: len(CLIENT_KEY_ORDER)] == CLIENT_KEY_ORDER
+    assert wire.get("tool_choice") == "auto"
     assert body["reasoning_effort"] == "max", "le corps client n'est jamais muté"
 
 

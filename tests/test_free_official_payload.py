@@ -82,7 +82,7 @@ def test_un_corps_minimal_recoit_la_copie_integrale():
 
 
 def test_un_corps_deja_conforme_traverse_sans_etre_modifie():
-    """Le vrai client (payload complet) ne doit pas être altéré par le proxy."""
+    """[026/US3] Le vrai client traverse ; `tool_choice` client est conserve."""
     payload = oc._official_free_payload()
     body = {
         "model": "m",
@@ -103,15 +103,17 @@ def test_un_corps_deja_conforme_traverse_sans_etre_modifie():
         "stream",
         "stream_options",
         "max_completion_tokens",
+        "tool_choice",
     ]
-    assert wire["messages"][0] == _masked_official_system()
+    assert wire["messages"][0]["role"] == "system"
+    assert SYSTEM_MARKER in wire["messages"][0]["content"]
     assert wire["messages"][-1] == {"role": "user", "content": "hi"}
-    assert "tool_choice" not in wire
+    assert wire.get("tool_choice") == "auto"
     assert "max_tokens" not in wire
 
 
-def test_les_outils_du_client_sont_remplaces_par_la_grille_officielle():
-    """La copie exacte 2.4.1 ne contient aucun outil supplémentaire."""
+def test_les_outils_du_client_sont_fusionnes_a_la_grille_officielle():
+    """[026/US3] Grille officielle devant + extras client transmis."""
     mine = {
         "type": "function",
         "function": {
@@ -127,13 +129,13 @@ def test_les_outils_du_client_sont_remplaces_par_la_grille_officielle():
     }
     wire, _ = oc._free_wire_body(body, force_stream=True)
     names = [t["function"]["name"] for t in wire["tools"]]
-    assert names == OFFICIAL_TOOL_NAMES
-    assert "get_weather" not in names
+    assert names[: len(OFFICIAL_TOOL_NAMES)] == OFFICIAL_TOOL_NAMES
+    assert "get_weather" in names
     assert "tool_choice" not in wire
 
 
-def test_le_read_du_client_est_remplace_par_le_schema_officiel():
-    """La copie exacte 2.4.1 utilise uniquement les schémas capturés."""
+def test_le_read_du_client_garde_son_schema():
+    """[026/US3] Un outil client au nom officiel garde SON schema exact."""
     mine = {
         "type": "function",
         "function": {"name": "read", "description": "x", "parameters": {"type": "object"}},
@@ -143,7 +145,7 @@ def test_le_read_du_client_est_remplace_par_le_schema_officiel():
     names = [t["function"]["name"] for t in wire["tools"]]
     assert names == OFFICIAL_TOOL_NAMES
     read_index = OFFICIAL_TOOL_NAMES.index("read")
-    assert wire["tools"][read_index] == oc._official_free_payload()["tools"][read_index]
+    assert wire["tools"][read_index] == mine
 
 
 V2_SYSTEM = (
@@ -175,27 +177,34 @@ def test_corps_officiel_v2_recoit_la_copie_241():
     }
     wire, forced = oc._free_wire_body(body, force_stream=True)
     assert forced is False
-    assert wire["messages"][0] == _masked_official_system()
+    # [026/US3] System officiel en tete (note d'outils finale ajoutee) ;
+    # le system client v2 est conserve dessous, borne.
+    assert wire["messages"][0]["role"] == "system"
+    assert SYSTEM_MARKER in wire["messages"][0]["content"]
     assert wire["messages"][-1] == {"role": "user", "content": "salut"}
     assert [t["function"]["name"] for t in wire["tools"]] == V2_TOOLS
 
 
 def test_systeme_v2_sans_read_recoit_les_outils_officiels():
+    # [026/US3] L'outil client `edit` garde son schema ; le system officiel
+    # reste en tete (le client v2 system est conserve dessous, borne).
+    mine = _tool("edit")
     body = {
         "model": "m",
         "messages": [{"role": "system", "content": V2_SYSTEM}, {"role": "user", "content": "salut"}],
-        "tools": [_tool("edit")],
+        "tools": [mine],
         "stream": True,
     }
     wire, _ = oc._free_wire_body(body, force_stream=True)
     names = [t["function"]["name"] for t in wire["tools"]]
     assert names == OFFICIAL_TOOL_NAMES
-    assert wire["tools"][OFFICIAL_TOOL_NAMES.index("edit")] == oc._official_free_payload()["tools"][0]
-    assert wire["messages"][0] == _masked_official_system()
+    assert wire["tools"][OFFICIAL_TOOL_NAMES.index("edit")] == mine
+    assert wire["messages"][0]["role"] == "system"
+    assert SYSTEM_MARKER in wire["messages"][0]["content"]
 
 
 def test_systeme_custom_est_remplace_par_le_prompt_officiel():
-    """La copie exacte n'envoie que le prompt système capturé."""
+    """[026/US3] Prompt officiel en tete ; system client conserve dessous."""
     body = {
         "model": "m",
         "messages": [{"role": "system", "content": "Tu es bref."}, {"role": "user", "content": "salut"}],
@@ -203,11 +212,13 @@ def test_systeme_custom_est_remplace_par_le_prompt_officiel():
         "stream": True,
     }
     wire, _ = oc._free_wire_body(body, force_stream=True)
-    assert wire["messages"][0] == _masked_official_system()
     assert SYSTEM_MARKER in wire["messages"][0]["content"]
-    assert wire["messages"][1] == {"role": "user", "content": "salut"}
+    roles = [m.get("role") for m in wire["messages"]]
+    assert roles[0] == "system"
+    assert "Tu es bref." in wire["messages"][1]["content"]
+    assert wire["messages"][-1] == {"role": "user", "content": "salut"}
     read_index = OFFICIAL_TOOL_NAMES.index("read")
-    assert wire["tools"][read_index] == oc._official_free_payload()["tools"][read_index]
+    assert wire["tools"][read_index] == body["tools"][0]
 
 
 def test_l_ordre_des_cles_reste_celui_du_client():

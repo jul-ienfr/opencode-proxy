@@ -528,7 +528,7 @@ def test_free_wire_body_chat_appends_shim(official_env):
 
 
 def test_free_wire_body_chat_drops_client_tools(official_env):
-    """La grille client est remplacée par la capture officielle 2.4.1."""
+    """[026/US3] Grille officielle + outil client `Bash` (casse preservee)."""
     mine = {
         "type": "function",
         "function": {"name": "Bash", "description": "x", "parameters": {"type": "object", "properties": {}}},
@@ -537,7 +537,8 @@ def test_free_wire_body_chat_drops_client_tools(official_env):
     wire, forced = oc._free_wire_body(body, force_stream=True)
     assert forced is False
     names = [t["function"]["name"] for t in wire["tools"]]
-    assert names == OFFICIAL_TOOL_ORDER
+    assert names[: len(OFFICIAL_TOOL_ORDER)] == OFFICIAL_TOOL_ORDER
+    assert "Bash" in names
     assert "tool_choice" not in wire
 
 
@@ -570,9 +571,10 @@ def test_free_wire_body_passthrough():
     }
     wire, forced = oc._free_wire_body(full, force_stream=True)
     assert forced is False
-    assert "tool_choice" not in wire
+    # [026/US3] `tool_choice` client conserve sur le fil (avant : retire).
+    assert wire.get("tool_choice") == "auto"
     assert wire["stream_options"] == {"include_usage": True}
-    assert list(wire) == [
+    assert list(wire)[:6] == [
         "model",
         "messages",
         "tools",

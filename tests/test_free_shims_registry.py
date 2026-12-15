@@ -237,7 +237,9 @@ class TestInjection:
             }
         )
         names = [t["function"]["name"] for t in wire.get("tools") or []]
-        assert names == official
+        # [026/US3] Grille officielle d'abord, outil client ensuite.
+        assert names[: len(official)] == official
+        assert "my_tool" in names
 
     def test_tool_choice_is_not_added_without_client_tool(self):
         wire = self._wire({"messages": [{"role": "user", "content": "hi"}]})

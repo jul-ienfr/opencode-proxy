@@ -16,9 +16,8 @@ services:
   #    adresses publiques ;
   #  - timeout 2 s et 1 tentative par étage : un fournisseur muet est
   #    abandonné vite, la quarantaine (5 s → 60 s) évite de le retenter ;
-  #  - HEALTH_RESTART_VPN retiré (P1.C/025) : défaut fork `on`, le
-  #    healthcheck icmp par IP + 600 s (overlays control-plane) borne les
-  #    redémarrages au lieu d'une coupure permanente du redémarrage.
+  #  - HEALTH_RESTART_VPN=off : un incident DNS passager ne redémarre plus
+  #    le VPN en boucle.
   # DoH et DoT restent actifs : ils servent dès qu'un fournisseur répond.
   #
   # Appliquer :
@@ -31,9 +30,7 @@ services:
       DNS_TIER_PROVIDERS_DOH: "cloudflare,google,quad9,opendns"
       DNS_TIER_PROVIDERS_DOT: "cloudflare,google,quad9,opendns"
       DNS_TIER_ADDRESSES_PLAIN: "103.86.96.100:53,103.86.99.100:53,1.1.1.1:53,1.0.0.1:53,8.8.8.8:53,9.9.9.9:53"
-      # [P1.C/025] Type legacy non forcé : l'échelle DNS_LADDER fait foi ;
-      # plain NordVPN reste le dernier étage. Un type forcé divergent par
-      # source était le bug INV-4.
+      DNS_UPSTREAM_RESOLVER_TYPE: "plain"
       DNS_UPSTREAM_PLAIN_ADDRESSES: "103.86.96.100:53,103.86.99.100:53"
       DNS_TIER_TIMEOUT_MS: "2000"
       DNS_TIER_ATTEMPTS: "1"
@@ -41,6 +38,7 @@ services:
       DNS_HEALTH_SUCCESSES: "2"
       DNS_HEALTH_COOLDOWN_MS: "5000"
       DNS_HEALTH_COOLDOWN_MAX_MS: "60000"
+      HEALTH_RESTART_VPN: "off"
       WIREGUARD_MTU: "1280"
   vpn-gluetun-2:
     environment: *dns_ladder

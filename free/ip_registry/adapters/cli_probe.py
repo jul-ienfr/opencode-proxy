@@ -102,7 +102,25 @@ class CliStationProbe:
         try:
             if target.exists():
                 shutil.rmtree(target, ignore_errors=True)
-            shutil.copytree(self._home, target, ignore=shutil.ignore_patterns("locks", "*.lock"))
+            # [6/6] Copie ciblée, PAS copytree du home entier : la base
+            # partagée (opencode.db + WAL verrouillé) est précisément ce
+            # qui tuait les sondes parallèles. On ne copie que ce qui
+            # authentifie (auth.json) et configure (opencode.jsonc) ;
+            # le CLI crée une base neuve et privée dans le home isolé.
+            share_src = self._home / ".local" / "share" / "opencode"
+            share_dst = target / ".local" / "share" / "opencode"
+            share_dst.mkdir(parents=True, exist_ok=True)
+            auth_src = share_src / "auth.json"
+            if auth_src.is_file():
+                shutil.copy2(auth_src, share_dst / "auth.json")
+            cfg_src = self._home / ".config" / "opencode"
+            if cfg_src.is_dir():
+                cfg_dst = target / ".config" / "opencode"
+                cfg_dst.mkdir(parents=True, exist_ok=True)
+                for _name in ("opencode.jsonc", "opencode.json"):
+                    _src = cfg_src / _name
+                    if _src.is_file():
+                        shutil.copy2(_src, cfg_dst / _name)
         except Exception:  # noqa: BLE001 - repli : home partagé historique
             return self._home
         return target
