@@ -63,12 +63,10 @@ def test_free_usage_429_marks_bucket_until_midnight():
 
 
 def test_retry_after_cap_reprobes_before_midnight():
-    """[2026-11-06] RA = distance à 00:00 UTC, pas la vraie recovery.
-
-    afree-proxy mesure RA=20 h 46 et un 200 sur la même IP 18 min plus tard.
-    Quand ``max_block_s`` est configuré, le bucket reste marqué épuisé mais
-    redevient candidate au plafond ; la valeur brute reste visible.
-    """
+    """[2026-12-13 contrat provider] ``max_block_s`` est déprécié et ignoré :
+    le reset vaut toujours l'échéance provider (Retry-After explicite =
+    distance à 00:00 UTC ici), jamais le plafond. Le bucket redevient
+    testable à cette échéance, ou sur un vrai 200 intermédiaire."""
     ledger = QuotaLedger(persist=False, clock=lambda: NOW, max_block_s=1200)
     ledger.note_result(
         "10.0.0.7",
@@ -78,11 +76,11 @@ def test_retry_after_cap_reprobes_before_midnight():
         retry_after=MIDNIGHT - NOW,
         body=FREE_BODY,
     )
-    assert ledger.reset_at("10.0.0.7", MODEL) == NOW + 1200
+    assert ledger.reset_at("10.0.0.7", MODEL) == MIDNIGHT
     assert ledger.is_exhausted("10.0.0.7", MODEL) is True
-    # Au plafond, l'IP redevient testable sans attendre minuit.
+    # Le plafond déprécié ne libère plus rien à +1201 s.
     ledger.clock = lambda: NOW + 1201
-    assert ledger.is_exhausted("10.0.0.7", MODEL) is False
+    assert ledger.is_exhausted("10.0.0.7", MODEL) is True
 
 
 def test_same_ip_different_model_shares_default_bucket():
@@ -98,7 +96,20 @@ def test_same_ip_different_model_shares_default_bucket():
 
 
 def test_transient_429_does_not_mark_bucket():
+    """[2026-12-13 contrat provider] Un 429 transitoire SANS Retry-After
+    explicite ne marque pas le bucket ; AVEC un Retry-After explicite,
+    l'échéance provider est enregistrée et respectée."""
     ledger = QuotaLedger(persist=False, clock=lambda: NOW)
+    ledger.note_result(
+        "10.0.0.9",
+        MODEL,
+        429,
+        error_type="Transient429",
+        body='{"error":{"message":"Endpoint is unavailable"}}',
+    )
+    assert ledger.is_exhausted("10.0.0.9", MODEL) is False
+    assert ledger.usable("10.0.0.9", MODEL) == (True, None)
+
     ledger.note_result(
         "10.0.0.9",
         MODEL,
@@ -107,8 +118,8 @@ def test_transient_429_does_not_mark_bucket():
         retry_after=30,
         body='{"error":{"message":"Endpoint is unavailable"}}',
     )
-    assert ledger.is_exhausted("10.0.0.9", MODEL) is False
-    assert ledger.usable("10.0.0.9", MODEL) == (True, None)
+    assert ledger.is_exhausted("10.0.0.9", MODEL) is True
+    assert ledger.reset_at("10.0.0.9", MODEL) == NOW + 30
 
 
 def test_success_clears_exhaustion():

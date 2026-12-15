@@ -933,13 +933,12 @@ class FreeIPPool:
                             float(_quota_cfg.get("quota_reserve_pct", 10) or 10) / 100.0,
                         ),
                     ),
-                    # [2026-11-06] Cf. QuotaLedger.max_block_s : le RA
-                    # upstream vise 00:00 UTC, on re-teste au bout de 20 min
-                    # quand ``ledger_max_block_s`` est configuré.
-                    max_block_s=max(
-                        0.0,
-                        float(_quota_cfg.get("ledger_max_block_s", 0) or 0),
-                    ),
+                    # [2026-12-13] Plus aucun plafond : ``ledger_max_block_s``
+                    # raccourcissait le blocage sous l'échéance provider
+                    # et réutilisait l'IP trop tôt. Le reset_at stocké vaut
+                    # toujours l'échéance donnée par le provider
+                    # (cf. ``provider_reset_at``). La clé config reste lue
+                    # pour compat mais ne change rien.
                 )
             except Exception:
                 self._ledger = None
@@ -1758,18 +1757,26 @@ class FreeIPPool:
         error_type: str = "",
         retry_after: float | None = None,
         format_ok: bool = True,
-    ) -> None:
+    ) -> float | None:
+        """Enregistre le résultat dans le ledger autoritaire.
+
+        Retourne la date/heure de réutilisation provider (``reset_at``
+        wall-clock) quand le ledger a parké l'IP, sinon ``None``. L'appelant
+        l'aligne sur ses échéances locales (pool + lease) : c'est la seule
+        échéance qui compte, jamais un minuteur inventé.
+        """
+        reset_at: float | None = None
         # [T322] Un 429 de format ne doit pas polluer le bucket quota : il ne
         # prouve rien sur le quota de l'IP, seulement que notre requête est
         # refusée. Laisser la quarantaine 24 h faire son travail.
         if int(status or 0) == 429 and not format_ok:
-            return
+            return None
         ledger = self._get_ledger()
         if not model or ledger is None or not getattr(self, "_ledger_enabled", False):
-            return
+            return None
         raw = self._ledger_ip(station, ip)
         if not raw or raw == "unknown":
-            return
+            return None
         err = str(error_type or "")
         if not err and body:
             try:
@@ -1793,7 +1800,7 @@ class FreeIPPool:
             except Exception:
                 ra = None
         try:
-            ledger.note_result(
+            reset_at = ledger.note_result(
                 raw,
                 model,
                 status,
@@ -1802,12 +1809,13 @@ class FreeIPPool:
                 body=body,
             )
         except Exception:
-            pass
+            reset_at = None
         if int(status or 0) == 429 and getattr(station, "managed", False):
             try:
                 self._request_warp_rotation(station, "quota")
             except Exception:
                 pass
+        return reset_at
 
     def quota_bucket_snapshot(self, limit: int = 80) -> list[dict[str, Any]]:
         ledger = self._get_ledger()
@@ -2420,18 +2428,21 @@ class FreeIPPool:
 
         Règles P0 :
         * 200 : l'IP redevient saine, le compteur de 429 consécutifs repart à 0.
-        * 429 avec 0 succès : mauvaise IP → quarantaine longue (``bad_ip_ttl_s``).
-        * 429 après des succès : quota IP → blocage court, la station doit
-          tourner ; l'IP ne sera pas rejouée avant ``quota_ip_block_s``.
+        * 429 : l'IP est enregistrée avec la date/heure de réutilisation
+          **donnée par le provider** (ledger : ``Retry-After`` explicite,
+          sinon reset journalier 00:00 UTC) et ne redevient jouable qu'à
+          cette échéance. Aucun minuteur local ne la remplace
+          (``bad_ip_ttl_s`` / ``quota_ip_block_s`` ne fixent plus la durée).
 
         [quota-ledger 2026-11-01] Le résultat alimente aussi le bucket
         journalier ``(IP, jour UTC)`` : un ``FreeUsageLimitError`` bloque
-        l'IP jusqu'à son reset, un 429 transitoire ne la bloque pas.
+        l'IP jusqu'à son reset, un 429 transitoire sans Retry-After ne la
+        bloque pas (aucune échéance connue).
         """
         mid = str(model or "").strip().lower()
         if not mid or station is None:
             return
-        self._ledger_note_result(
+        _provider_reset_at = self._ledger_note_result(
             mid,
             station,
             status,
@@ -2555,50 +2566,86 @@ class FreeIPPool:
                 st["n429"] = int(st.get("n429") or 0) + 1
                 st["consecutive_429"] = int(st.get("consecutive_429") or 0) + 1
                 st["last_429_at"] = now
-                ok = int(st.get("ok") or 0)
+                # [2026-12-13 — contrat provider] L'IP est enregistrée avec
+                # la date/heure de réutilisation donnée par le provider
+                # (``_provider_reset_at``, wall-clock renvoyé par le
+                # ledger) et ne redevient jouable qu'à cette échéance.
+                # Même échéance convertie sur l'horloge monotone pour le
+                # lease quota et la quarantaine pool. Aucun minuteur local
+                # (``bad_ip_ttl_s`` / ``quota_ip_block_s``) ne fixe la
+                # durée : sans échéance provider connue, pas de blocage
+                # temporel inventé (le lease passe seulement non
+                # sélectionnable ; la rotation change d'IP immédiatement).
+                _quota_429 = False
                 try:
-                    bad_ttl = float(_yaml_get("ip_rotation", "bad_ip_ttl_s", 1800) or 1800)
-                except (TypeError, ValueError):
-                    bad_ttl = 1800.0
-                try:
-                    quota_block = float(_yaml_get("ip_rotation", "quota_ip_block_s", 120) or 120)
-                except (TypeError, ValueError):
-                    quota_block = 120.0
-                # Un FreeUsageLimitError est un quota, pas une mauvaise IP :
-                # même avec 0 succès sur cette IP, un blocage de 30 min est
-                # inutile (le ledger tient déjà le vrai reset). On tourne.
-                quota_429 = False
-                try:
-                    quota_429 = bool(is_free_usage_error(str(error_type or ""), body))
+                    _quota_429 = bool(is_free_usage_error(str(error_type or ""), body))
                 except Exception:
-                    quota_429 = False
-                if quota_429:
-                    block = quota_block
-                else:
-                    # 0 succès = IP mauvaise/blacklistée. Après un historique
-                    # positif, un 429 est un quota : blocage court.
-                    block = bad_ttl if ok == 0 else quota_block
-                    if ok > 0 and int(st.get("consecutive_429") or 0) >= 3:
-                        block = max(block, bad_ttl)
-                # [025 P1.E INV-7] Horloges unifiées : si le ledger a rendu un
-                # verdict de cooldown explicite (reset_at futur), le blocage
-                # pool local ne doit pas le dépasser UNIQUEMENT si le plafond
-                # ledger est plus court que la durée pool : un verdict court
-                # lève le blocage tôt (120 s ledger borne le 900 s pool), un
-                # verdict long ne raccourcit pas le blocage pool local plus
-                # court, et sans verdict explicite la durée pool reste
-                # l'autorité (sinon `unproven` libérerait tout).
+                    _quota_429 = False
+                # [2026-12-13 contrat provider + 025 P1.E] L'échéance
+                # d'autorité reste celle rendue par le ledger
+                # (``_provider_reset_at``) : Retry-After explicite sinon
+                # reset journalier, avec le parc court 120 s du ledger
+                # quand un 200 récent le précède. Sans échéance provider
+                # connue (429 nu/transitoire), aucun minuteur local n'est
+                # inventé (ni ``bad_ip_ttl_s`` ni ``quota_ip_block_s``) —
+                # le lease passe seulement non sélectionnable et la
+                # rotation change d'IP ; le plafond ledger à la lecture
+                # (``model_ip_block_remaining``) borne le reste (INV-7 :
+                # jamais bloqué au-delà du verdict ledger).
+                # La conversion wall→monotone utilise l'horloge du ledger
+                # (``time.time`` en prod) pour rester cohérente avec le
+                # ``reset_at`` qu'il a rendu.
+                _wall_now = time.time()
                 try:
-                    _ledger_cap = self._ledger_cooling_remaining(mid, station, ip=ip)
+                    _led = self._get_ledger()
+                    if _led is not None:
+                        _wall_now = float(_led._now())
                 except Exception:
-                    _ledger_cap = None
-                _until = now + max(1.0, block)
-                if _ledger_cap is not None and _ledger_cap < block:
-                    _until = now + max(1.0, _ledger_cap)
-                st["blocked_until"] = max(float(st.get("blocked_until") or 0.0), _until)
+                    pass
+                _reset_mono: float | None = None
+                if _provider_reset_at is not None:
+                    try:
+                        _reset_mono = now + max(
+                            0.0, float(_provider_reset_at) - _wall_now
+                        )
+                    except (TypeError, ValueError):
+                        _reset_mono = None
+                elif _quota_429:
+                    # Ledger absent/désactivé mais quota prouvé par le
+                    # corps : échéance provider de repli (Retry-After
+                    # explicite, sinon reset journalier 00:00 UTC).
+                    try:
+                        _ra_fb = float(retry_after or 0.0)
+                    except (TypeError, ValueError):
+                        _ra_fb = 0.0
+                    try:
+                        from free.quota_ledger import provider_reset_at as _pra
+
+                        _reset_mono = now + max(
+                            0.0, _pra(_ra_fb, now=_wall_now) - _wall_now
+                        )
+                    except Exception:
+                        _reset_mono = None
+                elif retry_after:
+                    # 429 transitoire avec Retry-After explicite : même
+                    # échéance provider, convertie en monotone.
+                    try:
+                        _reset_mono = now + max(0.0, float(retry_after))
+                    except (TypeError, ValueError):
+                        _reset_mono = None
+                if _reset_mono is not None:
+                    st["blocked_until"] = max(
+                        float(st.get("blocked_until") or 0.0), _reset_mono
+                    )
                 self._note_health_probe(station, False, cause="429")
                 try:
-                    self._quota.note_429(mid, station, ip=str(ip or ""), now=now)
+                    self._quota.note_429(
+                        mid,
+                        station,
+                        ip=str(ip or ""),
+                        now=now,
+                        reset_at_monotonic=_reset_mono,
+                    )
                 except Exception:
                     pass
                 # Détection modèle global : 429 sur plusieurs IP distinctes
@@ -5864,16 +5911,41 @@ class FreeIPPool:
                 return
             if not quota:
                 return
-            reset_at = None
+            # [correctif Muse Ember 2026-12-15] Même échéance que le
+            # ledger : Retry-After explicite du provider, sinon parc
+            # court de re-test (120 s) juste après un 200 récent,
+            # sinon reset journalier (prochain 00:00 UTC). Sans ce
+            # alignement, une IP « spent » restait exclue jusqu'à
+            # minuit UTC alors même que le ledger la ré-testait.
             try:
-                if retry_after:
-                    reset_at = time.time() + float(retry_after)
+                _ra_spent = float(retry_after or 0.0)
             except (TypeError, ValueError):
-                reset_at = None
-            if not reset_at:
-                from free.classify_429 import next_utc_midnight
+                _ra_spent = 0.0
+            _now_spent = time.time()
+            _recent_ok = False
+            try:
+                _st_spent = self._model_ip_state(model, station, ip_s)
+                _last_ok_spent = float(_st_spent.get("last_ok_at") or 0.0)
+                _recent_ok = _last_ok_spent > 0 and (
+                    time.monotonic() - _last_ok_spent
+                ) <= 300.0
+            except Exception:
+                _recent_ok = False
+            if _ra_spent <= 0 and _recent_ok:
+                reset_at = _now_spent + 120.0
+            else:
+                try:
+                    from free.quota_ledger import provider_reset_at as _pra_spent
 
-                reset_at = next_utc_midnight()
+                    reset_at = _pra_spent(_ra_spent, now=_now_spent)
+                except Exception:
+                    from free.classify_429 import next_utc_midnight
+
+                    reset_at = (
+                        _now_spent + _ra_spent
+                        if _ra_spent > 0
+                        else next_utc_midnight()
+                    )
             store.note_quota(
                 provider,
                 ip_s,

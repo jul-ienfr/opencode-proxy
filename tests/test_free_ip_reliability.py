@@ -57,9 +57,23 @@ def _pool(monkeypatch, *, profile=None, inflight=2, slot_wait=0.05, fail_closed=
 
 
 def test_bad_ip_without_success_is_quarantined(monkeypatch):
+    """[2026-12-13 — contrat provider] Un 429 nu (ni quota prouvé, ni
+    Retry-After) ne parque pas l'IP dans le pool : sans échéance donnée
+    par le provider, aucun minuteur local n'est inventé. Un 429 quota
+    prouvé, lui, enregistre l'IP jusqu'à son échéance provider.
+    """
     pool = _pool(monkeypatch)
     st = _Station()
     pool.note_model_ip("deepseek-v4.1-flash-free", st, 429)
+    assert pool.model_ip_bad("deepseek-v4.1-flash-free", st) is False
+    assert pool.model_ip_block_remaining("deepseek-v4.1-flash-free", st) == 0
+    pool.note_model_ip(
+        "deepseek-v4.1-flash-free",
+        st,
+        429,
+        body=FREE_BODY,
+        error_type="FreeUsageLimitError",
+    )
     assert pool.model_ip_bad("deepseek-v4.1-flash-free", st) is True
     assert pool.model_ip_block_remaining("deepseek-v4.1-flash-free", st) > 0
     # Un succès sur la même IP lève la quarantaine (early recovery).
@@ -111,7 +125,16 @@ FREE_BODY = (
 )
 
 
-def test_free_usage_limit_uses_short_quota_block(monkeypatch):
+def test_free_usage_limit_uses_provider_deadline_not_short_block(monkeypatch):
+    """[correctif Muse Ember 2026-12-15] Sans 200 récent sur cette IP,
+    un FreeUsageLimitError sans Retry-After explicite enregistre l'IP
+    jusqu'au reset journalier du provider (prochain 00:00 UTC). Avec un
+    Retry-After explicite, le blocage vaut exactement ce Retry-After.
+    (Juste après un 200 récent, parc court de re-test de 120 s — cf.
+    ``test_quota_ledger_sqlite``.)
+    """
+    from free.quota_ledger import next_utc_midnight
+
     pool = _pool(monkeypatch)
     st = _Station()
     pool.note_model_ip(
@@ -122,13 +145,61 @@ def test_free_usage_limit_uses_short_quota_block(monkeypatch):
         error_type="FreeUsageLimitError",
     )
     rem = pool.model_ip_block_remaining("mimo-v2.6-flash-free", st)
-    assert 0 < rem <= 121
+    expected = next_utc_midnight() - time.time()
+    assert rem == pytest.approx(expected, rel=0.05) or rem > 120
+
+    st2 = _Station(sid=9, ip="10.0.0.9")
+    pool.note_model_ip(
+        "mimo-v2.6-flash-free",
+        st2,
+        429,
+        body=FREE_BODY,
+        error_type="FreeUsageLimitError",
+        retry_after=600.0,
+    )
+    rem2 = pool.model_ip_block_remaining("mimo-v2.6-flash-free", st2)
+    assert rem2 == pytest.approx(600.0, abs=5.0)
+
+
+def test_capped_retry_after_after_recent_200_is_short_retest(monkeypatch):
+    """[correctif Muse Ember 2026-12-15] Un 429 quota juste après un
+    200 récent, avec un Retry-After tronqué au plafond (1200 s), est un
+    refus transitoire en rafale : parc court de re-test (120 s), pas
+    1200 s. Sans 200 récent, le RA explicite reste l'échéance exacte.
+    """
+    pool = _pool(monkeypatch)
+    st = _Station()
+    pool.note_model_ip("muse-ember-1.1-free", st, 200)
+    pool.note_model_ip(
+        "muse-ember-1.1-free",
+        st,
+        429,
+        body=FREE_BODY,
+        error_type="FreeUsageLimitError",
+        retry_after=1200.0,
+    )
+    rem = pool.model_ip_block_remaining("muse-ember-1.1-free", st)
+    assert 0 < rem <= 130.0
+
+    st2 = _Station(sid=9, ip="10.0.0.9")
+    pool.note_model_ip(
+        "muse-ember-1.1-free",
+        st2,
+        429,
+        body=FREE_BODY,
+        error_type="FreeUsageLimitError",
+        retry_after=1200.0,
+    )
+    rem2 = pool.model_ip_block_remaining("muse-ember-1.1-free", st2)
+    assert rem2 == pytest.approx(1200.0, abs=5.0)
 
 
 def test_new_ip_gets_a_fresh_bucket(monkeypatch):
     pool = _pool(monkeypatch)
     st = _Station(ip="10.0.0.1")
-    pool.note_model_ip("m", st, 429)
+    pool.note_model_ip(
+        "m", st, 429, body=FREE_BODY, error_type="FreeUsageLimitError"
+    )
     assert pool.model_ip_bad("m", st) is True
     st.current_ip = "10.0.0.2"
     assert pool.model_ip_bad("m", st) is False
@@ -149,7 +220,10 @@ def test_model_ip_uses_last_confirmed_real_ip(monkeypatch):
     ep = Socks5Endpoint("127.0.0.1", 11081, label="warp-b", ipv6=True, index=1)
     ep._station = -2
     pool._per = {-2: {"last_confirmed_ip": "2a09:bac5:32d4:be::1"}}
-    pool.note_model_ip("mimo-v2.6-flash-free", ep, 429)
+    pool.note_model_ip(
+        "mimo-v2.6-flash-free", ep, 429, body=FREE_BODY,
+        error_type="FreeUsageLimitError",
+    )
     assert ("mimo-v2.6-flash-free", -2, "2a09:bac5:32d4:be::1") in pool._model_ip_health
     assert pool.model_ip_bad("mimo-v2.6-flash-free", ep) is True
 

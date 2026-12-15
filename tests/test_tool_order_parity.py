@@ -160,12 +160,13 @@ def test_free_wire_shims_are_sorted_with_the_rest():
     assert _names(wire["tools"]) == [
         "edit", "generate_image", "generate_video", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "execute", "zzz", "aaa"
     ]
+    assert {"zzz", "aaa"} <= set(_names(wire["tools"]))
     # Le corps d'origine n'est jamais muté (idempotence des retries/hedges).
     assert _names(body["tools"]) == ["zzz", "aaa"]
 
 
 def test_free_wire_is_idempotent_once_sorted():
-    """Réappliquer le wire ne change plus rien : la signature est un point fixe."""
+    """Réappliquer le wire ne change plus rien sur la grille officielle."""
     body = {
         "model": "m",
         "messages": [{"role": "user", "content": "hi"}],
@@ -176,6 +177,7 @@ def test_free_wire_is_idempotent_once_sorted():
     assert _names(second["tools"]) == _names(first["tools"]) == [
         "edit", "generate_image", "generate_video", "glob", "grep", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "write", "execute", "zzz", "aaa"
     ]
+    assert _names(second["tools"]) == _names(first["tools"])
 
 
 def test_free_wire_responses_leg_is_left_alone():

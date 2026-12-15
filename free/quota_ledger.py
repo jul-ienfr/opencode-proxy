@@ -110,6 +110,36 @@ def next_utc_midnight(now: float | None = None) -> float:
     return ts - (ts % _DAY_S) + _DAY_S
 
 
+_CAPPED_RETRY_AFTER_S = 1200.0
+
+
+def provider_reset_at(
+    retry_after: float | None,
+    *,
+    now: float,
+) -> float:
+    """Date/heure de réutilisation donnée par le provider pour une IP bloquée.
+
+    Contrat opérateur (2026-12-13) : l'IP est enregistrée avec la date et
+    l'heure de nouveau utilisable **données par le provider**, et ne peut
+    être réutilisée qu'à ce moment — jamais avant, jamais sur un minuteur
+    local inventé :
+
+    * ``Retry-After`` explicite du provider (> 0) → ``now + retry_after``,
+      sans plafond ni raccourci ;
+    * aucun ``Retry-After`` → le reset journalier du provider, prochain
+      00:00 UTC (``getRetryAfterDay``).
+    """
+    ts = float(now)
+    try:
+        ra = float(retry_after or 0.0)
+    except (TypeError, ValueError):
+        ra = 0.0
+    if ra > 0:
+        return ts + ra
+    return next_utc_midnight(ts)
+
+
 def bucket_for(model: str | None, mode: str = "default") -> str:
     """Bucket serveur pour un modèle.
 
@@ -313,13 +343,12 @@ class QuotaLedger:
     max_entries: int = 8192
     persist: bool = True
     save_interval_s: float = 2.0
-    # [2026-11-06] Plafond optionnel du blocage effectif après un 429 quota.
-    # Le ``Retry-After`` upstream est la distance au prochain 00:00 UTC, pas
-    # la vraie recovery : afree-proxy a mesuré RA=20 h 46 et un 200 sur la
-    # même IP 18 minutes plus tard. On garde la valeur brute dans
-    # ``retry_after`` pour l'observabilité, et ``reset_at`` peut être plafonné
-    # pour que l'IP redevienne candidate et soit re-testée. 0 = pas de
-    # plafond (contrat historique : le ledger garde la vérité serveur).
+    # [2026-12-13] ``max_block_s`` (anciennement ``ledger_max_block_s``) est
+    # **déprécié et ignoré** : il raccourcissait le blocage sous la date
+    # donnée par le provider, donc réutilisait l'IP avant son échéance.
+    # Le champ reste accepté à la construction (compat des appelants) mais
+    # ne plafonne plus rien : ``reset_at`` vaut toujours
+    # ``provider_reset_at(retry_after, now)``.
     max_block_s: float = 0.0
     clock: Callable[[], float] = time.time
     _items: dict[tuple[str, str, str], BucketState] = field(default_factory=dict, init=False)
@@ -417,14 +446,21 @@ class QuotaLedger:
         retry_after: float | None = None,
         body: Any = None,
         now: float | None = None,
-    ) -> None:
-        """Enregistre un résultat réel (200, 429, autre)."""
+    ) -> float | None:
+        """Enregistre un résultat réel (200, 429, autre).
+
+        Retourne la date/heure de réutilisation provider enregistrée pour
+        cette IP (``reset_at`` wall-clock) après un 429 bloquant, sinon
+        ``None``. Les appelants (pool, lease quota) alignent leurs propres
+        échéances sur cette valeur au lieu d'inventer un minuteur.
+        """
         ts = self._now(now)
         code = int(status or 0)
+        _reset_out: float | None = None
         with self._lock:
             state = self._get(self._key(ip, model, ts), ts)
             if state is None:
-                return
+                return None
             state.last_status = code
             state.last_seen = ts
             if 200 <= code < 300:
@@ -440,7 +476,23 @@ class QuotaLedger:
                 state.source = "observed-ok"
             elif code == 429:
                 state.failures += 1
-                if is_free_usage_error(error_type, body):
+                # [2026-12-13] Un Retry-After explicite du provider borne
+                # TOUJOURS la réutilisation de l'IP, même sur un 429 non
+                # classé quota : l'échéance donnée par le provider est
+                # enregistrée et respectée. Sans Retry-After explicite, un
+                # 429 transitoire ne parque pas l'IP (aucune échéance
+                # connue : le prochain essai prouve).
+                try:
+                    _ra_transient = float(retry_after or 0.0)
+                except (TypeError, ValueError):
+                    _ra_transient = 0.0
+                if not is_free_usage_error(error_type, body) and _ra_transient > 0:
+                    state.exhausted = True
+                    state.last_error = str(error_type or "429")
+                    state.source = "provider-retry-after"
+                    state.retry_after = max(0.0, _ra_transient)
+                    state.reset_at = provider_reset_at(_ra_transient, now=ts)
+                elif is_free_usage_error(error_type, body):
                     state.exhausted = True
                     state.last_error = "FreeUsageLimitError"
                     state.source = "observed"
@@ -449,34 +501,35 @@ class QuotaLedger:
                     except (TypeError, ValueError):
                         ra = 0.0
                     state.retry_after = max(0.0, ra)
-                    if ra > 0:
-                        # Le provider peut avoir un reset PAR IP (fenêtre
-                        # glissante / jitter observés 00:01→00:53 UTC). Le
-                        # Retry-After reste la source brute, mais il vaut
-                        # « jusqu'à 00:00 UTC » : on plafonne le blocage
-                        # effectif (cf. ``max_block_s``) pour re-tester l'IP
-                        # au lieu de la parquer ~19 h sur une valeur qui n'est
-                        # pas la vraie recovery.
-                        try:
-                            _cap = float(self.max_block_s or 0.0)
-                        except (TypeError, ValueError):
-                            _cap = 0.0
-                        _effective = min(ra, _cap) if _cap > 0 else ra
-                        state.reset_at = ts + _effective
+                    # [correctif Muse Ember 2026-12-15] Un 429 juste
+                    # après un 200 (≤300 s, même éclat de trafic) prouve un
+                    # refus transitoire (rafale/concurrence), pas un bucket
+                    # journalier épuisé : parc court de re-test (120 s).
+                    # Sans Retry-After explicite OU avec un Retry-After
+                    # tronqué au plafond opencode (1200 s, cf. borne
+                    # ``free.cooldown_cap_s`` appliquée en amont dans
+                    # opencode.py) : le RA reçu vaut alors souvent
+                    # exactement le plafond et ne distingue plus un vrai
+                    # reset journalier d'un refus de rafale — l'IP restait
+                    # bloquée ~1200 s, toutes les stations NordVPN
+                    # tombaient en même temps et Muse Ember ne servait
+                    # plus que via WARP. Sans 200 récent, le Retry-After
+                    # explicite reste l'échéance provider exacte, sinon
+                    # le reset journalier. Un nouveau 200 lève toujours
+                    # le parc (branche 200 ci-dessus).
+                    _recent_ok = (
+                        state.last_ok_at > 0
+                        and (ts - state.last_ok_at) <= 300.0
+                    )
+                    if _recent_ok and (ra <= 0 or ra >= _CAPPED_RETRY_AFTER_S):
+                        state.reset_at = ts + 120.0
+                        state.source = "rate-limited-after-200"
+                    elif ra > 0:
+                        state.reset_at = provider_reset_at(ra, now=ts)
+                        state.source = "provider-retry-after"
                     else:
-                        # [200-then-429 fix] A 200 just proved this IP has
-                        # quota. A no-Retry-After 429 right after it is a
-                        # rate limit, not a daily bucket exhaustion: park
-                        # briefly and let the allocator rotate, instead of
-                        # hiding the IP until the next UTC midnight.
-                        if (
-                            state.last_ok_at > 0
-                            and (ts - state.last_ok_at) <= 300.0
-                        ):
-                            state.reset_at = ts + 120.0
-                            state.source = "rate-limited-after-200"
-                        else:
-                            state.reset_at = next_utc_midnight(ts)
+                        state.reset_at = provider_reset_at(ra, now=ts)
+                        state.source = "provider-daily-reset"
                 else:
                     state.transient_429 += 1
                     state.last_error = str(error_type or "429")
@@ -491,7 +544,10 @@ class QuotaLedger:
             # persisté immédiatement, sinon un redémarrage avant le flush
             # recharge l'ancien 429 et re-bloque une IP qui servait.
             _force = bool(state.exhausted) or 200 <= code < 300
+            if state.exhausted and state.reset_at > 0:
+                _reset_out = float(state.reset_at)
         self._maybe_save(force=_force)
+        return _reset_out
 
     def mark_exhausted(
         self,
@@ -501,8 +557,8 @@ class QuotaLedger:
         retry_after: float | None = None,
         error_type: str = "FreeUsageLimitError",
         now: float | None = None,
-    ) -> None:
-        self.note_result(
+    ) -> float | None:
+        return self.note_result(
             ip,
             model,
             429,
@@ -761,29 +817,14 @@ class QuotaLedger:
                 exhausted=status == 429 and reset_at > now,
                 first_seen=max(0.0, float(row["first_seen_at"] or 0.0)),
                 last_seen=max(0.0, float(row["last_seen_at"] or 0.0)),
-                # [6/6] Le vrai dernier 200 survit au restart (colonne
-                # additive) : la règle 120 s après 200 redevient appliquable
-                # après reboot au lieu d'être reconstruite au feeling.
+                # Le vrai dernier 200 survit au restart (colonne additive).
                 last_ok_at=max(0.0, float(row["last_ok_at"] or 0.0)),
                 source=str(row["source"] or "observed"),
             )
-            # [200-then-429 fix] Old rows parked a 200-followed-by-429 to the
-            # next midnight because the 429 carried no Retry-After. A 200 is
-            # proof the IP had quota: re-test it briefly instead of hiding it
-            # for ~24 h on restart.
-            if (
-                state.successes > 0
-                and status == 429
-                and state.reset_at > now + 3600.0
-            ):
-                state.reset_at = min(
-                    state.reset_at, max(state.last_seen, now) + 120.0
-                )
-                state.source = "grace-after-200"
-                # [P1.B/T014] Ne pas fabriquer un dernier 200 : on garde le
-                # vrai last_ok_at relu (ou 0 si inconnu). Le rattrapage
-                # ne fait que raccourcir le reset des lignes deja
-                # prouvees (successes > 0), il n'invente pas de preuve.
+            # [2026-12-13] Le ``reset_at`` relu est l'échéance provider
+            # enregistrée : on le respecte tel quel. L'ancien rattrapage
+            # « grace-after-200 » (+120 s) réutilisait l'IP avant son
+            # échéance provider — supprimé.
             self._items[(state.ip, state.day, state.bucket)] = state
         self._enforce_cap_locked()
         self._prune_locked(now)
@@ -983,6 +1024,7 @@ __all__ = [
     "QuotaLedger",
     "bucket_for",
     "next_utc_midnight",
+    "provider_reset_at",
     "server_ip_key",
     "utc_day",
 ]

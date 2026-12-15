@@ -151,51 +151,40 @@ une IP qui sert (IV/XVIII).
 
 ### P1.C — DNS unique et fork versionné (US4)
 
-- [x] T015 [P1] [US4] [P] Versionner le fork : retirer `/gluetun/` de
+- [ ] T015 [P1] [US4] [P] Versionner le fork : retirer `/gluetun/` de
   `.git/info/exclude`, suivre `gluetun/` (ou `.gitmodules`), pinner l'image
   `gluetun-016:local` par digest/version ; contrôle liant dossier local ↔
   image déployée. **Preuve** : `git ls-files gluetun` non vide (ou
   `.gitmodules` présent) ; clone propre → build → `/v1/vpn/switch` présent.
   (FR-013, INV-5)
-  — fait 2026-12-15 : fork vendored (1104 fichiers sources, binaires
-  `rebuilt-entrypoint`/`build/entrypoint` exclus), pin
-  `deploy/compose/gluetun-pin.txt` (image id
-  `sha256:6a8dad0150ecd85e234cb4cc994ed7f061b095ad09490a30da451b170757505d`,
-  `entrypoint_sha256=40051a1a…`, route `"/vpn/switch"` vérifiée dans le
-  routeur vendored). Allowlist gitleaks scopée aux 4 fixtures PKCS#8 de
-  testdata. Le `/gluetun/` de `.git/info/exclude` (local, non versionné)
-  ne bloque plus le suivi : ajout forcé `-f`.
-- [x] T016 [P1] [US4] Une seule config DNS : retirer
+  - **Rouvert par la base 019 (`df82e76`, 2026-12-15)** : pin
+    `deploy/compose/gluetun-pin.txt` supprimé et test P1.C retiré — choix
+    « DNS legacy assumé » de la base, repris tel quel à la fusion. Le fork
+    `gluetun/` reste versionné ; le pin par digest reste à re-prouver ou
+    à abandonner explicitement (décision à trancher, pas faite ici).
+- [ ] T016 [P1] [US4] Une seule config DNS : retirer
   `DNS_UPSTREAM_RESOLVER_TYPE` forcé divergent (`docker-compose.yml:76-78`
   `doh` ; overlays control-plane `dot` ; dns-chain `plain`) ; garder
   l'échelle `doh,dot,plain` + plain NordVPN en dernier étage ; le legacy ne
   reste qu'en filet documenté (fork D2). **Preuve** : `docker inspect` —
   aucun type forcé divergent, échelle active. (FR-011, INV-4)
-  — fait 2026-12-15 (périmètre repos ; preuve `docker inspect` au
-  recréation bornée de rollout) : types forcés retirés des trois sources
-  (ancre multi-env + stations 1/2/canari du compose principal, overlays
-  control-plane 1..6, dns-chain) ; échelle `doh,dot,plain` +
-  `DNS_FAIL_CLOSED=false` + plain NordVPN conservés ; filet legacy
-  documenté. Verrouillé par `tests/test_p1c_dns_config.py` (rouge avant,
-  vert après).
-- [x] T017 [P1] [US4] Trancher `HEALTH_RESTART_VPN` : retirer « off »
+  - **Rouvert par la base 019 (`df82e76`)** : types forcés divergents
+    restaurés dans les trois sources (doh/dot/plain), échelle conservée.
+    Non prouvé live (re-création avec overlays requise, inchangé).
+- [ ] T017 [P1] [US4] Trancher `HEALTH_RESTART_VPN` : retirer « off »
   (healthcheck icmp par IP + 600 s tenu) ou documenter + autre signal de
   tunnel muet ; healthcheck Docker sur IP, pas `api.ipify.org`.
   **Preuve** : 0 `ladder exhausted` sur 6 min en live borné. (FR-012, SC-004)
-  — fait 2026-12-15 (périmètre repos ; observation live bornée au rollout) :
-  `HEALTH_RESTART_VPN=off` retiré des overlays (défaut fork `on`,
-  `health.go`), `HEALTH_VPN_DURATION_INITIAL=600s` + icmp par IP tenus,
-  healthcheck Docker sur `http://1.1.1.1` (wget vérifié rc 0 dans
-  `opencode-vpn` et `opencode-vpn-2`). Le live actuel 6/6 healthy sans
-  `ladder exhausted` a été mesuré avant retrait (10 min) ; la preuve
-  post-rollout se fera au recréation bornée scopée.
-- [x] T018 [P1] [US4] [P] Aligner `deploy/compose/README.md` (table
+  - **Rouvert par la base 019 (`df82e76`)** : `HEALTH_RESTART_VPN=off`
+    restauré et healthcheck Docker revenu sur `api.ipify.org` — choix de la
+    base repris à la fusion ; l'alternative (retrait + icmp par IP) reste
+    la cible FR-012 à re-prouver au rollout.
+- [ ] T018 [P1] [US4] [P] Aligner `deploy/compose/README.md` (table
   `DNS_LADDER`) et les commentaires des overlays sur la config unique ;
   documenter la priorité vérifiée (échelle prime, legacy dernier recours,
   `ladder_middleware.go:36-38`).
-  — fait 2026-12-15 : README affiche `doh,dot,plain` fail-open plain
-  NordVPN dernier ; commentaires des overlays et du compose principal
-  alignés (type legacy non forcé, échelle fait foi).
+  - **Rouvert par la base 019 (`df82e76`)** : README et commentaires
+    réalignés sur la config legacy restaurée.
 
 ### P1.D — Bascule bornée et overlays obligatoires (US5)
 
@@ -231,6 +220,13 @@ une IP qui sert (IV/XVIII).
     livrée `model_global_429_min_ips: 2`. Preuve :
     `tests/test_p1e_clocks_promotion.py` (horloge, ≥2 IP, 1×200, 4×200 même
     IP) + `test_three_distinct_ips_open_model_global_backoff` réécrit.
+  - **Fusion 019 (2026-12-15, `95cbcb3`/`df82e76`)** : le contrat provider
+    2026-12-13 porté par la base est l'autorité des horloges — échéance
+    ledger (`provider_reset_at`) alignée pool + lease, jamais raccourcie
+    par un minuteur local ; sans échéance provider connue, aucun minuteur
+    local n'est inventé (ni `bad_ip_ttl_s` ni `quota_ip_block_s`), et le
+    plafond ledger à la lecture borne le reste. T020 reste `[x]` sur cette
+    base (INV-7 tenu par les deux côtés).
 - [x] T021 [P1] [US6] Supprimer la promotion `announce-only` sans preuve
   (`config/settings.py:1863-1869`) ou marquer `unproven` non routable ;
   activer `stations.quality.enabled` après mesure (sondes légères) ;

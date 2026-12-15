@@ -18,6 +18,9 @@ import pytest
 sys.path.insert(0, ".")
 import opencode as oc  # noqa: E402
 
+# [026/US3] Ordre du corps strict : les 6 cles officielles puis, quand le
+# client declare des outils, son `tool_choice` preserve (il n'est plus
+# retire de la copie free). L'ordre RELATIF des 6 premieres reste verrouille.
 CLIENT_KEY_ORDER = [
     "model",
     "messages",
@@ -344,10 +347,11 @@ def test_harness_with_official_names_receives_the_official_toolset():
 
 
 def test_existing_tool_choice_is_dropped():
-    """[026/US3] Un `tool_choice` client explicite est préservé (seul `none` est retiré)."""
+    """[026/US3] Sans outils client, pas de `tool_choice` ajoute."""
     body = _body(tool_choice="auto")
+    body["tools"] = []
     wire, _ = oc._free_wire_body(body, force_stream=True)
-    assert wire.get("tool_choice") == "auto"
+    assert "tool_choice" not in wire
 
 
 def test_input_never_mutated():
@@ -361,7 +365,7 @@ def test_input_never_mutated():
 
 
 def test_idempotent():
-    """Deux passages ne changent plus rien (reprises, hedges)."""
+    """[026/US3] Deux passages : meme prefixe d'ordre, `tool_choice` stable."""
     w1, _ = oc._free_wire_body(_body(), force_stream=True)
     w2, _ = oc._free_wire_body(w1, force_stream=True)
     assert list(w1) == list(w2) == CLIENT_KEY_ORDER + ["tool_choice"]

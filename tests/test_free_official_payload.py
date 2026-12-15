@@ -82,7 +82,7 @@ def test_un_corps_minimal_recoit_la_copie_integrale():
 
 
 def test_un_corps_deja_conforme_traverse_sans_etre_modifie():
-    """Le vrai client (payload complet) ne doit pas être altéré par le proxy."""
+    """[026/US3] Le vrai client traverse ; `tool_choice` client est conserve."""
     payload = oc._official_free_payload()
     body = {
         "model": "m",
@@ -191,10 +191,13 @@ def test_corps_officiel_v2_recoit_la_copie_241():
 
 
 def test_systeme_v2_sans_read_recoit_les_outils_officiels():
+    # [026/US3] L'outil client `edit` garde son schema ; le system officiel
+    # reste en tete (le client v2 system est conserve dessous, borne).
+    mine = _tool("edit")
     body = {
         "model": "m",
         "messages": [{"role": "system", "content": V2_SYSTEM}, {"role": "user", "content": "salut"}],
-        "tools": [_tool("edit")],
+        "tools": [mine],
         "stream": True,
     }
     wire, _ = oc._free_wire_body(body, force_stream=True)

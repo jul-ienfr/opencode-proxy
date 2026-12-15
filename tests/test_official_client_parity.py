@@ -581,14 +581,13 @@ def test_free_wire_body_passthrough():
     # seul `"none"` est retiré de la copie free (gate le refuse mesuré).
     assert wire.get("tool_choice") == "auto"
     assert wire["stream_options"] == {"include_usage": True}
-    assert list(wire) == [
+    assert list(wire)[:6] == [
         "model",
         "messages",
         "tools",
         "stream",
         "stream_options",
         "max_completion_tokens",
-        "tool_choice",
     ]
 
 

@@ -34,11 +34,12 @@ def test_quota_ledger_persists_buckets_in_registry_db(tmp_path):
 
 
 def test_last_ok_at_survives_sqlite_restart(tmp_path):
-    """[6/6] Le dernier 200 doit survivre au restart.
+    """Le dernier 200 survit au restart (colonne additive).
 
-    Avant : ``quota_buckets`` n'avait pas la colonne, ``last_ok_at``
-    repartait à 0 et la règle « 429 sans Retry-After < 5 min après un 200
-    → cooldown 120 s » parquait l'IP jusqu'à minuit UTC après chaque reboot.
+    [correctif Muse Ember 2026-12-15] Un 429 quota SANS Retry-After
+    explicite juste après un 200 est un refus transitoire (rafale) :
+    parc court de re-test (120 s), pas jusqu'au reset journalier. Sans
+    200 récent, le reset journalier reste l'échéance.
     """
     db = tmp_path / "registry.db"
     ledger = QuotaLedger(path=str(db), persist=True, clock=lambda: NOW)
@@ -51,8 +52,8 @@ def test_last_ok_at_survives_sqlite_restart(tmp_path):
     assert verdict["last_ok_at"] == NOW
     assert verdict["verdict"] == "hot"
 
-    # 429 sans Retry-After 2 min après le 200 (post-restart) : cooldown 120 s,
-    # pas de parcage jusqu'à minuit.
+    # 429 sans Retry-After 2 min après le 200 (post-restart) : refus
+    # transitoire après preuve 200 → parc court de re-test (120 s).
     reopened.note_result(
         "9.9.9.9",
         "m",
@@ -70,7 +71,8 @@ def test_migration_last_ok_at_sur_copie_sans_perte(tmp_path):
     Une base ancienne (``quota_buckets`` sans ``last_ok_at``) est migrée
     par ``apply_schema`` sur une copie backupée via ``VACUUM INTO`` :
     colonne ajoutée, lignes préservées, ``integrity_check`` ok, et le
-    cycle 200 → restart → 429 sans Retry-After < 5 min donne 120 s.
+    cycle 200 → restart → 429 sans Retry-After donne un parc court de
+    re-test (120 s), pas un parc jusqu'à minuit UTC.
     """
     import sqlite3
 
@@ -124,6 +126,55 @@ def test_migration_last_ok_at_sur_copie_sans_perte(tmp_path):
         now=NOW + 130.0,
     )
     assert reopened.reset_at("9.9.9.7", "m", now=NOW + 130.0) == NOW + 250.0
+
+
+def test_retry_after_after_recent_200_keeps_provider_deadline(tmp_path):
+    """[2026-12-13 — contrat provider] Un Retry-After explicite enregistré
+    après un 200 récent vaut ``now + RA`` — pas de raccourci 120 s.
+    Seul un NOUVEAU 200 postérieur au 429 libère l'IP.
+
+    [correctif Muse Ember 2026-12-15] Le plafond opencode
+    (``free.cooldown_cap_s`` = 1200 s) tronque le Retry-After amont
+    (plusieurs heures, distance à minuit UTC) AVANT qu'il n'arrive ici :
+    un RA reçu vaut donc souvent exactement le plafond. Après un 200
+    récent (≤300 s, même éclat de trafic que le 429), ce RA tronqué ne
+    distingue plus un vrai reset journalier d'un refus transitoire en
+    rafale : parc court de re-test (120 s), comme le cas sans RA.
+    Sans 200 récent, le RA explicite reste l'échéance provider exacte.
+    """
+    db = tmp_path / "registry.db"
+    ledger = QuotaLedger(path=str(db), persist=True, clock=lambda: NOW)
+    ledger.note_result("9.9.9.8", "m", 200, now=NOW)
+    ledger.note_result(
+        "9.9.9.8",
+        "m",
+        429,
+        error_type="FreeUsageLimitError",
+        retry_after=1200.0,
+        now=NOW + 60.0,
+    )
+    # RA == plafond (1200) juste après un 200 récent : refus transitoire
+    # en rafale — parc court de re-test 120 s, pas 1200 s.
+    assert ledger.reset_at("9.9.9.8", "m", now=NOW + 60.0) == NOW + 60.0 + 120.0
+    verdict = ledger.verdict("9.9.9.8", "m", now=NOW + 60.0)
+    assert verdict["verdict"] == "cooling"
+    assert verdict["cooling_until"] == NOW + 60.0 + 120.0
+    assert verdict["last_ok_at"] == NOW
+    # Toujours bloquée avant l'échéance, libérable à l'échéance. Un nouveau
+    # 200 postérieur au 429 libère immédiatement (branche 200).
+    assert ledger.is_exhausted("9.9.9.8", "m", now=NOW + 179.0)
+    assert not ledger.is_exhausted("9.9.9.8", "m", now=NOW + 180.0)
+
+    # Sans 200 récent, le RA explicite reste l'échéance provider exacte.
+    ledger.note_result(
+        "9.9.9.8",
+        "m",
+        429,
+        error_type="FreeUsageLimitError",
+        retry_after=1200.0,
+        now=NOW + 2000.0,
+    )
+    assert ledger.reset_at("9.9.9.8", "m", now=NOW + 2000.0) == NOW + 2000.0 + 1200.0
 
 
 def test_sqlite_purges_legacy_socks5_station_keys(tmp_path):
