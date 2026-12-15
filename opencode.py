@@ -10516,7 +10516,8 @@ def _free_probe_gate(announced: set, known: set, api_base_free: str) -> tuple:
       2. MÉMOIRE verdict — ``dead``/``not_free``/``unknown`` tracés,
          ``dead`` gelé ``dead_ttl_s`` (re-sonde ultérieure, jamais définitif),
          ``unknown`` re-sondé après ``recheck_interval_s``.
-    Toute erreur → ``(None, None)`` : comportement historique announce-only.
+    Toute erreur → ``(None, None)`` : [025 P1.E INV-7] aucune promotion
+    ce cycle (l'hôte settings n'applique rien sans verdict prouvé).
     """
     try:
         import config.discovery as _disc

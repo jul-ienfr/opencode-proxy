@@ -1635,8 +1635,11 @@ _FREE_DISCOVERY_URLS_CACHE = None
 # à la fin de son import : ``_cfg_settings._FREE_PROBE_GATE = _free_probe_gate``.
 # Signature: gate(announced: set, known: set, api_base_free: str) ->
 #   (accepted: set | None, probe_state: dict | None)
-#   * accepted None / gate absent / gate lève  → comportement historique
-#     (announce-only add) — fail-soft, la sonde n'est jamais bloquante.
+#   * accepted None / gate absente / gate lève  → [025 P1.E INV-7] AUCUNE
+#     promotion : les ids nouvellement annoncés ne sont pas appliqués tant
+#     que la sonde n'a pas parlé (promotion prouvée, jamais announce-only
+#     routable). Les ids déjà connus restent intacts, jamais purgés par
+#     un cycle sans verdict.
 _FREE_PROBE_GATE: Any = None
 #: Sonde des candidats free-leg découverts par le catalogue vivant. Appelée
 #: avec une liste d'ids, elle planifie un thread et ne bloque jamais le relevé.
@@ -1870,14 +1873,18 @@ def _ensure_free_models_sync() -> int:
         # [Lot A — sonde active] Si une gate runtime est DI-ifiée par
         # opencode.py, les ids ANNONCÉS sont filtrés par verdict live avant
         # l'apply (alive/limited promus, dead/not_free refusés, unknown
-        # reportés au cycle suivant). Absente / levée → comportement
-        # historique announce-only (fail-soft, jamais bloquant).
+        # reportés au cycle suivant). [025 P1.E INV-7] Absente / levée /
+        # verdict None → AUCUNE promotion ce cycle : un id annoncé mais
+        # jamais prouvé reste `unproven` non routable (l'ancien fallback
+        # announce-only le rendait routable sans preuve). Les ids déjà
+        # connus/prouvés ne sont jamais purgés par un cycle sans verdict.
         _gate = globals().get("_FREE_PROBE_GATE")
+        _gate_verdict = False
         if _gate is not None:
             try:
                 _accepted, _probe_state = _gate(set(free_ids), set(FREE_MODELS), API_BASE_FREE)
             except Exception as e:
-                logger.warning("[free-discovery] probe gate échouée (fallback announce-only): %s", e)
+                logger.warning("[free-discovery] probe gate échouée (aucune promotion ce cycle): %s", e)
                 _accepted, _probe_state = None, None
             if isinstance(_probe_state, dict):
                 _FREE_DISCOVERY_STATE["probe"] = _probe_state
@@ -1894,6 +1901,7 @@ def _ensure_free_models_sync() -> int:
                     except Exception as e:
                         logger.warning("[free-discovery] persistance verdicts sonde échouée: %s", e)
             if isinstance(_accepted, set) and _has_announced:
+                _gate_verdict = True
                 free_ids = _accepted
                 if not free_ids:
                     logger.warning(
@@ -1904,6 +1912,15 @@ def _ensure_free_models_sync() -> int:
         # des ids connus (limited périmés / jamais prouvés), mais il n'y a rien
         # à appliquer côté découverte (ne pas vider FREE_MODELS).
         if not _has_announced:
+            return 0
+        # Sans preuve live : ne rien appliquer (ni ajouter les annoncés,
+        # ni remplacer/purger les déjà connus). Le prochain cycle avec
+        # verdict décidera.
+        if not _gate_verdict:
+            logger.info(
+                "[free-discovery] sonde absente/sans verdict : 0 promotion announce-only (source=%s)",
+                source,
+            )
             return 0
         added = _apply_discovered_free_models(free_ids, source=source)
         if added or free_ids != set(_yaml_data.get("free_model_map", {}).values()):

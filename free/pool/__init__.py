@@ -870,6 +870,10 @@ class FreeIPPool:
         self._egress_outcome_log: deque = deque(maxlen=512)
         self._model_429_events: dict[str, deque] = {}
         self._model_global_until: dict[str, float] = {}
+        # [025 P1.E INV-7] Confirmation en 2 temps d'un retour au calme modèle :
+        # un seul 200 ne purge ni le cooldown global ni l'historique 429 ;
+        # il faut deux 200 sur deux IP distinctes.
+        self._model_global_ok_confirm: dict[str, set[str]] = {}
         self._model_ip_lock = threading.Lock()
         # [reliability P0] Porte de concurrence par (modèle, station/IP) :
         # évite les rafales de 40 requêtes sur une IP déjà au mur.
@@ -1688,6 +1692,33 @@ class FreeIPPool:
             self._ledger_enabled = False
         return self._ledger
 
+    def _ledger_cooling_remaining(
+        self, model: str | None, station, *, ip: str | None = None
+    ) -> float | None:
+        """Borne de libération ledger pour (modèle, IP), ou ``None``.
+
+        ``None`` = pas de verdict de cooldown explicite (bucket inconnu,
+        jamais prouvé, cooling expiré, ledger absent/erreur) : aucun
+        plafond ne s'applique. Sinon « secondes jusqu'au reset » mural que
+        le blocage pool local ne doit jamais dépasser (INV-7).
+        """
+        ledger = self._get_ledger()
+        if not model or ledger is None or not getattr(self, "_ledger_enabled", False):
+            return None
+        try:
+            raw = self._ledger_ip(station, ip)
+        except Exception:
+            return None
+        if not raw or raw == "unknown":
+            return None
+        try:
+            fn = getattr(ledger, "cooling_remaining", None)
+            if fn is None:
+                return None
+            return fn(raw, model)
+        except Exception:
+            return None
+
     def _ledger_usable(self, model: str | None, station, *, ip: str | None = None) -> tuple[bool, str | None]:
         """Le bucket journalier de cette IP est-il encore utilisable ?
 
@@ -2493,16 +2524,34 @@ class FreeIPPool:
                         self._quota.note_success(mid, station, ip=str(ip or ""), now=now)
                     except Exception:
                         pass
-                    # Une réussite prouve que le modèle répond : on lève le
-                    # backoff global et on purge les vieux 429 du modèle.
+                    # [025 P1.E INV-7] Confirmation en 2 temps : un seul 200
+                    # ne purge NI le cooldown global NI l'historique 429 du
+                    # modèle. Il faut deux 200 sur deux IP distinctes.
                     try:
-                        self._model_global_until.pop(mid, None)
-                        self._model_429_events.pop(mid, None)
+                        _ok_ip = str(ip or getattr(station, "current_ip", "") or "unknown")
+                        _confirm = getattr(self, "_model_global_ok_confirm", None)
+                        if not isinstance(_confirm, dict):
+                            _confirm = {}
+                            self._model_global_ok_confirm = _confirm
+                        _seen = _confirm.setdefault(mid, set())
+                        _seen.add(_ok_ip)
+                        if len(_seen) >= 2:
+                            self._model_global_until.pop(mid, None)
+                            self._model_429_events.pop(mid, None)
+                            _confirm.pop(mid, None)
                     except Exception:
                         pass
                     return
                 if code != 429:
                     return
+                # [025 P1.E INV-7] Un nouveau 429 réarme la confirmation en
+                # 2 temps : les 200 précédents ne comptent plus.
+                try:
+                    _confirm = getattr(self, "_model_global_ok_confirm", None)
+                    if isinstance(_confirm, dict):
+                        _confirm.pop(mid, None)
+                except Exception:
+                    pass
                 st["n429"] = int(st.get("n429") or 0) + 1
                 st["consecutive_429"] = int(st.get("consecutive_429") or 0) + 1
                 st["last_429_at"] = now
@@ -2531,7 +2580,22 @@ class FreeIPPool:
                     block = bad_ttl if ok == 0 else quota_block
                     if ok > 0 and int(st.get("consecutive_429") or 0) >= 3:
                         block = max(block, bad_ttl)
-                st["blocked_until"] = max(float(st.get("blocked_until") or 0.0), now + max(1.0, block))
+                # [025 P1.E INV-7] Horloges unifiées : si le ledger a rendu un
+                # verdict de cooldown explicite (reset_at futur), le blocage
+                # pool local ne doit pas le dépasser UNIQUEMENT si le plafond
+                # ledger est plus court que la durée pool : un verdict court
+                # lève le blocage tôt (120 s ledger borne le 900 s pool), un
+                # verdict long ne raccourcit pas le blocage pool local plus
+                # court, et sans verdict explicite la durée pool reste
+                # l'autorité (sinon `unproven` libérerait tout).
+                try:
+                    _ledger_cap = self._ledger_cooling_remaining(mid, station, ip=ip)
+                except Exception:
+                    _ledger_cap = None
+                _until = now + max(1.0, block)
+                if _ledger_cap is not None and _ledger_cap < block:
+                    _until = now + max(1.0, _ledger_cap)
+                st["blocked_until"] = max(float(st.get("blocked_until") or 0.0), _until)
                 self._note_health_probe(station, False, cause="429")
                 try:
                     self._quota.note_429(mid, station, ip=str(ip or ""), now=now)
@@ -2544,9 +2608,14 @@ class FreeIPPool:
                 except (TypeError, ValueError):
                     window = 60.0
                 try:
-                    min_ips = int(_yaml_get("ip_rotation", "model_global_429_min_ips", 3) or 3)
+                    _cfg_min_ips = int(_yaml_get("ip_rotation", "model_global_429_min_ips", 2) or 2)
                 except (TypeError, ValueError):
-                    min_ips = 3
+                    _cfg_min_ips = 2
+                # [025 P1.E INV-7] Le cooldown modèle exige ≥ 2 IP distinctes
+                # confirmées — jamais 1 (un seul IP ne gèle pas le modèle),
+                # jamais 3 exigées (le seuil historique retardait la
+                # protection). La config ne peut que relever ce plancher.
+                min_ips = max(2, _cfg_min_ips)
                 try:
                     cooldown = float(_yaml_get("ip_rotation", "model_global_cooldown_s", 60) or 60)
                 except (TypeError, ValueError):
@@ -2560,7 +2629,7 @@ class FreeIPPool:
                 while events and now - float(events[0][0]) > max(1.0, window):
                     events.popleft()
                 distinct = {str(e[1]) for e in events if now - float(e[0]) <= max(1.0, window)}
-                if len(distinct) >= max(2, min_ips):
+                if len(distinct) >= 2 and len(distinct) >= min_ips:
                     # [2026-11-01] Do not impose a model-global cooldown while
                     # at least one usable station still has a fresh bucket:
                     # the 429s may all come from exhausted IPs (the fresh-IP
@@ -2576,10 +2645,45 @@ class FreeIPPool:
             return
 
     def model_ip_block_remaining(self, model: str, station, *, ip: str | None = None) -> float:
-        """Secondes de quarantaine restantes pour (modèle, station/IP)."""
+        """Secondes de quarantaine restantes pour (modèle, station/IP).
+
+        [025 P1.E INV-7] Plafond ledger à la lecture : si le ledger a déjà
+        libéré le bucket (cooling expiré) ou le libère plus tôt que
+        l'horizon pool local, la quarantaine effective suit le ledger —
+        jamais l'inverse. Sans verdict de cooldown explicite, l'horizon
+        pool reste l'autorité.
+        """
         try:
             st = self._model_ip_state(model, station, ip, create=False)
-            return max(0.0, float(st.get("blocked_until") or 0.0) - time.monotonic())
+            rem = max(0.0, float(st.get("blocked_until") or 0.0) - time.monotonic())
+            if rem <= 0:
+                return 0.0
+            try:
+                _cap = self._ledger_cooling_remaining(model, station, ip=ip)
+            except Exception:
+                _cap = None
+            if _cap is not None:
+                return min(rem, max(0.0, _cap))
+            # Sans verdict de cooldown explicite, trois cas : bucket PROUVÉ
+            # et libéré (`hot`/`recent-200` ou `cooling-expired-retest` : le
+            # ledger ne bloque plus → la quarantaine locale tombe, INV-7)
+            # vs bucket jamais prouvé/inconnu (`unproven`/`unknown` : la
+            # durée pool historique reste l'autorité, sinon `unproven`
+            # libérerait tout).
+            try:
+                _ledger = self._get_ledger()
+                if _ledger is not None and getattr(self, "_ledger_enabled", False) and model:
+                    try:
+                        _raw = self._ledger_ip(station, ip)
+                    except Exception:
+                        _raw = str(ip or getattr(station, "current_ip", "") or "")
+                    if _raw and _raw != "unknown":
+                        _v = _ledger.verdict(_raw, model)
+                        if _v.get("evidence") in ("cooling-expired-retest", "recent-200"):
+                            return 0.0
+            except Exception:
+                pass
+            return rem
         except Exception:
             return 0.0
 
@@ -2790,6 +2894,14 @@ class FreeIPPool:
                 health.pop(old_key, None)
             items = list(health.items())[-max(1, int(limit)) :]
             for (mid, sid, ip), st in items:
+                _raw_rem = max(0.0, float(st.get("blocked_until") or 0.0) - now)
+                _blocked_s = _raw_rem
+                try:
+                    _c = self._ledger_cooling_remaining(mid, None, ip=str(ip))  # type: ignore[arg-type]
+                except Exception:
+                    _c = None
+                if _c is not None:
+                    _blocked_s = min(_raw_rem, max(0.0, _c))
                 out.append(
                     {
                         "model": mid,
@@ -2798,7 +2910,7 @@ class FreeIPPool:
                         "ok": int(st.get("ok") or 0),
                         "n429": int(st.get("n429") or 0),
                         "consecutive_429": int(st.get("consecutive_429") or 0),
-                        "blocked_s": max(0.0, float(st.get("blocked_until") or 0.0) - now),
+                        "blocked_s": _blocked_s,
                         "last_status": st.get("last_status"),
                     }
                 )

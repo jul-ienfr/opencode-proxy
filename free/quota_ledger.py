@@ -582,6 +582,28 @@ class QuotaLedger:
             state = self._get(self._key(ip, model, ts), ts, create=False)
             return bool(state and state.exhausted)
 
+    def cooling_remaining(self, ip: Any, model: str | None, now: float | None = None) -> float | None:
+        """Secondes avant libération du cooldown quota, ou ``None``.
+
+        ``None`` = aucun verdict de cooldown explicite (bucket inconnu,
+        jamais prouvé, ou cooling déjà expiré à re-tester) : l'appelant ne
+        doit appliquer aucun plafond. Sinon, ce « jusqu'à » mural est la
+        borne que plus aucune couche ne doit dépasser (025 INV-7 : le pool
+        ne bloque pas au-delà du verdict ledger).
+        """
+        ts = self._now(now)
+        with self._lock:
+            state = self._get(self._key(ip, model, ts), ts, create=False)
+            if state is None or not state.exhausted:
+                return None
+            reset_at = float(state.reset_at or 0.0)
+            if reset_at <= 0.0:
+                reset_at = next_utc_midnight(ts)
+            if reset_at <= ts:
+                # _refresh lève `exhausted` au prochain accès : expiré.
+                return None
+            return max(0.0, reset_at - ts)
+
     def usable(self, ip: Any, model: str | None, now: float | None = None) -> tuple[bool, str | None]:
         ts = self._now(now)
         with self._lock:

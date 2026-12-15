@@ -365,6 +365,13 @@ class TestApplyPersist:
             payload = _payload("mimo-v2.5-free", "acme-x-free")
             mapping = {u: _FakeResp(200, payload) for u in urls}
             _install_fake_httpx(monkeypatch, mapping)
+            # [025 P1.E INV-7] Promotion uniquement sur verdict de sonde
+            # explicite : le double accepte tout ce qui est annoncé.
+            monkeypatch.setattr(
+                st,
+                "_FREE_PROBE_GATE",
+                lambda announced, known, base: (set(announced), {"results": {}}),
+            )
             st._ensure_free_models_sync()
             # both frees discovered, both in MODELS
             assert {"mimo-v2.5-free", "acme-x-free"} <= st.FREE_MODELS

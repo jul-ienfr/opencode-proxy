@@ -217,18 +217,37 @@ une IP qui sert (IV/XVIII).
 
 ### P1.E — Horloges unifiées et promotion prouvée (US6)
 
-- [ ] T020 [P1] [US6] Unifier les horloges : la couche pool ne bloque pas
+- [x] T020 [P1] [US6] Unifier les horloges : la couche pool ne bloque pas
   au-delà du verdict ledger (900 s pool vs 120 s ledger,
   `free/pool/__init__.py:2464-2466` vs `free/quota_ledger.py:468`) ; un seul
   200 n'efface pas tout l'historique modèle (confirmation en 2 temps,
   `:2428-2434`). **Preuve** : IP libérée par le ledger = routable partout ;
   429 global sur ≥ 2 IP avant cooldown modèle. (FR-015, INV-7)
-- [ ] T021 [P1] [US6] Supprimer la promotion `announce-only` sans preuve
+  - **Réalisé (2026-12-15)** : plafond ledger explicite à l'écriture ET à la
+    lecture (`QuotaLedger.cooling_remaining` + `_ledger_cooling_remaining` :
+    cooling expiré ou verdict `hot` ⇒ quarantaine locale tombée ; `unproven`
+    préserve la durée pool) ; confirmation modèle en 2 temps = 2×200 sur IP
+    distinctes (un 429 réarme) ; plancher code 2 IP distinctes, config
+    livrée `model_global_429_min_ips: 2`. Preuve :
+    `tests/test_p1e_clocks_promotion.py` (horloge, ≥2 IP, 1×200, 4×200 même
+    IP) + `test_three_distinct_ips_open_model_global_backoff` réécrit.
+- [x] T021 [P1] [US6] Supprimer la promotion `announce-only` sans preuve
   (`config/settings.py:1863-1869`) ou marquer `unproven` non routable ;
   activer `stations.quality.enabled` après mesure (sondes légères) ;
   documenter le dimensionnement WARP sur IPv6 distinctes (IPv4 NAT partagée
   `104.28.230.202` = 1 bucket). **Preuve** : `/api/free-models` — 0 `served`
   non prouvé. (FR-016, SC-006)
+  - **Réalisé (2026-12-15)** : gate absente/levée/`None` ⇒ aucune promotion
+    appliquée (les ids déjà connus ne sont ni ajoutés ni purgés) ; 3 tests
+    historiques announce-only réécrits + `test_free_discovery` passe par un
+    verdict explicite. `/api/free-models` dérive `served` de `leg_ok_models`
+    (200 réel), inchangé et désormais cohérent : rien de non prouvé ne
+    devient routable. `stations.quality.enabled` RESTE `false` : l'activation
+    exige la mesure live T022 (sondes légères bornées sur egress distincts),
+    pas un flip à l'aveugle. Dimensionnement WARP documenté dans le
+    CHANGELOG (chaque IPv6 distincte = 1 bucket ; IPv4 NAT partagée
+    `104.28.230.202` = 1 bucket, confirmé par les blocs `egress_ip` de
+    `config.yaml`).
 - [ ] T022 [P1] [US6] [P] Mesurer les leviers identité/TLS un par un, un seul
   à la fois, sur egress distincts (baseline → identité → TLS ; 200 + contenu
   sur Chat **et** Responses ; 2 IP neuves). **Preuve** : tableau
