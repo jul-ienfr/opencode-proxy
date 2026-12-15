@@ -219,6 +219,42 @@ def test_tier_header_middleware_injects_and_replaces(monkeypatch):
     assert sent[-1]["type"] == "http.response.body"
 
 
+def test_cache_tier_headers_survive_hit_roundtrip():
+    """Un HIT ne relance aucune jambe : la jambe réelle figée au put doit être
+    reposée au rejeu, sinon le middleware la supprime et ne peut rien
+    réinjecter (perte mesurée sur t1/t2/t3 le 2026-12-15)."""
+    saved = (
+        oc._current_actual_tier.get(),
+        oc._current_actual_model.get(),
+        oc._current_requested_tier.get(),
+        oc._current_requested_model.get(),
+        oc._current_fallback.get(),
+    )
+    oc._current_actual_tier.set("free")
+    oc._current_actual_model.set("deepseek-v4.1-flash-free")
+    oc._current_requested_tier.set("free")
+    oc._current_requested_model.set("deepseek-v4.1-flash-free")
+    oc._current_fallback.set(None)
+    try:
+        stored = oc._cached_response_headers()
+    finally:
+        (
+            oc._current_actual_tier.set(saved[0]),
+            oc._current_actual_model.set(saved[1]),
+            oc._current_requested_tier.set(saved[2]),
+            oc._current_requested_model.set(saved[3]),
+            oc._current_fallback.set(saved[4]),
+        )
+
+    assert oc._tier_context_snapshot()["actual_tier"] is None
+    oc._restore_tier_context_from_cache_headers(stored)
+    headers = dict(oc._tier_headers())
+    assert headers["x-opencode-proxy-tier"] == "free"
+    assert headers["x-opencode-proxy-model"] == "deepseek-v4.1-flash-free"
+    assert headers["x-opencode-proxy-requested-tier"] == "free"
+    assert headers["x-opencode-proxy-requested-model"] == "deepseek-v4.1-flash-free"
+
+
 def test_tier_header_middleware_skips_models_list():
     sent: list[dict] = []
 
@@ -245,6 +281,7 @@ def test_stream_actual_marker_only_on_200():
             self.status_code = status_code
 
     oc._current_requested_tier.set("paid")
+    oc._current_requested_model.set("paid-x")
     oc._current_actual_tier.set(None)
     oc._current_actual_model.set(None)
     oc._current_fallback.set(None)
@@ -266,6 +303,8 @@ def test_stream_actual_marker_only_on_200():
 
 def test_stream_start_preannounces_free_before_headers(monkeypatch):
     monkeypatch.setattr(oc, "_resolve_free_model", lambda model: "free-x")
+    oc._current_requested_model.set(None)
+    oc._current_requested_tier.set(None)
     oc._current_actual_tier.set(None)
     oc._current_actual_model.set(None)
     oc._current_fallback.set(None)
