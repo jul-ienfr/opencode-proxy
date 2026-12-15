@@ -500,7 +500,7 @@
     "vpn/__init__.py": 37,
     "vpn/auth.py": 172,
     "vpn/compose_layout.py": 16,
-    "vpn/manager.py": 11605,
+    "vpn/manager.py": 11607,
     "vpn_manager.py": 118
   },
   "generated_from": "C:\\Users\\julie\\Downloads\\opencode-proxy-one",

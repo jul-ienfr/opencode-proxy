@@ -31,6 +31,7 @@ import os
 import subprocess
 
 import pytest
+from _control_overlays import seed_control_overlays
 from test_vpn_freshness import FakeVPNManager, _cfg
 
 import shared_state
@@ -66,6 +67,9 @@ def _env_map(path):
 
 
 def _seed_env(tmp_path, **kv):
+    # [P1.D/025, INV-6] Overlay obligatoire : tout compose temporaire des
+    # tests doit fournir les 6 overlays nominaux avant _station_compose_command.
+    seed_control_overlays(tmp_path)
     with open(tmp_path / ".env", "a", encoding="utf-8") as f:
         for k, v in kv.items():
             f.write(f"{k}={v}\n")
@@ -110,10 +114,20 @@ async def test_apply_stack_four_stations_writes_env_and_composes(tmp_path, monke
     assert env["VPN_TYPE"] == "openvpn", "non-station vars preserved"
     assert env["SOME_SECRET"] == "abc123", "secrets preserved"
     (args, timeout, _env) = managers[0].cmds[-1]
+    # [P1.D/025] overlay obligatoire par station active dans l'argv.
+    _ov = tmp_path / "deploy" / "compose"
     assert args == [
         "compose",
         "-f",
         str(compose),
+        "-f",
+        str(_ov / "compose-control-plane-1.yml"),
+        "-f",
+        str(_ov / "compose-control-plane-2.yml"),
+        "-f",
+        str(_ov / "compose-control-plane-3.yml"),
+        "-f",
+        str(_ov / "compose-control-plane-4.yml"),
         "up",
         "-d",
         "--force-recreate",
@@ -179,10 +193,17 @@ async def test_apply_stack_downscale_prunes_stale_keys(tmp_path, monkeypatch):
     assert "VPN_TYPE_STATION4" not in env, "downscaled station-4 var pruned"
     assert "VPN_TYPE_STATION6" not in env
     (args, _, _) = managers[0].cmds[-1]
+    _ov = tmp_path / "deploy" / "compose"
     assert args == [
         "compose",
         "-f",
         str(compose),
+        "-f",
+        str(_ov / "compose-control-plane-1.yml"),
+        "-f",
+        str(_ov / "compose-control-plane-2.yml"),
+        "-f",
+        str(_ov / "compose-control-plane-3.yml"),
         "up",
         "-d",
         "--force-recreate",
@@ -198,6 +219,7 @@ async def test_apply_stack_fallback_legacy_pair_when_registry_empty(tmp_path, mo
     exactly as before, a standalone station 3 only targets itself."""
     monkeypatch.setattr(shared_state, "vpn_managers", [], raising=False)
     compose = tmp_path / "docker-compose.yml"
+    seed_control_overlays(tmp_path)
     monkeypatch.setenv("VPN_DOCKER_COMPOSE_FILE", str(compose))
     (tmp_path / "wireguard.env").write_text("PRIVATE_KEY=x\n", encoding="utf-8")
 

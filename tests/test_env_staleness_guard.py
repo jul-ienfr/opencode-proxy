@@ -37,6 +37,7 @@ import os
 import sqlite3
 
 import pytest
+from _control_overlays import seed_control_overlays
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 from test_vpn_freshness import FakeVPNManager, _cfg
@@ -87,6 +88,9 @@ def _cfg_with(tmp_path, **over):
 
 def _compose(tmp_path, monkeypatch):
     compose = tmp_path / "docker-compose.yml"
+    # [P1.D/025, INV-6] Overlay obligatoire : le compose temporaire doit
+    # fournir les 6 overlays nominaux, sinon _station_compose_command lève.
+    seed_control_overlays(tmp_path)
     monkeypatch.setenv("VPN_DOCKER_COMPOSE_FILE", str(compose))
     return compose
 

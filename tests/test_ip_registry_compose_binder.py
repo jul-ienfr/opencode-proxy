@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
+
 from free.ip_registry.adapters import compose_binder as compose_module
 from free.ip_registry.adapters.compose_binder import ComposeHostnameBinder
 
@@ -17,6 +19,20 @@ class FakeRunner:
     def __call__(self, command, cwd):
         self.calls.append((list(command), cwd))
         return subprocess.CompletedProcess(command, self.returncode, "", self.stderr)
+
+
+@pytest.fixture(autouse=True)
+def _control_overlays_present(tmp_path):
+    """[P1.D/025, INV-6] Les overlays sont obligatoires : le harnais nominal
+    les crée vides pour les 6 stations. Le cas « overlay manquant » reste
+    testé explicitement dans tests/test_p1d_deadline_overlay.py.
+    """
+    for station in range(1, 7):
+        path = tmp_path / "deploy" / "compose" / f"compose-control-plane-{station}.yml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_text("services: {}\n", encoding="utf-8")
+    yield
 
 
 def test_run_drops_stale_station_env(monkeypatch, tmp_path):
@@ -285,8 +301,8 @@ def test_image_stale_detects_a_legacy_container(tmp_path):
 
 
 def test_dns_ladder_stale_detects_a_changed_override(tmp_path):
-    logs = tmp_path / "logs"
-    logs.mkdir()
+    logs = tmp_path / "deploy" / "compose"
+    logs.mkdir(parents=True, exist_ok=True)
     (logs / "compose-control-plane-2.yml").write_text(
         "services:\n  vpn-gluetun-2:\n    environment:\n"
         "      DNS_LADDER: plain,dot\n",
@@ -304,8 +320,8 @@ def test_dns_ladder_stale_detects_a_changed_override(tmp_path):
 
 
 def test_dns_ladder_fresh_does_not_force_a_recreate(tmp_path):
-    logs = tmp_path / "logs"
-    logs.mkdir()
+    logs = tmp_path / "deploy" / "compose"
+    logs.mkdir(parents=True, exist_ok=True)
     (logs / "compose-control-plane-2.yml").write_text(
         "services:\n  vpn-gluetun-2:\n    environment:\n"
         "      DNS_LADDER: plain,dot\n",
@@ -323,8 +339,8 @@ def test_dns_ladder_fresh_does_not_force_a_recreate(tmp_path):
 
 
 def test_transport_timeouts_stale_detects_a_changed_budget(tmp_path):
-    logs = tmp_path / "logs"
-    logs.mkdir()
+    logs = tmp_path / "deploy" / "compose"
+    logs.mkdir(parents=True, exist_ok=True)
     (logs / "compose-control-plane-2.yml").write_text(
         "services:\n  vpn-gluetun-2:\n    environment:\n"
         '      TRANSPORT_ATTEMPT_TIMEOUT_S: "100"\n'
@@ -349,8 +365,8 @@ def test_transport_timeouts_stale_detects_a_changed_budget(tmp_path):
 
 
 def test_transport_timeouts_fresh_does_not_force_a_recreate(tmp_path):
-    logs = tmp_path / "logs"
-    logs.mkdir()
+    logs = tmp_path / "deploy" / "compose"
+    logs.mkdir(parents=True, exist_ok=True)
     (logs / "compose-control-plane-2.yml").write_text(
         "services:\n  vpn-gluetun-2:\n    environment:\n"
         '      TRANSPORT_ATTEMPT_TIMEOUT_S: "100"\n'
@@ -375,8 +391,8 @@ def test_transport_timeouts_fresh_does_not_force_a_recreate(tmp_path):
 
 
 def test_egress_sources_stale_detects_a_changed_source_list(tmp_path):
-    logs = tmp_path / "logs"
-    logs.mkdir()
+    logs = tmp_path / "deploy" / "compose"
+    logs.mkdir(parents=True, exist_ok=True)
     (logs / "compose-control-plane-2.yml").write_text(
         "services:\n  vpn-gluetun-2:\n    environment:\n"
         "      CONTROL_EGRESS_SOURCES: http:cloudflare,http:ipify\n",
@@ -394,8 +410,8 @@ def test_egress_sources_stale_detects_a_changed_source_list(tmp_path):
 
 
 def test_egress_sources_fresh_does_not_force_a_recreate(tmp_path):
-    logs = tmp_path / "logs"
-    logs.mkdir()
+    logs = tmp_path / "deploy" / "compose"
+    logs.mkdir(parents=True, exist_ok=True)
     (logs / "compose-control-plane-2.yml").write_text(
         "services:\n  vpn-gluetun-2:\n    environment:\n"
         "      CONTROL_EGRESS_SOURCES: http:cloudflare,http:ipify\n",
@@ -442,7 +458,7 @@ def test_override_path_is_per_station(tmp_path):
 async def test_assign_and_drift_use_the_same_versioned_control_overlay(tmp_path):
     runner = FakeRunner()
     versioned = tmp_path / "deploy" / "compose" / "compose-control-plane-2.yml"
-    versioned.parent.mkdir(parents=True)
+    versioned.parent.mkdir(parents=True, exist_ok=True)
     versioned.write_text(
         "services:\n  vpn-gluetun-2:\n    image: gluetun-016:local\n"
         "    environment:\n      DNS_LADDER: plain\n",
@@ -477,7 +493,8 @@ async def test_assign_layers_existing_extra_compose_files(tmp_path):
 
     assert result.ok
     command, _ = runner.calls[0]
-    assert command.count("-f") == 3
+    # [P1.D/025] base + override hostname + overlay obligatoire + extra = 4
+    assert command.count("-f") == 4
     assert str(extra) in command
     assert str(missing) not in command
 

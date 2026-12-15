@@ -3,6 +3,7 @@
 import time
 
 import pytest
+from _control_overlays import seed_control_overlays
 from test_vpn_freshness import FakeVPNManager, _cfg
 
 import vpn_manager as vm
@@ -133,6 +134,8 @@ async def test_canary_cache_invalidated_after_ov_to_wg_flip(tmp_path):
     tmpdir = str(tmp_path)
     compose = os.path.join(tmpdir, "docker-compose.yml")
     open(compose, "w").write("services: {}")
+    # [P1.D/025, INV-6] Overlay obligatoire pour _station_compose_command.
+    seed_control_overlays(tmp_path)
     m._compose_file_path = lambda: compose
     m._stack_effective = "openvpn"
     m._wg_canary_state = {"ok": True, "at": clock()}

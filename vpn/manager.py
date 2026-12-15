@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Any
 
 import shared_state
 from core.testing import under_test
-from vpn.compose_layout import control_plane_overlay
+from vpn.compose_layout import required_control_plane_overlay
 
 if TYPE_CHECKING:  # annotation seule — pas d'import runtime (déjà injecté en paramètre)
     from shared_rotation import SharedRotationState
@@ -6647,9 +6647,11 @@ class VPNManager:
     def _station_compose_command(self, compose_file: str, stations: list[int]) -> list[str]:
         command = ["compose", "-f", compose_file]
         for station in sorted(set(stations)):
-            overlay = control_plane_overlay(Path(compose_file).parent, station)
-            if overlay is not None:
-                command += ["-f", str(overlay)]
+            # [P1.D/025, INV-6] Overlay obligatoire : sans lui la station
+            # démarrerait sur l'image upstream sans control plane. Erreur
+            # explicite au boot plutôt qu'un compose silencieux dégradé.
+            overlay = required_control_plane_overlay(Path(compose_file).parent, station)
+            command += ["-f", str(overlay)]
         return command
 
     async def _compose_up_impl(self, force_recreate: bool = False) -> None:

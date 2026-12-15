@@ -199,12 +199,21 @@ une IP qui sert (IV/XVIII).
 
 ### P1.D — Bascule bornée et overlays obligatoires (US5)
 
-- [ ] T019 [P1] [US5] Deadline **globale** de switch côté client
+- [x] T019 [P1] [US5] Deadline **globale** de switch côté client
   (`free/control_plane/client.py:454-457,488` : timeout HTTP = wait + 135 s
   rejoué ×3 aujourd'hui) ; rendre les overlays control-plane obligatoires
   (compose principal ou garde-fou boot). **Preuve** : durée totale d'un
   switch en échec ≤ borne mesurée ; station sans overlay = erreur explicite
   au boot. (FR-014, INV-6, SC-005)
+  — fait 2026-12-16 : deadline globale câblée dans `switch`/`rotate`/
+  `rollback` (POST borné à la fenêtre restante, retries et backoff arrêtés
+  à l'échéance, attente du job sans +5 s) ; `_http_timeout` ne rajoute plus
+  135 s. Overlays obligatoires via
+  `vpn.compose_layout.required_control_plane_overlay` (erreur explicite
+  `missing-overlay:` côté binder, `MissingControlPlaneOverlay` côté
+  manager). Tests `tests/test_p1d_deadline_overlay.py` rouges avant
+  (6 échecs), verts après (6/6) ; harnais binder réalimenté avec les
+  overlays versionnés nominaux.
 
 ### P1.E — Horloges unifiées et promotion prouvée (US6)
 
