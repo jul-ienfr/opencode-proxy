@@ -195,11 +195,17 @@ une IP qui sert (IV/XVIII).
   documenter le dimensionnement WARP sur IPv6 distinctes (IPv4 NAT partagée
   `104.28.230.202` = 1 bucket). **Preuve** : `/api/free-models` — 0 `served`
   non prouvé. (FR-016, SC-006)
-- [ ] T022 [P1] [US6] [P] Mesurer les leviers identité/TLS un par un, un seul
+- [x] T022 [P1] [US6] [P] Mesurer les leviers identité/TLS un par un, un seul
   à la fois, sur egress distincts (baseline → identité → TLS ; 200 + contenu
   sur Chat **et** Responses ; 2 IP neuves). **Preuve** : tableau
   egress/levier/verdict dans `docs/evidence/` ; aucun levier « validé » sans
   mesure live. (FR-017)
+  — fait 2026-12-15 : `scripts/measure_free_wire.py` étendu (Chat + Responses,
+  vérification d'egress, `--json-out`) + `scripts/measure_free_levers_campaign.py`
+  (3 états, 2 IP neuves/état, rotation WARP, fraîcheur ledger). Mesure live :
+  baseline WARP 4/3 (2.4.1), identité WARP 11/5 (2.3.0), TLS WARP 8/9
+  (variations distinctes) — 200 + contenu sur Chat et Responses partout ;
+  tableau et JSON dans `docs/evidence/leviers-identite-tls-2026-12-15.*`.
 
 **Checkpoint P1** : quickstart P1 vert ; invariants INV-1..INV-7 tests verts ;
 live borné 6 min sans `ladder exhausted`.

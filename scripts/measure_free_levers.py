@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 DEFAULT_BASE = "http://localhost:4000"
 DEFAULT_CHAT_MODEL = "deepseek-v4.1-flash-free"
-DEFAULT_RESPONSES_MODEL = "muse-spark-1.3-contributor-free"
+DEFAULT_RESPONSES_MODEL = "muse-ember-1.1-free"
 
 
 def _post(url: str, payload: dict, timeout: float) -> tuple[int, str]:
