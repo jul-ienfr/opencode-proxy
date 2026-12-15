@@ -253,9 +253,18 @@ une IP qui sert (IV/XVIII).
   sur Chat **et** Responses ; 2 IP neuves). **Preuve** : tableau
   egress/levier/verdict dans `docs/evidence/` ; aucun levier « validé » sans
   mesure live. (FR-017)
+  - **Non exécuté (2026-12-15)** : préconditions cartographiées (IPv6 WARP
+    neuves candidates, process live en double levier donc inutilisable pour
+    isoler baseline→identité→TLS) mais aucune sonde free envoyée. Aucun levier
+    validé ; `stations.quality.enabled` reste `false`.
 
-**Checkpoint P1** : quickstart P1 vert ; invariants INV-1..INV-7 tests verts ;
-live borné 6 min sans `ladder exhausted`.
+**Checkpoint P1 — PARTIEL (2026-12-15)** : quickstart P1 vert (sélection
+`mask/station_identity/quota_ledger/control_plane/free_pool/free_models`
+exit 0) ; tests P1.C/D/E 20/20 verts ; observation DNS bornée 6 min en lecture
+seule : 0 `ladder exhausted`, 6/6 healthy. **Reste non prouvé** : T022 (aucun
+levier validé) et FR-011 live (conteneurs encore sur l'ancien env
+`DNS_UPSTREAM_RESOLVER_TYPE=dot`, recréation avec overlays requise). Preuve :
+`docs/evidence/025-checkpoint-p1-2026-12-15.md`.
 
 ---
 
