@@ -180,6 +180,15 @@ static/*.br
 .audit-logs-wt/
 # worktrees d'agents d'audit (jetables, mais lintes par ruff s'ils sont visibles)
 .trou*-wt/
+tmp_p1b_*/
+tmp_p1c_wt/
+tmp_gluetun_remote/
+_dbg_plugin.py
+pytest_dbg*.txt
+pytest_err.txt
+pytest_one.txt
+pytest_out.txt
+pytest_q*.txt
 
 # ── Audit alignement 2026-10-20 : artefacts lourds, NE PAS COMMITTER ──────
 # Le binaire officiel OpenCode (180 Mo) + l'archive de release (59 Mo) +
