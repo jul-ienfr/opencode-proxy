@@ -281,9 +281,24 @@ chaque extraction. Ordre imposé par la taille des spans et les couplages.
   (`_try_free_model_first`, `_open_free_stream`, cooldowns, probes,
   `_free_wire_body`) avec état explicite injecté. **Preuve** : quota/429
   testable sans boot complet ; suite verte. (FR-019)
-- [ ] T025 [P2] [US7] Boot → `server/lifespan.py` (`lifespan` 1 192 l. +
+- [x] T025 [P2] [US7] Boot → `server/lifespan.py` (`lifespan` 1 192 l. +
   superviseurs subprocess dédupliqués ×4). **Preuve** : imports tardifs du
   boot en baisse mesurée ; boot ≤ 1 200 ms tenu. (FR-020, SC-008)
+  - **Réalisé (2026-12-16)** : corps du lifespan déplacé verbatim dans
+    `server/lifespan.py` (1 285 l.) ; `opencode.py` passe de 34 297 à
+    33 081 l. L'état et les helpers de la façade sont injectés par un proxy
+    runtime (`_LifespanRuntimeProxy`) résolu À L'APPEL : les monkeypatches de
+    test (`oc._debug`, `oc._db_conn`, …) restent actifs. Superviseurs
+    subprocess dédupliqués dans `server/supervisors.py` (`lock_pid_alive`,
+    `spawn_detached`) : les blocs PID-lock/`Popen` dupliqués fresh-chain et
+    station SLO n'existent plus dans `opencode.py`. Imports tardifs
+    d'`opencode.py` : 259 → 224 (-35). Preuve :
+    `tests/test_p2_t025_boot_extraction.py` (6/6) ; gardes de source
+    historiques (`test_boot_lifespan_nonblocking`, `test_boot_fanout`,
+    `test_boot_db_phase2`) et budget d'import verts ;
+    `quality_gate --with-soak` 9/9 PASS ; `ci_contracts` 519/519 ; ruff,
+    mypy 23 sources (+ `server/*`), ratchets alignés (`opencode.py` 33 081,
+    `server/lifespan.py` 1 285, `server/supervisors.py` 54).
 - [x] T026 [P2] [US7] [P] DB writer → `app/db/writer.py` (`_db_writer_loop`,
   `_save_request`, token counters) — extraction mécanique, retire la
   connexion créée à l'import. **Preuve** : suite verte. (FR-021)
