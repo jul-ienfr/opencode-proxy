@@ -169,7 +169,10 @@ class TestTheCallSitesDeclareTheirClientProtocol:
         )
 
     def test_chat_handler_passes_openai(self):
-        source = (ROOT / "opencode.py").read_text(encoding="utf-8")
+        source = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in [ROOT / "opencode.py", *(ROOT / "app" / "handlers").glob("*.py")]
+        )
         bloc = source.split("async def chat_completions(request: Request):", 1)[1]
         appels = bloc.count("_stream_error_response(") + bloc.count("_free_stream_refuse_bytes(")
         declares = bloc.count('client_protocol="openai"')

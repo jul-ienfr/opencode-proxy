@@ -277,20 +277,22 @@ chaque extraction. Ordre imposé par la taille des spans et les couplages.
   (`messages` 3 658 l., `chat_completions` 3 012, `responses` 1 971,
   `systemone` + générateurs) ; alias de ré-export dans `opencode.py`.
   **Preuve** : suite verte ; imports par l'ancien chemin OK. (FR-018)
-  - **Tranches 1–2 réalisées (2026-12-16)** : `systemone` (451 l.),
+  - **Tranches 1–3 réalisées (2026-12-16)** : `systemone` (451 l.),
     `_systemone_free_via_pool` (612 l.) et `responses_compact` (68 l.) dans
-    `app/handlers/systemone.py` / `responses_compact.py`, puis le handler
-    `/v1/responses` (1 978 l. + générateurs imbriqués) dans
-    `app/handlers/responses.py` (2 099 l. — baseline intermédiaire assumée,
-    découpe prévue). Proxy runtime `app/handlers/_runtime.py` (résolution
-    tardive ; patchs `oc.*` actifs), routes ré-enregistrées dans la façade.
-    `opencode.py` passe de 33 081 à 29 983 l. Preuve :
-    `tests/test_p2_t023_handlers.py` + contrats responses adaptés (lecture
-    combinée façade + `app/handlers/`) ; suite complète verte ;
-    `quality_gate --with-soak` 9/9 PASS ; `ci_contracts` 519/519 ; ratchets
-    (`opencode.py` 29 983, `systemone.py` 1 163, `responses_compact.py` 103,
-    `responses.py` 2 099 baseline, `_runtime.py` 44). **Reste** : `messages`
-    et `chat_completions` (+ générateurs) en tranches suivantes.
+    `app/handlers/systemone.py` / `responses_compact.py` ; le handler
+    `/v1/responses` (1 978 l.) dans `app/handlers/responses.py` (2 099 l.) ;
+    le handler `/v1/chat/completions` (3 016 l., générateurs imbriqués inclus)
+    dans `app/handlers/chat_completions.py` (3 194 l.) — les deux gros modules
+    restent des baselines intermédiaires assumées, découpe prévue. Proxy
+    runtime `app/handlers/_runtime.py` (résolution tardive ; patchs `oc.*`
+    actifs), routes ré-enregistrées dans la façade. `opencode.py` passe de
+    33 081 à 26 972 l. Preuve : `tests/test_p2_t023_handlers.py` + contrats
+    responses/chat adaptés (lecture combinée façade + `app/handlers/`) ; suite
+    complète verte ; `quality_gate --with-soak` 9/9 PASS ; `ci_contracts`
+    519/519 ; ratchets (`opencode.py` 26 972, `systemone.py` 1 163,
+    `responses_compact.py` 103, `responses.py` 2 099, `chat_completions.py`
+    3 194, `_runtime.py` 44). **Reste** : `messages` (+ générateurs) en
+    tranche suivante.
 - [ ] T024 [P2] [US7] Orchestration free → `free/engine.py`
   (`_try_free_model_first`, `_open_free_stream`, cooldowns, probes,
   `_free_wire_body`) avec état explicite injecté. **Preuve** : quota/429

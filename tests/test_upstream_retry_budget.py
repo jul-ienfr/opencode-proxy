@@ -144,8 +144,13 @@ def test_config_illisible_retombe_sur_le_budget_connu(fake_yaml, monkeypatch):
 
 
 def _src():
-    with open(oc.__file__, encoding="utf-8") as fh:
-        return fh.read()
+    """Façade + handlers extraits : les sites de la jambe Chat ont migré vers
+    ``app/handlers/`` (T023) et doivent rester comptés ensemble."""
+    base = _ROOT / "opencode.py"
+    return "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in [base, *(base.parent / "app" / "handlers").glob("*.py")]
+    )
 
 
 def test_un_seul_point_de_lecture_du_budget():
