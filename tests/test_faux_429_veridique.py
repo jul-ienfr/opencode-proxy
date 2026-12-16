@@ -290,8 +290,15 @@ def test_E4_collect_stream_503_anthropique_veridique():
     assert "quota" not in err.get("message", "").lower()
     # décision C1 documentée en code (HTTP JSON véridique, pas SSE)
     import inspect
+    from pathlib import Path
 
-    src = inspect.getsource(oc)
+    root = Path(oc.__file__).resolve().parent
+    src = "\n".join(
+        [
+            inspect.getsource(oc),
+            *(p.read_text(encoding="utf-8") for p in (root / "app" / "handlers").glob("*.py")),
+        ]
+    )
     assert "Lot C1" in src and "_free_refusal_response" in src
 
 

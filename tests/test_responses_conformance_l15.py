@@ -153,7 +153,11 @@ def test_stream_options_include_usage_is_set_on_upstream_calls():
     import re
     from pathlib import Path
 
-    src = Path(__file__).resolve().parent.parent.joinpath("opencode.py").read_text(encoding="utf-8", errors="replace")
+    root = Path(__file__).resolve().parent.parent
+    src = "\n".join(
+        path.read_text(encoding="utf-8", errors="replace")
+        for path in [root / "opencode.py", *(root / "app" / "handlers").glob("*.py")]
+    )
     occurrences = len(re.findall(r'"stream_options"\]\s*=\s*\{"include_usage":\s*True\}', src))
     assert occurrences >= 2, (
         f"include_usage présent {occurrences} fois (<2) : le chunk d'usage final "

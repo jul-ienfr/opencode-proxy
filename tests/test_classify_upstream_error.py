@@ -359,8 +359,13 @@ def test_aucun_test_de_credit_en_dur_ne_survit():
     "Monthly usage limit"))`` sont remplacés par ``_is_credit_exhaustion``. S'il
     en restait un, la famille de motifs divergerait d'un site à l'autre (les
     deux motifs officiels actifs sur sept sites seulement)."""
-    with open(oc.__file__, encoding="utf-8") as fh:
-        body = fh.read()
+    from pathlib import Path
+
+    root = Path(oc.__file__).resolve().parent
+    body = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in [root / "opencode.py", *(root / "app" / "handlers").glob("*.py")]
+    )
     assert 'for x in ("Insufficient balance", "Monthly usage limit")' not in body
     assert body.count("_is_credit_exhaustion(") >= 8, "un site de pause crédit a perdu le helper G1"
 

@@ -8,6 +8,8 @@ oc.* conservés). Ré-enregistrement des routes dans la façade (opencode.py).
 from __future__ import annotations
 
 # ruff: noqa: F821, F841  # noms de la façade injectés par le proxy runtime
+from typing import Any
+
 from fastapi import Request
 
 from app.handlers._runtime import get_runtime
@@ -15,7 +17,6 @@ from app.handlers._runtime import get_runtime
 
 async def _systemone_free_via_pool(endpoint: str, body: dict, headers: dict, forced_pool=None, req_id=None):
     rt = get_runtime()
-    Any = rt.Any
     httpx = rt.httpx
     UpstreamError = rt.UpstreamError
     _EmptyAfterToolDropError = rt._EmptyAfterToolDropError
