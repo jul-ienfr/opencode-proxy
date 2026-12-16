@@ -112,7 +112,10 @@ def test_cleanup_deletes_ancient_rows(tmp_path) -> None:
 
 
 def test_opencode_wires_cap_to_writer_and_cleanup() -> None:
-    src = (ROOT / "opencode.py").read_text(encoding="utf-8")
-    assert 'yaml_get("database", "max_body_chars"' in src
-    assert "max_body_chars=MAX_BODY_STORAGE" in src
-    assert "_db_cleanup_old_bodies, retention, 30, cap" in src
+    # [025 T025] Le lifespan (maintenance hebdo + cap) vit désormais dans
+    # server/lifespan.py ; la façade garde la constante de cap.
+    facade = (ROOT / "opencode.py").read_text(encoding="utf-8")
+    boot = (ROOT / "server" / "lifespan.py").read_text(encoding="utf-8")
+    assert 'yaml_get("database", "max_body_chars"' in facade
+    assert "max_body_chars=MAX_BODY_STORAGE" in facade
+    assert "_db_cleanup_old_bodies, retention, 30, cap" in boot
