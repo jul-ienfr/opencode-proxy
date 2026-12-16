@@ -302,11 +302,11 @@ class StationProbe:
                 return body_raw.replace(needle, replacement, 1).encode("utf-8")
         if body_raw:
             return body_raw.encode("utf-8")
-        import opencode as oc
+        from free.fp import serialize_json_body
 
         body = dict(body)
         body["model"] = model
-        return oc._serialize_json_body(body)
+        return serialize_json_body(body)
 
     @staticmethod
     def _version_for(egress_ip: str) -> str:
@@ -324,9 +324,9 @@ class StationProbe:
         # inside one. The gate does not read this header, but a faithful copy
         # must not invent a third value.
         try:
-            import opencode as oc
+            from free.fp import OPENCODE_PROJECT
 
-            base_project = str(getattr(oc, "_OPENCODE_PROJECT", "") or "global")
+            base_project = str(OPENCODE_PROJECT or "global")
         except Exception:
             base_project = "global"
         profile = generate_profile(
@@ -343,7 +343,7 @@ class StationProbe:
     def _curl_post(url: str, **kwargs: Any) -> Any:
         from curl_cffi import requests as curl_requests
 
-        import opencode as oc
+        from free.fp import get_free_fp_kwargs, serialize_json_body
 
         # curl_cffi's ``json=`` serializes with indent=2 (request.py), while
         # the official Bun client emits compact UTF-8 JSON. The measured
@@ -351,9 +351,9 @@ class StationProbe:
         # free leg (``_serialize_json_body``), never a re-indented body.
         body = kwargs.pop("json", None)
         if body is not None and "content" not in kwargs:
-            kwargs["content"] = oc._serialize_json_body(body)
+            kwargs["content"] = serialize_json_body(body)
         version = str(kwargs.pop("fp_version", "2.4.1") or "2.4.1")
-        impersonate, fp = oc._get_free_fp_kwargs(version)
+        impersonate, fp = get_free_fp_kwargs(version)
         if impersonate:
             kwargs["impersonate"] = impersonate
         if fp:

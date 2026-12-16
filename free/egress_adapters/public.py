@@ -105,8 +105,10 @@ async def probe_public_candidates(
             for candidate in candidates
         }
 
-    import opencode as oc
+    from config.settings import API_BASE_FREE
+    from free.fp import get_free_requester
 
+    free_requester = get_free_requester()
     semaphore = asyncio.Semaphore(max(1, min(12, int(concurrency or 8))))
 
     async def _one(index: int, candidate: dict[str, Any]) -> tuple[str, CandidateProbe]:
@@ -148,7 +150,7 @@ async def probe_public_candidates(
             free_timeout = 25.0 if candidate.get("revalidate") else 15.0
             try:
                 response = await asyncio.wait_for(
-                    oc._do_free_request_curl_cffi(
+                    free_requester(
                         {
                             "model": model,
                             "messages": [{"role": "user", "content": "ping"}],
@@ -156,7 +158,7 @@ async def probe_public_candidates(
                         {},
                         proxy_url=local,
                         station=station,
-                        endpoint=oc.API_BASE_FREE,
+                        endpoint=API_BASE_FREE,
                         timeout=(free_timeout, 60.0),
                     ),
                     timeout=free_timeout + 5.0,

@@ -21,6 +21,7 @@ def register_vpn_config_update_routes(
     persist_vpn_config: Callable[[dict[str, Any]], Any],
     egress_audit: Callable[[str, dict[str, Any]], Any],
     debug: Callable[[str], Any],
+    apply_station_count: Callable[[int], Any] | None = None,
 ) -> None:
     @app.post("/api/vpn-config")
     async def update_vpn_config(request: Request):
@@ -250,9 +251,9 @@ def register_vpn_config_update_routes(
                 requested_station_count = new_count
                 if new_count != len(managers):
                     try:
-                        from opencode import _apply_station_count
-
-                        await _apply_station_count(new_count)
+                        if apply_station_count is None:
+                            raise RuntimeError("apply_station_count non injecté")
+                        await apply_station_count(new_count)
                     except Exception as error:
                         debug(
                             f"  [vpn] station_count hot-reload failed: {error}\n"
@@ -267,9 +268,9 @@ def register_vpn_config_update_routes(
                     managers = getattr(shared_state, "vpn_managers", None) or []
                 else:
                     try:
-                        from opencode import _apply_station_count as sync_count
-
-                        await sync_count(new_count)
+                        if apply_station_count is None:
+                            raise RuntimeError("apply_station_count non injecté")
+                        await apply_station_count(new_count)
                     except Exception as error:
                         debug(
                             f"  [vpn] station_count resync failed: {error}\n"

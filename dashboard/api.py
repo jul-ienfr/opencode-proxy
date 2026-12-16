@@ -2025,9 +2025,9 @@ def _proxy_url(
 def _apply_official_fp(kwargs: dict) -> dict:
     """Apply the measured OpenCode Bun/TLS replay to a curl_cffi call."""
     try:
-        import opencode as oc
+        from free.fp import get_free_fp_kwargs
 
-        impersonate, fp = oc._get_free_fp_kwargs("2.4.1")
+        impersonate, fp = get_free_fp_kwargs("2.4.1")
         if impersonate:
             kwargs["impersonate"] = impersonate
         if fp:
@@ -2280,6 +2280,15 @@ def register_dashboard(
     db_lock=None,
     tools_provider=None,
     conn_getter=None,
+    # [025 T027] Callbacks injectés par la façade opencode (plus d'import
+    # opencode dans dashboard/* ni ses routers) — résolus À L'APPEL côté façade.
+    rebuild_key_cache=None,
+    set_api_key_routing=None,
+    apply_station_count=None,
+    geo_stats_getter=None,
+    direct_cache_getter=None,
+    ip_correlation_getter=None,
+    station_correlation_getter=None,
 ):
     # Serialize dashboard DB reads with the proxy's writers: opencode.py passes
     # its `_db_commit_lock`; without it a private lock still protects the
@@ -2377,6 +2386,7 @@ def register_dashboard(
         host_getter=lambda: HOST,
         api_keys_getter=lambda: API_KEYS,
         api_key_routing_getter=lambda: API_KEY_ROUTING,
+        set_api_key_routing=set_api_key_routing,
         model_limits=lambda models: get_model_limits_for_all(models),
         model_capabilities=lambda models: get_model_capabilities_for_all(models),
         save_env=lambda updates: save_env(updates),
@@ -2403,6 +2413,7 @@ def register_dashboard(
         config_yaml_mtime=lambda: _config_yaml_mtime(),
         config_yaml_known_mtime_setter=_set_config_yaml_known_mtime,
         root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        direct_cache_getter=direct_cache_getter,
     )
 
     from dashboard.routers.config_extra_routes import register_config_extra_routes
@@ -2419,6 +2430,8 @@ def register_dashboard(
         save_custom_routes=lambda body: save_custom_routes(body),
         api_keys_getter=lambda: API_KEYS,
         api_key_routing_getter=lambda: API_KEY_ROUTING,
+        rebuild_key_cache=rebuild_key_cache,
+        set_api_key_routing=set_api_key_routing,
         merge_preserved_api_keys=(
             lambda rows, replace=False: _merge_preserved_api_keys(
                 rows,
@@ -2649,6 +2662,7 @@ def register_dashboard(
         socks5_auto_rotate_state=lambda: _socks5_auto_rotate_state(),
         config_yaml_mtime=lambda: _config_yaml_mtime(),
         config_yaml_known_mtime_getter=lambda: _config_yaml_known_mtime,
+        geo_stats_getter=geo_stats_getter,
     )
 
     from dashboard.routers.free_routes import register_free_status_routes
@@ -2657,21 +2671,13 @@ def register_dashboard(
 
     from dashboard.routers.identity_routes import register_identity_routes
 
-    def _ip_correlation(ips):
-        import opencode as oc
-
-        return oc._free_correlation_report(ips)
-
-    def _station_correlation(labels):
-        import opencode as oc
-
-        return oc._free_station_correlation_report(labels)
-
     register_identity_routes(
         app,
         token_checker=_check_dashboard_token,
-        ip_report_getter=_ip_correlation,
-        station_report_getter=_station_correlation,
+        ip_report_getter=ip_correlation_getter
+        or (lambda ips: {"error": "indisponible"}),
+        station_report_getter=station_correlation_getter
+        or (lambda labels: {"error": "indisponible"}),
     )
 
     from dashboard.routers.pool_routes import register_pool_routes
@@ -2743,6 +2749,7 @@ def register_dashboard(
         persist_vpn_config=lambda updates: _persist_vpn_config(updates),
         egress_audit=lambda action, details: _egress_audit(action, details),
         debug=lambda message: _debug(message),
+        apply_station_count=apply_station_count,
     )
 
     from dashboard.routers.vpn_config_routes import shared_vpn_manager
@@ -2772,6 +2779,7 @@ def register_dashboard(
         managers_getter=_dashboard_managers,
         station_count_getter=None,
         fleet_getter=_fleet_controller,
+        apply_station_count=apply_station_count,
     )
 
     from dashboard.routers.vpn_next_routes import (
@@ -3022,6 +3030,7 @@ def register_dashboard(
         persist_vpn_config=lambda updates: _persist_vpn_config(updates),
         egress_audit=lambda action, details: _egress_audit(action, details),
         debug=lambda message: _debug(message),
+        apply_station_count=apply_station_count,
     )
 
     from dashboard.routers.nordvpn_routes import register_nordvpn_routes

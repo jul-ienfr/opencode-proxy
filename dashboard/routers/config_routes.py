@@ -32,6 +32,7 @@ def register_config_routes(
     apply_server_changes: Callable[..., Any],
     server_manager_getter: Callable[[], Any] | None,
     debug: Callable[[str], Any],
+    set_api_key_routing: Callable[[str], Any] | None = None,
 ) -> None:
     def _manager() -> Any:
         return server_manager_getter() if server_manager_getter else None
@@ -192,12 +193,11 @@ def register_config_routes(
 
         if "routing" in body:
             env_updates["API_KEY_ROUTING"] = body["routing"]
-            try:
-                import opencode as opencode_module
-
-                opencode_module.API_KEY_ROUTING = str(body["routing"])
-            except Exception:
-                pass
+            if set_api_key_routing is not None:
+                try:
+                    set_api_key_routing(str(body["routing"]))
+                except Exception:
+                    pass
 
         if "lang" in body:
             env_updates["PROXY_LANG"] = body["lang"]

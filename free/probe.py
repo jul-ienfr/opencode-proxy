@@ -57,9 +57,9 @@ async def probe_station(station: Any, *, url: str | None = None, timeout: float 
         # fingerprinted and can fail for the wrong reason. The static
         # robots.txt target keeps this probe at zero inference quota.
         try:
-            import opencode as oc
+            from free.fp import get_free_fp_kwargs
 
-            impersonate, fp = oc._get_free_fp_kwargs("2.4.1")
+            impersonate, fp = get_free_fp_kwargs("2.4.1")
             if impersonate:
                 kwargs["impersonate"] = impersonate
             if fp:

@@ -22,6 +22,7 @@ def register_vpn_status_routes(
     socks5_auto_rotate_state: Callable[[], bool],
     config_yaml_mtime: Callable[[], float],
     config_yaml_known_mtime_getter: Callable[[], float],
+    geo_stats_getter: Callable[[], dict[str, Any]] | None = None,
 ) -> None:
     @app.get("/api/vpn-status")
     async def get_vpn_status():
@@ -304,18 +305,13 @@ def register_vpn_status_routes(
                 "rotate": socks5_auto_rotate_state(),
             }
             try:
-                import opencode as opencode_module
-
-                durations = getattr(
-                    opencode_module,
-                    "_geo_pin_duration",
-                    [],
-                )
-                average = sum(durations) / len(durations) if durations else 0
-                has_opencode = True
+                stats = geo_stats_getter() if geo_stats_getter is not None else {}
+                durations = list(stats.get("pin_duration") or [])
+                block_total = int(stats.get("block_total") or 0)
+                queue_depth = len(stats.get("breaker") or {})
             except Exception:
-                durations, average = [], 0
-                has_opencode = False
+                durations, block_total, queue_depth = [], 0, 0
+            average = sum(durations) / len(durations) if durations else 0
             data["geo"] = {
                 "enabled": bool(
                     getattr(settings, "GEO_ENABLED", False)
@@ -323,11 +319,7 @@ def register_vpn_status_routes(
                 "version": int(
                     getattr(settings, "GEO_VERSION", 1) or 1
                 ),
-                "block_total": int(
-                    getattr(opencode_module, "_geo_block_total", 0)
-                )
-                if has_opencode
-                else 0,
+                "block_total": block_total,
                 "pin_latency_avg_ms": round(average, 1),
                 "pin_latency_p95_ms": round(
                     sorted(durations)[int(len(durations) * 0.95)]
@@ -335,11 +327,7 @@ def register_vpn_status_routes(
                     else 0,
                     1,
                 ),
-                "queue_depth": len(
-                    getattr(opencode_module, "_geo_breaker", {})
-                )
-                if has_opencode
-                else 0,
+                "queue_depth": queue_depth,
                 "allow_direct_when_compatible": bool(
                     getattr(
                         settings,

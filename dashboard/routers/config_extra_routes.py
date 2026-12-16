@@ -26,6 +26,8 @@ def register_config_extra_routes(
     save_api_keys: Callable[[Any], Any],
     save_env: Callable[[dict[str, Any]], Any],
     debug: Callable[[str], Any],
+    rebuild_key_cache: Callable[[], Any] | None = None,
+    set_api_key_routing: Callable[[str], Any] | None = None,
 ) -> None:
     def _to_bool(value: Any) -> bool:
         if isinstance(value, bool):
@@ -323,20 +325,18 @@ def register_config_extra_routes(
                 replace=bool(body.get("replace")),
             )
             save_api_keys(merged)
-            try:
-                import opencode as runtime
-
-                runtime._rebuild_key_cache()
-            except Exception as error:
-                debug(f"  [config] key cache rebuild failed: {error}")
+            if rebuild_key_cache is not None:
+                try:
+                    rebuild_key_cache()
+                except Exception as error:
+                    debug(f"  [config] key cache rebuild failed: {error}")
         if "routing" in body:
             save_env({"API_KEY_ROUTING": body["routing"]})
-            try:
-                import opencode as runtime
-
-                runtime.API_KEY_ROUTING = str(body["routing"])
-            except Exception:
-                pass
+            if set_api_key_routing is not None:
+                try:
+                    set_api_key_routing(str(body["routing"]))
+                except Exception:
+                    pass
         return {"status": "ok", "message": "API keys saved."}
 
 

@@ -288,6 +288,12 @@ def _rebuild_key_cache():
     _key_prefix_cache.clear()
 
 
+def _set_api_key_routing(value: str) -> None:
+    """Met à jour API_KEY_ROUTING à chaud (ex-mutation directe depuis le dashboard)."""
+    global API_KEY_ROUTING
+    API_KEY_ROUTING = str(value)
+
+
 def _alias_for_key(api_key: str) -> str:
     """Look up the alias for a given API key. O(1) via dict cache."""
     return _key_alias_cache.get(api_key, "")
@@ -566,7 +572,10 @@ def _ensure_anthropic_beta(headers: dict, body=None) -> dict:
 # ── Boot instrumentation (Phase 0 — chantier vitesse boot) ──
 # T0 pris le plus tôt possible après les imports stdlib : tous les jalons
 # boot sont mesurés en relatif ([boot+X.Xs]) dans debug.log.
-BOOT_T0 = time.monotonic()
+# [025 T027] Horloge et jalon boot partagés (observability.boot, neutre) :
+# gui/tray n'importe plus opencode pour log_boot_phase.
+from observability.boot import BOOT_T0 as BOOT_T0  # noqa: E402
+from observability.boot import log_boot_phase as log_boot_phase  # noqa: E402
 
 # ── Options de démarrage (Phase 6 + 9) ──
 # Posées par __main__ après argparse, AVANT la création de ServerManager.
@@ -589,16 +598,6 @@ BOOT_OPTS: dict[str, Any] = {
 _PROD_RUNTIME = False
 
 
-def log_boot_phase(name: str) -> float:
-    """Log un jalon boot + retourne le temps écoulé depuis BOOT_T0."""
-    try:
-        from dashboard.display import debug as _dbg
-
-        elapsed = time.monotonic() - BOOT_T0
-        _dbg(f"  [boot+{elapsed:.1f}s] {name}")
-        return elapsed
-    except Exception:
-        return time.monotonic() - BOOT_T0
 
 
 # tiktoken — LAZY singleton (Phase 3) : get_encoding("cl100k_base") coûte
@@ -1376,28 +1375,10 @@ def _json_dumps_str(obj, **kw) -> str:
 _JSON_LIB = "orjson"
 
 
-def _serialize_json_body(body) -> bytes:
-    """Pré-sérialise le corps JSON une seule fois (orjson) — les bytes sont
-    réutilisés tels quels entre retries/hedges au lieu de re-payer un dumps
-    stdlib sur la loop à chaque tentative (équivalent de json=body).
-    [tool-names ≤64] strip défensif de la clé privée _tool_name_map :
-    la map aller→retour ne doit JAMAIS être sérialisée à l'upstream
-    (les callers la poppent en local pour le restore-retour).
-    [msg_18e84c912f240-1b] strip du marqueur interne
-    _has_synthetic_reasoning_items (retry-once local) : inconnu de
-    l'upstream /responses → 400 `unknown parameter` systématique sur les
-    tours avec historique reasoning. Consommé pré-sérialisation par le
-    retry-once — le strip wire ne change rien à la logique locale."""
-    if isinstance(body, (bytes, bytearray, memoryview)):
-        return bytes(body)
-    if isinstance(body, dict) and (_TOOL_NAME_MAP_KEY in body or _HAS_SYNTHETIC_REASONING_KEY in body):
-        # Copie filtrante : ne JAMAIS muter le dict appelant — la map
-        # aller→retour doit survivre aux sends pour le restore-retour
-        # (pops aux restores non-stream, slot SSE en stream), et le marqueur
-        # doit survivre pour le retry-once du caller. Alloc seulement quand
-        # une clé privée est présente (cas rares).
-        body = {k: v for k, v in body.items() if k != _TOOL_NAME_MAP_KEY and k != _HAS_SYNTHETIC_REASONING_KEY}
-    return _json_dumps(body)
+# [025 T027] Ponts neutres free.fp (le wire officiel n'importe plus opencode).
+from free import fp as _free_fp  # noqa: E402
+
+_serialize_json_body = _free_fp.serialize_json_body
 
 
 def _with_json_content_type(headers):
@@ -1857,6 +1838,27 @@ _geo_pin_duration: list = []  # histogram buckets (ms)
 _geo_pin_duration_max: int = 200
 _geo_block_total = 0
 _geo_forced_pool: set | None = None
+# [025 T027] Caches directs déplacés ici pour être lisibles par les snapshots
+# injectés au dashboard (plus d'import opencode côté routers).
+_direct_country_cache: dict[str, Any] = {"country": "", "ts": 0.0, "ip": ""}
+_direct_ip_cache: dict[str, Any] = {"ip": "", "ts": 0.0}
+
+
+def _geo_stats_snapshot() -> dict[str, Any]:
+    """Instantané geo exposé au dashboard (injecté, sans cycle)."""
+    return {
+        "pin_duration": _geo_pin_duration,
+        "block_total": _geo_block_total,
+        "breaker": _geo_breaker,
+    }
+
+
+def _direct_cache_snapshot() -> dict[str, str]:
+    """Caches pays/IP directs lus par /api/geo/notifications."""
+    return {
+        "direct_country": _direct_country_cache.get("country", ""),
+        "direct_ip": _direct_country_cache.get("ip", "") or _direct_ip_cache.get("ip", ""),
+    }
 # [plan 18/08 §4] Serializes POST /api/vpn-config station_count hot-reloads
 # (upscale/downscale) — two interleaved POSTs must never race the registry
 # or the pool's set_stations swap.
@@ -4643,6 +4645,15 @@ register_dashboard(
     db_lock=_db_commit_lock,
     tools_provider=lambda: set(_tools_used_seen),
     conn_getter=_db_conn,
+    # [025 T027] Callbacks injectés aux routers : plus aucun import opencode
+    # hors façade (résolus À L'APPEL, patchs de test conservés).
+    rebuild_key_cache=lambda: _rebuild_key_cache(),
+    set_api_key_routing=lambda value: _set_api_key_routing(value),
+    apply_station_count=lambda count: _apply_station_count(count),
+    geo_stats_getter=_geo_stats_snapshot,
+    direct_cache_getter=_direct_cache_snapshot,
+    ip_correlation_getter=lambda ips: _free_correlation_report(ips),
+    station_correlation_getter=lambda labels: _free_station_correlation_report(labels),
 )
 
 
@@ -6605,63 +6616,14 @@ _OPENCODE_OFFICIAL_UA_V2 = os.getenv("OPENCODE_OFFICIAL_UA_V2", "opencode/prod/2
 _OPENCODE_CLIENT_NAME = os.getenv("OPENCODE_CLIENT_NAME", "cli")
 
 
-def _official_project_id() -> str:
-    """``x-opencode-project`` officiel = ID de projet, PAS une constante.
-
-    Dérivation extraite du binaire 1.18.31 (``Project.resolve``) :
-        let F = repo.discover(dir)
-        if(!F) return {id: ID.global}                      # hors dépôt git
-        let I = readFileString(join(commonDirectory,"opencode"))  # fichier .git/opencode
-        let L = (git remote get-url origin → hash) ?? I ?? rootCommit
-        return {id: L ?? ID.global}
-
-    Donc : hors dépôt → « global » ; sinon le contenu de
-    ``<git-common-dir>/opencode`` s'il existe (c'est le cas ici : il contient
-    ``a24ad984335289d5bb037e290b55f7fb5e04ce6b``, EXACTEMENT la valeur
-    observée chez le vrai client), à défaut le hash du remote, à défaut le
-    commit racine.
-
-    Le gate 403 ne discrimine PAS cette valeur (4 variantes testées → 200) :
-    c'est de la fidélité de copie, pas une condition d'accès. On reste
-    néanmoins fidèle puisque c'est l'instruction.
-    """
-    import subprocess as _sp
-
-    def _git(*args: str) -> str:
-        try:
-            r = _sp.run(
-                ["git", *args],
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
-                creationflags=0x08000000 if os.name == "nt" else 0,
-            )
-            return r.stdout.strip() if r.returncode == 0 else ""
-        except Exception:
-            return ""
-
-    try:
-        common = _git("rev-parse", "--git-common-dir")
-        if common:
-            p = common if os.path.isabs(common) else os.path.join(os.getcwd(), common)
-            f = os.path.join(p, "opencode")
-            if os.path.isfile(f):
-                with open(f, encoding="utf-8", errors="replace") as fh:
-                    v = fh.read().strip()
-                if v:
-                    return v
-        root = _git("rev-list", "--max-parents=0", "HEAD").splitlines()
-        if root and root[0].strip():
-            return root[0].strip()
-    except Exception:
-        pass
-    return "global"
+# [025 T027] Dérivation x-opencode-project extraite dans free.fp (module
+# neutre, utilisé aussi par free/ip_registry/adapters/probe.py).
+_official_project_id = _free_fp.official_project_id
 
 
 # Résolu une fois au chargement (le client le fait aussi par session) puis
 # mémoïsé : pas de `git` sur le chemin chaud d'une requête.
-_OPENCODE_PROJECT = os.getenv("OPENCODE_PROJECT") or _official_project_id()
+_OPENCODE_PROJECT = _free_fp.OPENCODE_PROJECT
 # Endpoint amont TypeSafe SystemOne (Jev) — documenté :
 # https://opencode.ai/docs/fr/zen/#jev — ni /chat/completions ni /messages
 # ni /responses : le corps est {model, state, questions}. Vérifié live
@@ -6816,6 +6778,18 @@ def _get_free_fp_kwargs(
         return _OPENCODE_TLS_IMPERSONATE, None
     fp = _free_fp_override(version, header_names, egress_ip)
     return "", fp
+
+# [025 T027] Ponts neutres free.fp : fournisseurs résolus À L'APPEL — les tests
+# qui patchent oc._get_free_fp_kwargs / oc._do_free_request_curl_cffi restent
+# actifs pour free/* et dashboard/* sans import croisé.
+def _free_fp_provider(version: str = "", header_names=(), egress_ip: str = ""):
+    if header_names or egress_ip:
+        return _get_free_fp_kwargs(version, header_names, egress_ip)
+    return _get_free_fp_kwargs(version)
+
+
+_free_fp.bind_free_fp_provider(_free_fp_provider)
+_free_fp.bind_free_requester(lambda: _do_free_request_curl_cffi)
 
 
 # ── Corps conformes-grille pour la jambe free (gate 2026-09-18, volet body) ──
@@ -14767,8 +14741,6 @@ async def _get_cached_public_ip() -> str:
     return cached["ip"] if cached["via_tunnel"] == expect_tunnel else "unknown"
 
 
-_direct_country_cache: dict[str, Any] = {"country": "", "ts": 0.0, "ip": ""}
-
 
 async def _get_direct_ip() -> str:
     """Get the direct (non-tunnel) public IP. Always probes direct,
@@ -14786,8 +14758,6 @@ async def _get_direct_ip() -> str:
         pass
     return "unknown"
 
-
-_direct_ip_cache: dict[str, Any] = {"ip": "", "ts": 0.0}
 
 
 async def _free_direct_egress_ip() -> str:

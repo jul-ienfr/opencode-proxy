@@ -19,6 +19,7 @@ def register_egress_mode_routes(
     persist_vpn_config: Callable[[dict[str, Any]], Any],
     egress_audit: Callable[[str, dict[str, Any]], Any],
     debug: Callable[[str], Any],
+    apply_station_count: Callable[[int], Any] | None = None,
 ) -> None:
     @app.get("/api/vpn/public-proxies")
     async def get_vpn_public_proxies():
@@ -218,10 +219,8 @@ def register_egress_mode_routes(
                     wanted = resolved_station_count(
                         getattr(runtime_settings, "IP_ROTATION", {}) or {}
                     )
-                    if wanted > len(managers):
-                        from opencode import _apply_station_count
-
-                        await _apply_station_count(wanted)
+                    if wanted > len(managers) and apply_station_count is not None:
+                        await apply_station_count(wanted)
                         managers = managers_getter()
                         for manager in managers:
                             manager.proxy_mode = runtime_mode

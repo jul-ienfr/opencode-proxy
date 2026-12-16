@@ -61,7 +61,14 @@ class _FakePool:
 def ctx(tmp_path, monkeypatch):
     fast = FastAPI()
     (tmp_path / "index.html").write_text("<html></html>")
-    register_dashboard(fast, str(tmp_path), sqlite3.connect(":memory:"))
+    register_dashboard(
+        fast,
+        str(tmp_path),
+        sqlite3.connect(":memory:"),
+        # [025 T027] callback injecté, résolu à l'appel (le test patche
+        # opencode._apply_station_count plus bas).
+        apply_station_count=lambda n: opencode._apply_station_count(n),
+    )
 
     s1 = _FakeMgr(1)
     s2 = _FakeMgr(2)

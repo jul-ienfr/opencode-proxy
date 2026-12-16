@@ -246,9 +246,9 @@ class TrayApp:
         """Jalon boot (même format que opencode.log_boot_phase) — import
         paresseux pour ne pas imposer dashboard à gui."""
         try:
-            import opencode as _oc
+            from observability.boot import log_boot_phase
 
-            _oc.log_boot_phase(name)
+            log_boot_phase(name)
         except Exception:
             pass
 

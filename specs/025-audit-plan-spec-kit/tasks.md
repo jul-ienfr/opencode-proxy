@@ -303,10 +303,23 @@ chaque extraction. Ordre imposé par la taille des spans et les couplages.
     `quality_gate --with-soak` 9/9 PASS ; `ci_contracts` 519/519 ; ruff,
     mypy 23 sources, ratchets alignés (`opencode.py` 34 266,
     `dashboard/api.py` 3 103, `app/db/writer.py` 653).
-- [ ] T027 [P2] [US7] Routes admin restantes → `dashboard/routers/` ; sortir
+- [x] T027 [P2] [US7] Routes admin restantes → `dashboard/routers/` ; sortir
   les 19 imports prod d'`opencode` vers des modules neutres (`ops/`,
   `free/fp.py`, `config/geo.py`…). **Preuve** : plus aucun import prod
   d'`opencode` hors façade ; cycle cassé. (FR-022)
+  - **Réalisé (2026-12-16)** : `dashboard/api.py` ne définit plus aucune route
+    (`@app.*`) ; les 19 imports prod d'`opencode` (13 fichiers) sont sortis :
+    ponts neutres `free/fp.py` (fournisseurs fp/requester liés par la façade
+    et résolus à l'appel, `serialize_json_body`, `OPENCODE_PROJECT`) et
+    `observability/boot.py` (`BOOT_T0`, `log_boot_phase`). Dashboard et
+    routers reçoivent des callbacks injectés par `register_dashboard`
+    (`rebuild_key_cache`, `set_api_key_routing`, `apply_station_count`,
+    `geo_stats_getter`, `direct_cache_getter`, corrélations). Preuve :
+    `tests/test_p2_t027_opencode_cycle.py` (4/4, scan AST prod = 0 import
+    hors façade) ; `quality_gate --with-soak` 9/9 PASS ; `ci_contracts`
+    519/519 ; ruff, mypy 23 sources + `free/fp.py`/`observability/boot.py`,
+    ratchets alignés (`opencode.py` 34 297, `dashboard/api.py` 3 112,
+    `free/fp.py` 138, `observability/boot.py` 27).
 - [ ] T028 [P2] [US7] Dé-substituer `free/pool/__init__.py` (8 907 l.) et
   `vpn/manager.py` (11 576 l.) en sous-modules par responsabilité.
   **Preuve** : `test_module_size_gate` vert sans relever la baseline ;
