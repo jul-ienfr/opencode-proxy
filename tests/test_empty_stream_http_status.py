@@ -60,14 +60,24 @@ def test_global_handler_honours_an_explicit_status():
 
 def test_anthropic_stream_path_raises_instead_of_yielding_error():
     """Le chemin Anthropic doit lever, la ou il produisait un evenement."""
-    source = inspect.getsource(oc)
+    from pathlib import Path
+
+    root = Path(oc.__file__).resolve().parent
+    source = "\n".join(
+        [inspect.getsource(oc), *(p.read_text(encoding="utf-8") for p in (root / "app" / "handlers").glob("*.py"))]
+    )
     needle = "raise EmptyUpstreamStream("
     assert needle in source, "le correctif V5.1 a disparu du chemin Anthropic"
 
 
 def test_counter_is_incremented_before_raising():
     """Un incident qui echoue proprement doit rester comptable."""
-    source = inspect.getsource(oc)
+    from pathlib import Path
+
+    root = Path(oc.__file__).resolve().parent
+    source = "\n".join(
+        [inspect.getsource(oc), *(p.read_text(encoding="utf-8") for p in (root / "app" / "handlers").glob("*.py"))]
+    )
     idx_counter = source.find("_note_empty_stream(")
     idx_raise = source.find("raise EmptyUpstreamStream(")
     assert 0 < idx_counter < idx_raise, (

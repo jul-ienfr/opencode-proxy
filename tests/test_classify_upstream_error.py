@@ -346,8 +346,13 @@ def test_les_quatre_sites_derreur_anthropic_sont_classes():
     ``_anthropic_error(e.status_code, str(e))`` en ``api_error`` fourre-tout.
     Un seul site laissé nu suffirait à faire boucler le client sur un overflow
     dans cette jambe-là."""
-    with open(oc.__file__, encoding="utf-8") as fh:
-        body = fh.read()
+    from pathlib import Path
+
+    root = Path(oc.__file__).resolve().parent
+    body = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in [root / "opencode.py", *(root / "app" / "handlers").glob("*.py")]
+    )
     nus = body.count("return _anthropic_error(e.status_code, str(e))")
     classes = body.count("_classify_upstream_error(e.status_code, str(e))")
     assert nus == 0, f"{nus} site(s) d'erreur encore non classé(s)"
@@ -374,8 +379,13 @@ def test_le_relais_general_json_est_classe():
     """L'enveloppe Anthropic forgée à la main sur le relais d'erreur OpenAI
     (``"type": "api_error"`` en dur, lignes du message ``HTTP {status}``)
     doit lire le type dans le corps amont."""
-    with open(oc.__file__, encoding="utf-8") as fh:
-        body = fh.read()
+    from pathlib import Path
+
+    root = Path(oc.__file__).resolve().parent
+    body = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in [root / "opencode.py", *(root / "app" / "handlers").glob("*.py")]
+    )
     assert "_classify_upstream_error(resp.status_code, resp.text[:4000])" in body
 
 
@@ -383,8 +393,13 @@ def test_le_relais_intact_de_compaction_nettoie_pas_le_type():
     """À l'inverse, la branche ``_is_compaction`` relaie le corps amont
     VERBATIME (contrat de la Phase 2). Ce test la fixe pour éviter qu'une
     « unification » future ne la reclasse par erreur."""
-    with open(oc.__file__, encoding="utf-8") as fh:
-        lines = fh.read().splitlines()
+    from pathlib import Path
+
+    root = Path(oc.__file__).resolve().parent
+    lines = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in [root / "opencode.py", *(root / "app" / "handlers").glob("*.py")]
+    ).splitlines()
     idx = [i for i, ln in enumerate(lines) if "if _is_compaction:" in ln]
     assert idx, "branche _is_compaction introuvable"
     for i in idx:

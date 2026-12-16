@@ -156,9 +156,8 @@ class TestTheCallSitesDeclareTheirClientProtocol:
     """Le contrat des appelants : pas de nouveau chemin muet sans client_protocol."""
 
     def test_messages_handler_passes_anthropic(self):
-        source = (ROOT / "opencode.py").read_text(encoding="utf-8")
+        source = (ROOT / "app" / "handlers" / "messages.py").read_text(encoding="utf-8")
         bloc = source.split("async def messages(request: Request):", 1)[1]
-        bloc = bloc.split("async def chat_completions", 1)[0]
         appels = bloc.count("_stream_error_response(") + bloc.count("_free_stream_refuse_bytes(")
         declares = bloc.count('client_protocol="anthropic"')
         assert appels > 0
@@ -169,10 +168,7 @@ class TestTheCallSitesDeclareTheirClientProtocol:
         )
 
     def test_chat_handler_passes_openai(self):
-        source = "\n".join(
-            path.read_text(encoding="utf-8")
-            for path in [ROOT / "opencode.py", *(ROOT / "app" / "handlers").glob("*.py")]
-        )
+        source = (ROOT / "app" / "handlers" / "chat_completions.py").read_text(encoding="utf-8")
         bloc = source.split("async def chat_completions(request: Request):", 1)[1]
         appels = bloc.count("_stream_error_response(") + bloc.count("_free_stream_refuse_bytes(")
         declares = bloc.count('client_protocol="openai"')

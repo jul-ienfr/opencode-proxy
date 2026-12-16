@@ -273,26 +273,24 @@ recréation avec overlays requise). Preuves :
 **Objectif** : strangler, façade de compat maintenue, suite verte après
 chaque extraction. Ordre imposé par la taille des spans et les couplages.
 
-- [ ] T023 [P2] [US7] Handlers + ponts streaming → `app/handlers/`
+- [x] T023 [P2] [US7] Handlers + ponts streaming → `app/handlers/`
   (`messages` 3 658 l., `chat_completions` 3 012, `responses` 1 971,
   `systemone` + générateurs) ; alias de ré-export dans `opencode.py`.
   **Preuve** : suite verte ; imports par l'ancien chemin OK. (FR-018)
-  - **Tranches 1–3 réalisées (2026-12-16)** : `systemone` (451 l.),
-    `_systemone_free_via_pool` (612 l.) et `responses_compact` (68 l.) dans
-    `app/handlers/systemone.py` / `responses_compact.py` ; le handler
-    `/v1/responses` (1 978 l.) dans `app/handlers/responses.py` (2 099 l.) ;
-    le handler `/v1/chat/completions` (3 016 l., générateurs imbriqués inclus)
-    dans `app/handlers/chat_completions.py` (3 194 l.) — les deux gros modules
-    restent des baselines intermédiaires assumées, découpe prévue. Proxy
-    runtime `app/handlers/_runtime.py` (résolution tardive ; patchs `oc.*`
-    actifs), routes ré-enregistrées dans la façade. `opencode.py` passe de
-    33 081 à 26 972 l. Preuve : `tests/test_p2_t023_handlers.py` + contrats
-    responses/chat adaptés (lecture combinée façade + `app/handlers/`) ; suite
-    complète verte ; `quality_gate --with-soak` 9/9 PASS ; `ci_contracts`
-    519/519 ; ratchets (`opencode.py` 26 972, `systemone.py` 1 163,
-    `responses_compact.py` 103, `responses.py` 2 099, `chat_completions.py`
-    3 194, `_runtime.py` 44). **Reste** : `messages` (+ générateurs) en
-    tranche suivante.
+  - **Réalisé (2026-12-16)** : tous les handlers T023 extraits vers
+    `app/handlers/` — `systemone` (1 163 l.), `responses_compact` (103 l.),
+    `responses` (2 099 l.), `chat_completions` (3 194 l.), `messages`
+    (3 851 l., + alias `/anthropic/v1/messages`) — avec le proxy runtime
+    `app/handlers/_runtime.py` (résolution tardive ; patchs `oc.*` actifs) et
+    toutes les routes ré-enregistrées dans la façade. `opencode.py` passe de
+    33 081 à 23 316 l. Preuve : `tests/test_p2_t023_handlers.py` (5/5, toutes
+    tranches) ; contrats de source adaptés (lecture combinée façade +
+    `app/handlers/`) ; suite complète verte ; `quality_gate --with-soak` 9/9
+    PASS ; `ci_contracts` 519/519 ; ruff/mypy verts ; ratchets (`opencode.py`
+    23 316, handlers 103 à 3 851). **Réserve** : `responses` (2 099),
+    `chat_completions` (3 194) et `messages` (3 851) dépassent 1 500 l. et
+    restent des baselines intermédiaires assumées ; leur découpe est à
+    planifier (checkpoint P2 non clos).
 - [ ] T024 [P2] [US7] Orchestration free → `free/engine.py`
   (`_try_free_model_first`, `_open_free_stream`, cooldowns, probes,
   `_free_wire_body`) avec état explicite injecté. **Preuve** : quota/429

@@ -22,6 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 HANDLERS = {
     ROOT / "app" / "handlers" / "systemone.py",
     ROOT / "app" / "handlers" / "responses_compact.py",
+    ROOT / "app" / "handlers" / "responses.py",
+    ROOT / "app" / "handlers" / "chat_completions.py",
+    ROOT / "app" / "handlers" / "messages.py",
 }
 
 
@@ -34,12 +37,19 @@ def test_extracted_handlers_live_in_app_handlers():
     assert oc.systemone.__module__ == "app.handlers.systemone"
     assert oc._systemone_free_via_pool.__module__ == "app.handlers.systemone"
     assert oc.responses_compact.__module__ == "app.handlers.responses_compact"
+    assert oc.responses.__module__ == "app.handlers.responses"
+    assert oc.chat_completions.__module__ == "app.handlers.chat_completions"
+    assert oc.messages.__module__ == "app.handlers.messages"
 
 
 def test_extracted_routes_are_registered():
     paths = {getattr(route, "path", "") for route in oc.app.routes}
     assert "/v1/systemone" in paths
     assert "/v1/responses/compact" in paths
+    assert "/v1/responses" in paths
+    assert "/v1/chat/completions" in paths
+    assert "/v1/messages" in paths
+    assert "/anthropic/v1/messages" in paths
 
 
 def test_every_handler_alias_resolves_on_the_facade():
