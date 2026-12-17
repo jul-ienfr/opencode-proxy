@@ -373,36 +373,49 @@ chaque extraction. Ordre imposé par la taille des spans et les couplages.
     519/519 ; ruff, mypy 23 sources + `free/fp.py`/`observability/boot.py`,
     ratchets alignés (`opencode.py` 34 297, `dashboard/api.py` 3 112,
     `free/fp.py` 138, `observability/boot.py` 27).
-- [ ] T028 [P2] [US7] Dé-substituer `free/pool/__init__.py` (8 907 l.) et
+- [x] T028 [P2] [US7] Dé-substituer `free/pool/__init__.py` (8 907 l.) et
   `vpn/manager.py` (11 576 l.) en sous-modules par responsabilité.
   **Preuve** : `test_module_size_gate` vert sans relever la baseline ;
   `module_size_audit` vert. (FR-023, INV-9, SC-007)
-  - **Tranche 1 réalisée (2026-12-17)** : deux familles de méthodes
-    extraites verbatim en mixins hérités par les classes hôtes (anciens
-    chemins `free.pool.FreeIPPool.*` et `vpn.manager.VPNManager.*` inchangés,
-    instances et shims identiques) :
-    - `free/pool/quota_state.py` (1 084 l., `QuotaStateMixin`) : quota ledger,
-      cooldowns modèle/IP et slots d'admission (31 méthodes, 1 007 l.) plus
-      `ModelSlotTimeout` (ré-exporté par `free.pool`) ;
-      `free/pool/__init__.py` passe de 9 317 à 8 286 l. Les helpers patchés
-      par les tests (`_yaml_get`, `_station_is_up`, `_reserve_allows`) sont
-      résolus à l'appel dans `free.pool` (wrappers du mixin).
-    - `vpn/stack_mixin.py` (869 l., `StackLifecycleMixin`) : flip de pile,
-      canari WireGuard, cascade OpenVPN, pin de protocole (15 méthodes,
-      810 l., + constantes canari) et `vpn/probe_mixin.py` (790 l.,
-      `EgressProbeMixin`) : sondes egress, fenêtres pin/contrôle et preuves
-      d'egress (18 méthodes, 734 l.), avec `vpn/_runtime.py` (41 l.) qui lie
-      les globales de `vpn.manager` À L'APPEL (patchs de test actifs) ;
-      `vpn/manager.py` passe de 11 607 à 10 063 l.
-    Preuve : `tests/test_p2_t028_mixins.py` (7/7) ; fichiers de tests liés
-    (109 pool, 27 VPN) verts ; suite complète verte ; `quality_gate
-    --with-soak` 9/9 PASS ; `ci_contracts` 519/519 ; ruff vert ; ratchets
-    alignés (`free/pool/__init__.py` 8 286, `quota_state.py` 1 084,
-    `vpn/manager.py` 10 063, `stack_mixin.py` 869, `probe_mixin.py` 790,
-    `vpn/_runtime.py` 41). **Reste** : les deux monolithes dépassent encore
-    1 500 l. — tranches suivantes (pool : endpoints SOCKS5/HTTPS/publics,
-    rotation/streams, persistance ; VPN : docker/contrôle, watchdog,
-    auth/update, pays). T028 non clôturé.
+  - **Réalisé (2026-12-17)** : les deux monolithes sont dé-substitués en
+    mixins par responsabilité, hérités par `FreeIPPool` et `VPNManager`
+    (197 et 203 méthodes réparties ; aucune méthode ne reste dans les
+    classes hôtes, anciens chemins et shims inchangés ; corps vérifiés
+    identiques à `HEAD` hors blocs d'alias runtime).
+    - `free/pool/__init__.py` : 9 317 → **720 l.** ; 13 mixins :
+      `quota_state.py` (1 084 l., quota/cooldowns/slots + `ModelSlotTimeout`),
+      `state_mixin.py` (1 021 l.), `request_flow_mixin.py` (1 290 l.),
+      `rotation_mixin.py` (825 l.), `routing_mixin.py` (797 l.),
+      `public_proxies_mixin.py` (654 l.), `egress_mixin.py` (652 l.),
+      `status_mixin.py` (652 l.), `bad_mark_mixin.py` (614 l.),
+      `socks5_mixin.py` (477 l.), `health_mixin.py` (468 l.),
+      `settings_mixin.py` (452 l.), `persistence_mixin.py` (177 l.) ;
+      `free/pool/_runtime.py` (41 l.) lie les globales de `free.pool` à
+      l'appel (patchs de test actifs) ; les imports historiques restent
+      ré-exportés.
+    - `vpn/manager.py` : 11 607 → **1 388 l.** ; 16 mixins :
+      `watchdog_loop_mixin.py` (1 287 l.), `core_mixin.py` (975 l.),
+      `health_mixin.py` (921 l.), `lifecycle_mixin.py` (895 l.),
+      `stack_mixin.py` (869 l.), `config_mixin.py` (865 l.),
+      `probe_mixin.py` (790 l.), `docker_control_mixin.py` (789 l.),
+      `watchdog_decision_mixin.py` (711 l.), `auth_mixin.py` (670 l.),
+      `country_mixin.py` (545 l.), `server_catalog_mixin.py` (506 l.),
+      `state_mixin.py` (344 l.), `auto_flip_mixin.py` (318 l.),
+      `update_mixin.py` (310 l.), `activity_mixin.py` (30 l.) ;
+      `vpn/reconcile.py` (178 l., `reconcile_orphan_containers` extrait) et
+      `vpn/_runtime.py` (41 l.) ; ré-exports historiques restaurés
+      (`station_repair`, `vpn.auth`, `shared_state`, `under_test`…).
+    - Contrat commun : `rt = get_runtime()` + alias `NAME = rt.NAME` injectés
+      en tête de méthode (après docstring ; annotations exclues via
+      `TYPE_CHECKING`) ; `VPNManager.refresh_status` reste enveloppé par
+      `_serialized_refresh`.
+    Preuve : `tests/test_p2_t028_mixins.py` (9/9) ; 130 fichiers de tests
+    liés verts ; suite complète verte ; `quality_gate --with-soak` 9/9 PASS ;
+    `ci_contracts` 519/519 ; `ruff check .` vert ; `module_size_audit` et
+    `test_module_size_gate` verts sans relever la baseline (tous les modules
+    `free/pool` et `vpn` ≤ 1 500 l., max `vpn/manager.py` 1 388 l. ;
+    baselines abaissées : `free/pool/__init__.py` 720, `vpn/manager.py`
+    1 388).
 
 **Checkpoint P2** : aucun fichier prod > 1 500 lignes hors baseline assumée
 et justifiée ; imports tardifs en forte baisse ; suite complète verte.

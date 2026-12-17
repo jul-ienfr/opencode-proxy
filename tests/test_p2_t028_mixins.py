@@ -1,17 +1,15 @@
-"""[025 T028 / FR-023] Dé-substitution de ``free/pool`` et ``vpn/manager``.
+"""[025 T028 / FR-023] Dé-substitution complète de ``free/pool`` et ``vpn/manager``.
 
-Tranche 1 — preuves verrouillées :
-- ``free.pool.FreeIPPool`` hérite de ``QuotaStateMixin`` (quota ledger,
-  cooldowns modèle/IP, slots d'admission, ``ModelSlotTimeout``) : méthodes
-  déplacées verbatim, ancien chemin ``free.pool.FreeIPPool.<méthode>`` et
-  ré-export ``ModelSlotTimeout`` conservés ;
-- ``vpn.manager.VPNManager`` hérite de ``StackLifecycleMixin`` (flip de pile,
-  canari WireGuard, cascade, pin de protocole) et de ``EgressProbeMixin``
-  (sondes egress, fenêtres de pin/contrôle, preuves d'egress) ;
-- les globales de module des mixins sont liées À L'APPEL (``free.pool`` pour
-  les helpers patchés par les tests, ``vpn.manager`` via ``vpn._runtime``),
-  donc les monkeypatches restent actifs ;
-- les nouveaux modules respectent le gate de taille (≤ 1 500 lignes).
+Preuves verrouillées :
+- ``free.pool.FreeIPPool`` et ``vpn.manager.VPNManager`` ne portent plus aucune
+  méthode : toutes vivent dans des mixins par responsabilité (hérités par les
+  classes hôtes), déplacées verbatim ; les anciens chemins
+  ``free.pool.FreeIPPool.<méthode>`` et ``vpn.manager.VPNManager.<méthode>``
+  restent identiques, comme ``ModelSlotTimeout`` et les shims ;
+- les globales de module des mixins sont liées À L'APPEL (``free.pool`` via
+  ``free.pool._runtime``, ``vpn.manager`` via ``vpn._runtime``), donc les
+  monkeypatches de test restent actifs ;
+- aucun fichier de production ``free/pool`` ou ``vpn`` ne dépasse 1 500 lignes.
 """
 
 from __future__ import annotations
@@ -20,6 +18,7 @@ import time
 from pathlib import Path
 
 from free.pool import FreeIPPool, ModelSlotTimeout, quota_state
+from free.pool import _runtime as pool_runtime
 from vpn import _runtime as vpn_runtime
 from vpn.probe_mixin import EgressProbeMixin
 from vpn.stack_mixin import StackLifecycleMixin
@@ -47,6 +46,17 @@ PROBE_MOVED = [
     "_feed_pin_windows", "_control_put_countries", "_maybe_pin_widen",
     "_maybe_pin_restore", "_note_effective_ok", "_secondary_path_active",
 ]
+POOL_MIXIN_MODULES = [
+    "state_mixin", "health_mixin", "bad_mark_mixin", "routing_mixin", "socks5_mixin",
+    "public_proxies_mixin", "egress_mixin", "request_flow_mixin", "rotation_mixin",
+    "settings_mixin", "persistence_mixin", "status_mixin",
+]
+VPN_MIXIN_MODULES = [
+    "core_mixin", "lifecycle_mixin", "health_mixin", "config_mixin",
+    "docker_control_mixin", "country_mixin", "server_catalog_mixin", "auto_flip_mixin",
+    "auth_mixin", "watchdog_decision_mixin", "activity_mixin", "update_mixin",
+    "watchdog_loop_mixin", "state_mixin",
+]
 
 
 def test_pool_free_ip_pool_inherits_quota_state_mixin():
@@ -57,6 +67,50 @@ def test_pool_free_ip_pool_inherits_quota_state_mixin():
         assert getattr(FreeIPPool, name) is getattr(quota_state.QuotaStateMixin, name), name
     assert FreeIPPool.note_model_ip.__module__ == "free.pool.quota_state"
     assert FreeIPPool.acquire_model_slot.__module__ == "free.pool.quota_state"
+
+
+def _class_own_methods(path: str, class_name: str) -> list[str]:
+    import ast
+
+    tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
+    return [m.name for m in cls.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+
+def test_pool_all_methods_live_in_responsibility_mixins():
+    assert _class_own_methods("free/pool/__init__.py", "FreeIPPool") == []
+    expected = {
+        "__init__": "free.pool.state_mixin",
+        "enabled": "free.pool.state_mixin",
+        "capacity_snapshot": "free.pool.state_mixin",
+        "mark_station_ok": "free.pool.health_mixin",
+        "_apply_bad_mark": "free.pool.bad_mark_mixin",
+        "rotate_exhausted_managed": "free.pool.bad_mark_mixin",
+        "_best_station": "free.pool.routing_mixin",
+        "pick_candidates": "free.pool.routing_mixin",
+        "set_socks5_proxies": "free.pool.socks5_mixin",
+        "set_public_proxies": "free.pool.public_proxies_mixin",
+        "_serve_socks5": "free.pool.public_proxies_mixin",
+        "_note_ip_state_quota": "free.pool.egress_mixin",
+        "on_request": "free.pool.request_flow_mixin",
+        "on_quota_exhausted": "free.pool.request_flow_mixin",
+        "notify_connection_failure": "free.pool.request_flow_mixin",
+        "register_stream": "free.pool.rotation_mixin",
+        "_rotate_station": "free.pool.rotation_mixin",
+        "set_stations": "free.pool.rotation_mixin",
+        "update_config": "free.pool.settings_mixin",
+        "note_hedge_winner": "free.pool.settings_mixin",
+        "save_pool_state": "free.pool.persistence_mixin",
+        "load_pool_state": "free.pool.persistence_mixin",
+        "get_status": "free.pool.status_mixin",
+    }
+    for name, module in expected.items():
+        fn = getattr(FreeIPPool, name)
+        if isinstance(fn, property):
+            fn = fn.fget
+        assert fn.__module__ == module, (name, fn.__module__)
+    for mod in POOL_MIXIN_MODULES:
+        __import__(f"free.pool.{mod}")
 
 
 def test_model_slot_timeout_reexported_from_mixin():
@@ -78,6 +132,9 @@ def test_pool_late_bound_helpers_follow_facade_monkeypatch(monkeypatch):
     monkeypatch.setattr(pool_pkg, "_station_is_up", lambda st: st == "up")
     assert quota_state._station_is_up("up") is True
     assert quota_state._station_is_up("down") is False
+    sentinel = object()
+    monkeypatch.setattr(pool_pkg, "_t028_probe", sentinel, raising=False)
+    assert pool_runtime.get_runtime()._t028_probe is sentinel
 
 
 def test_moved_slots_and_global_cooldown_work_on_hermetic_pool():
@@ -115,6 +172,58 @@ def test_vpn_manager_inherits_stack_and_probe_mixins():
     assert "logger" not in EgressProbeMixin.__dict__, "logger doit passer par le proxy runtime"
 
 
+def test_vpn_all_methods_live_in_responsibility_mixins():
+    import vpn.manager as vm
+
+    assert _class_own_methods("vpn/manager.py", "VPNManager") == []
+    expected = {
+        "__init__": "vpn.core_mixin",
+        "enabled": "vpn.core_mixin",
+        "proxy_url": "vpn.core_mixin",
+        "start": "vpn.lifecycle_mixin",
+        "_connect_next_impl": "vpn.lifecycle_mixin",
+        "health_check": "vpn.health_mixin",
+        "get_config": "vpn.config_mixin",
+        "get_status": "vpn.config_mixin",
+        "update_config": "vpn.config_mixin",
+        "_docker_run": "vpn.docker_control_mixin",
+        "_control_pin_country_gated": "vpn.docker_control_mixin",
+        "ensure_geo_egress": "vpn.country_mixin",
+        "pin_country": "vpn.country_mixin",
+        "_fetch_nord_loads": "vpn.server_catalog_mixin",
+        "_least_loaded_hostnames": "vpn.server_catalog_mixin",
+        "apply_mixed_slot": "vpn.auto_flip_mixin",
+        "_auto_flip_decision": "vpn.auto_flip_mixin",
+        "_auth_repair_loop": "vpn.auth_mixin",
+        "_note_live_auth": "vpn.auth_mixin",
+        "_decide_watchdog_action": "vpn.watchdog_decision_mixin",
+        "_wait_healthy": "vpn.watchdog_decision_mixin",
+        "note_free_request": "vpn.activity_mixin",
+        "check_update": "vpn.update_mixin",
+        "apply_update": "vpn.update_mixin",
+        "arm_egress_watchdog": "vpn.watchdog_loop_mixin",
+        "_watchdog_tick_impl": "vpn.watchdog_loop_mixin",
+        "save_state": "vpn.state_mixin",
+        "load_state": "vpn.state_mixin",
+    }
+    for name, module in expected.items():
+        fn = getattr(vm.VPNManager, name)
+        if isinstance(fn, property):
+            fn = fn.fget
+        assert fn.__module__ == module, (name, fn.__module__)
+    # refresh_status vit dans le mixin santé ; en façade il reste enveloppé
+    # par _serialized_refresh (assignation module-level après la classe).
+    from vpn.health_mixin import VpnHealthMixin
+
+    assert "refresh_status" in VpnHealthMixin.__dict__
+    assert callable(vm.VPNManager.refresh_status)
+    for mod in VPN_MIXIN_MODULES:
+        __import__(f"vpn.{mod}")
+    # Les propriétés (getter + setter) restent des propriétés fonctionnelles.
+    for prop in ("enabled", "proxy_mode", "status", "current_ip", "proxy_url", "socks5_url"):
+        assert isinstance(getattr(vm.VPNManager, prop), property), prop
+
+
 def test_vpn_manager_runtime_proxy_reads_live_module(monkeypatch):
     import vpn.manager as vm
 
@@ -126,12 +235,10 @@ def test_vpn_manager_runtime_proxy_reads_live_module(monkeypatch):
     assert vm._t028_probe == 42
 
 
-def test_t028_new_modules_respect_size_gate():
-    for rel in (
-        "free/pool/quota_state.py",
-        "vpn/stack_mixin.py",
-        "vpn/probe_mixin.py",
-        "vpn/_runtime.py",
-    ):
-        lines = len((ROOT / rel).read_text(encoding="utf-8").splitlines())
-        assert 0 < lines <= 1500, (rel, lines)
+def test_t028_all_production_modules_under_1500_lines():
+    paths = [ROOT / "free" / "pool" / "__init__.py", ROOT / "vpn" / "manager.py"]
+    paths += sorted((ROOT / "free" / "pool").glob("*.py"))
+    paths += sorted((ROOT / "vpn").glob("*.py"))
+    for path in sorted(set(paths)):
+        lines = len(path.read_text(encoding="utf-8").splitlines())
+        assert 0 < lines <= 1500, (path.relative_to(ROOT), lines)
