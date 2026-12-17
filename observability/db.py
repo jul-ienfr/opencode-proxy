@@ -304,7 +304,8 @@ _INSERT_REQUESTS_SQL = """
         request_body, response_body, client_user_agent, free_model_ip, identity, geo_country, geo_blocked,
         geo_direct_country, geo_direct_ip, geo_via_vpn, geo_allowed, station, free_status, paid_status,
         ttfb_ms, stop_reason, aborted, server_host, client_request_id, attempt_no, final_status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+    ?, ?, ?)
 """
 
 # Tables cibles acceptées sous forme de tuple taggé ``(table, payload)`` dans
@@ -740,7 +741,8 @@ def insert_sync(
             try:
                 conn.commit()
                 debug_fn(
-                    f"  [db] _db_insert_sync: batch-committed {state.pending} inserts ({elapsed:.1f}s) in {(time.monotonic() - t0) * 1000:.1f}ms"
+                    f"  [db] _db_insert_sync: batch-committed {state.pending} inserts ({elapsed:.1f}s) "
+                    f"in {(time.monotonic() - t0) * 1000:.1f}ms"
                 )
             except Exception as e:
                 debug_fn(f"  [db] _db_insert_sync commit FAILED: {type(e).__name__}: {e}")
@@ -753,7 +755,8 @@ def insert_sync(
             state.last_commit = now
         else:
             debug_fn(
-                f"  [db] _db_insert_sync: queued req_id={row[0]} (pending={state.pending}, {elapsed:.1f}s since last commit)"
+                f"  [db] _db_insert_sync: queued req_id={row[0]} (pending={state.pending}, {elapsed:.1f}s since last "
+                f"commit)"
             )
 
 

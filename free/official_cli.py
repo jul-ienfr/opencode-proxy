@@ -22,7 +22,11 @@ from core.process import run_hidden
 
 ROOT = Path(__file__).resolve().parent.parent
 CLI_CANDIDATES = (
-    ROOT / "_research" / "oc-1.19.3" / "bin" / "opencode.exe",  # platform-audit: allow binaire officiel du dépôt (adapter)
+    ROOT
+    / "_research"
+    / "oc-1.19.3"
+    / "bin"
+    / "opencode.exe",  # platform-audit: allow binaire officiel du dépôt (adapter)
 )
 
 

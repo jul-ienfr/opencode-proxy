@@ -115,7 +115,8 @@ def _free_wire_body(
     if _removed_tools:
         body = dict(body)
         body["tools"] = _filtered_tools
-        _log(f"  [free] outil(s) retiré(s) avant envoi (non autorisés upstream) : {', '.join(sorted(set(_removed_tools)))}")
+        _log(f"  [free] outil(s) retiré(s) avant envoi (non autorisés upstream) : "
+        f"{', '.join(sorted(set(_removed_tools)))}")
     if is_chat and isinstance(body.get("messages"), list):
         _clean_messages, _changed_messages = _sanitize_free_messages(body["messages"])
         if _changed_messages:

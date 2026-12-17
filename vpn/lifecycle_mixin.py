@@ -1,6 +1,7 @@
 """[025 T028] Cycle de vie de la station VPN.
 
-start/stop, connect/connect_next/_connect_next_impl, disconnect, rotation storm, publication d'événements, statut et branchement docker.
+start/stop, connect/connect_next/_connect_next_impl, disconnect, rotation storm, publication d'événements, statut et
+branchement docker.
 """
 
 from __future__ import annotations

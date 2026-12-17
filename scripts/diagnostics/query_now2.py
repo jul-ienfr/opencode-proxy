@@ -7,7 +7,11 @@ now = datetime.datetime.now(datetime.UTC).timestamp()
 
 print("== STATION STATE ==")
 rows = c.execute(
-    "select station,state,current_ip,current_host,client_usable,last_probe_at,last_200_at,reason,updated_at,transport_effective,country from station_state order by station"
+    "select "
+    "station,state,current_ip,current_host,client_usable,last_probe_at,last_200_at,reason,updated_at,"
+    "transport_effective,country "
+    "from station_state order by "
+    "station"
 ).fetchall()
 for r in rows:
     d = dict(r)
@@ -23,7 +27,8 @@ for r in rows:
             return str(x)
 
     print(
-        f"S{d['station']} {d['state']:<10} usable={d['client_usable']} ip={d['current_ip']} probe={fmt(lp)} last200={fmt(l2)} upd={fmt(up)} reason={str(d['reason'])[:90]}"
+        f"S{d['station']} {d['state']:<10} usable={d['client_usable']} ip={d['current_ip']} probe={fmt(lp)} "
+        f"last200={fmt(l2)} upd={fmt(up)} reason={str(d['reason'])[:90]}"
     )
 
 n = c.execute("select count(*) from warm_pool where expires_at > ?", (now,)).fetchone()[0]
@@ -37,7 +42,9 @@ for r in c.execute(
 ):
     d = dict(r)
     print(
-        f"{d['ip']:<18} {d['hostname']:<32} ver={datetime.datetime.fromtimestamp(float(d['verified_at']), datetime.UTC).strftime('%m-%d %H:%M')} exp={datetime.datetime.fromtimestamp(float(d['expires_at']), datetime.UTC).strftime('%m-%d %H:%M')}"
+        f"{d['ip']:<18} {d['hostname']:<32} "
+        f"ver={datetime.datetime.fromtimestamp(float(d['verified_at']), datetime.UTC).strftime('%m-%d %H:%M')} "
+        f"exp={datetime.datetime.fromtimestamp(float(d['expires_at']), datetime.UTC).strftime('%m-%d %H:%M')}"
     )
 
 print("\n== open incidents ==")

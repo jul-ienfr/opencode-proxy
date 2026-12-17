@@ -32,7 +32,9 @@ def alive(container):
                 container,
                 "sh",
                 "-c",
-                'wget -q -T 6 -O - http://104.16.132.229/cdn-cgi/trace --header="Host: cloudflare.com" 2>/dev/null | grep -m1 "^ip="',
+                'wget -q -T 6 -O - http://104.16.132.229/cdn-cgi/trace --header="Host: cloudflare.com" 2>/dev/null | '
+                'grep -m1 '
+                '"^ip="',
             ],
             capture_output=True,
             text=True,

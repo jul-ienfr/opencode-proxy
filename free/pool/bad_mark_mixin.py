@@ -1,6 +1,7 @@
 """[025 T028] Qualité, bad-marks et rotation des WARP managés.
 
-Rotation anticipée sur perte de débit, TTL de bad-mark par cause, application des bad-marks avec plancher de flotte, repli providers et rotation des WARP managés épuisés.
+Rotation anticipée sur perte de débit, TTL de bad-mark par cause, application des bad-marks avec plancher de flotte,
+repli providers et rotation des WARP managés épuisés.
 """
 
 from __future__ import annotations

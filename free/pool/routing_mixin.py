@@ -1,6 +1,7 @@
 """[025 T028] Sélection de station et routage des requêtes free.
 
-Persistance SOCKS5, correspondance IP→station, slow lane, _station_usable/_non_routable_reason/usability_report, choix des meilleures stations et pick_candidates.
+Persistance SOCKS5, correspondance IP→station, slow lane, _station_usable/_non_routable_reason/usability_report, choix
+des meilleures stations et pick_candidates.
 """
 
 from __future__ import annotations

@@ -535,7 +535,9 @@ class ProfileRegistry:
         return {
             "schema": 1,
             "updated_at": _now(),
-            "profiles": [profile.as_dict() for profile in sorted(self.profiles.values(), key=lambda item: item.profile_id)],
+            "profiles": [
+                profile.as_dict() for profile in sorted(self.profiles.values(), key=lambda item: item.profile_id)
+            ],
         }
 
     @classmethod

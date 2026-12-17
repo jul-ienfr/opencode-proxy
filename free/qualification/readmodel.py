@@ -195,7 +195,8 @@ def summary(path: str | Path) -> dict[str, Any]:
             )
             infra = int(
                 conn.execute(
-                    "SELECT COUNT(*) FROM qualification_attempts WHERE status IN ('no_egress','bind_error','timeout','duplicate')"
+                    "SELECT COUNT(*) FROM qualification_attempts WHERE status IN "
+                    "('no_egress','bind_error','timeout','duplicate')"
                 ).fetchone()[0]
             )
             last = conn.execute("SELECT MAX(finished_at) FROM qualification_attempts").fetchone()[0]

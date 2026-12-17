@@ -560,7 +560,9 @@ def select_next_key(
     if routing == "failover":
         for i in range(len(api_keys)):
             idx = (failover_index + i) % len(api_keys)
-            if api_keys[idx].get("enabled", True) and not pauser.is_paused(api_keys[idx].get("api_key", ""), model=model):
+            if api_keys[idx].get("enabled", True) and not pauser.is_paused(
+                api_keys[idx].get("api_key", ""), model=model
+            ):
                 # [plan Lot 2] sticky + avance sur pause : quand la clé
                 # d'index courant est pausée/sautée (i > 0), persister la
                 # nouvelle position — pas de retour automatique à la clé 0
@@ -585,7 +587,8 @@ def select_next_key(
             cycle_keys = [str(k) for k in current_ids]
             cycle_index = 0
             debug_fn(
-                f"  [apikey] round-robin index reset: {len(available)} available keys (filtered from {len(enabled)} enabled)"
+                f"  [apikey] round-robin index reset: {len(available)} available keys (filtered from {len(enabled)} "
+                f"enabled)"
             )
         idx = cycle_index % len(available) if available else 0
         selected = available[idx]

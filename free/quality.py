@@ -218,8 +218,10 @@ class IpQuality:
             self.server_host = str(server_host)
         duration = max(1.0, float(duration_ms or 1.0))
         alpha = 0.3
-        self.total_ewma_ms = duration if self.total_ewma_ms is None else alpha * duration + (1.0 - alpha) * self.total_ewma_ms
-        self.last_stop_reason = (str(stop_reason)[:64] if stop_reason else None)
+        self.total_ewma_ms = (
+            duration if self.total_ewma_ms is None else alpha * duration + (1.0 - alpha) * self.total_ewma_ms
+        )
+        self.last_stop_reason = str(stop_reason)[:64] if stop_reason else None
         try:
             out = int(output_tokens or 0)
         except (TypeError, ValueError):

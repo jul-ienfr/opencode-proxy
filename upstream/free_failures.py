@@ -6,7 +6,8 @@ n'ont rien à voir entre elles.
 
 | Cause | Ce que dit l'amont | Ce qu'il faut faire |
 |---|---|---|
-| `gate` | 403 : la requête n'a pas la forme attendue | **tourner ne sert à rien** — c'est le corps/les en-têtes, pas l'IP |
+| `gate` | 403 : la requête n'a pas la forme attendue | **tourner ne sert à rien** — c'est le corps/les en-têtes, pas
+l'IP |
 | `quota` | 429 | tourner utile, avec un cooldown honnête |
 | `transit` | 5xx / 502 / 503 / 504 | cooldown court, retenter la même station peut suffire |
 | `auth` | 401 « Missing API key » | le modèle est fermé aux anonymes : inutile de réessayer |

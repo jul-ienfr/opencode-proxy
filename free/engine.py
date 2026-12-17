@@ -371,7 +371,8 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
         if _fi_snap:
             _debug(
                 f"  [free-identity] ip={free_ip} wire={_fi_snap.get('version')}/{_fi_snap.get('client')} "
-                f"carrier={free_profile.get('impersonate')} proj={str(_fi_snap.get('project'))[:12]}... ses={str(_fi_snap.get('ses'))[:12]}..."
+                f"carrier={free_profile.get('impersonate')} proj={str(_fi_snap.get('project'))[:12]}... "
+                f"ses={str(_fi_snap.get('ses'))[:12]}..."
             )
     except Exception:
         pass
@@ -515,7 +516,8 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                 # bound already in _hedged_fetch via hedge_max, but we check length
                 if len(_hedge_cands) >= 2:
                     _debug(
-                        f"  [free] hedge start N={len(_hedge_cands)} stagger={getattr(_free_ip_pool, '_free_parallel_hedge_delay_ms', '?')}ms"
+                        f"  [free] hedge start N={len(_hedge_cands)} "
+                        f"stagger={getattr(_free_ip_pool, '_free_parallel_hedge_delay_ms', '?')}ms"
                     )
                     try:
                         resp, winner = await _hedged_fetch(
@@ -559,7 +561,8 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                         # set headers for outer shared handling (resp_headers stays None for hedge)
                         _hedge_done = True
                         _debug(
-                            f"  [free] hedge winner station {getattr(winner, '_station', '?')} status={resp.status_code if resp else '?'}"
+                            f"  [free] hedge winner station {getattr(winner, '_station', '?')} "
+                            f"status={resp.status_code if resp else '?'}"
                         )
                     except Exception as he:
                         # [P0] Admission saturée : refus immédiat, pas de
@@ -857,10 +860,13 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                 # V4 100% : 403/400 DataPolicyError → retry station fraîche sans pause_key (body déjà corrigé)
                 if _is_retriable_datapolicy(resp) and _free_used < free_max:
                     _debug(
-                        f"  [datapolicy] {resp.status_code} DataPolicyError on station {attempt._station} → retry fraîche"
+                        f"  [datapolicy] {resp.status_code} DataPolicyError on station {attempt._station} → retry "
+                        f"fraîche"
                     )
                     _log(
-                        f"  FREE {free_model!r} DataPolicyError (403/400) on station {attempt._station} → retry station fraîche (essai {_free_used + 1}/{free_max})"
+                        f"  FREE {free_model!r} DataPolicyError (403/400) on station {attempt._station} → retry "
+                        f"station fraîche (essai "
+                        f"{_free_used + 1}/{free_max})"
                     )
                     _log_free_model_usage(
                         model_id,
@@ -886,7 +892,9 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                     except Exception:
                         _b400 = ""
                     _debug(
-                        f"  [free-400] req_id={req_id} leg=free {free_model!r} 400 station {attempt._station} ({_free_used}/{free_max}) body={_b400!r} -> retry fraiche"
+                        f"  [free-400] req_id={req_id} leg=free {free_model!r} 400 station {attempt._station} "
+                        f"({_free_used}/{free_max}) body={_b400!r} -> retry "
+                        f"fraiche"
                     )
                     _log_free_model_usage(
                         model_id, free_model, free_api_key, free_workspace, 400, 0, 0, _free_elapsed, ip=free_ip
@@ -928,7 +936,9 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                         f"retry station fraîche (essai {_free_used + 1}/{free_max})"
                     )
                     _debug(
-                        f"  [free-5xx] req_id={req_id} leg=free {free_model!r} {_code5} station {attempt._station} ({_free_used}/{free_max}) body={_b5!r} -> retry fraiche"
+                        f"  [free-5xx] req_id={req_id} leg=free {free_model!r} {_code5} station {attempt._station} "
+                        f"({_free_used}/{free_max}) body={_b5!r} -> retry "
+                        f"fraiche"
                     )
                     _last_free_status = _code5
                     try:
@@ -989,7 +999,9 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                 # (reachable in direct proxy_mode only)
                 if proxy_mode in _FREE_POOL_MODES:
                     _log(
-                        f"  FREE via station {attempt._station} tunnel FAILED ({e}) — attempts exhausted, no direct fallback (proxy_mode={proxy_mode}) → paid"
+                        f"  FREE via station {attempt._station} tunnel FAILED ({e}) — attempts exhausted, no direct "
+                        f"fallback (proxy_mode={proxy_mode}) → "
+                        f"paid"
                     )
                 else:
                     _log(
@@ -1095,11 +1107,14 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                             if isinstance(summ, list):
                                 total_len = sum(len(s.get("text", "")) for s in summ if isinstance(s, dict))
                                 _debug(
-                                    f"  [free] item {i}: type={itype}, keys={ikeys} summary_len={total_len} summary_parts={len(summ)} encrypted={bool(item.get('encrypted_content'))}"
+                                    f"  [free] item {i}: type={itype}, keys={ikeys} summary_len={total_len} "
+                                    f"summary_parts={len(summ)} "
+                                    f"encrypted={bool(item.get('encrypted_content'))}"
                                 )
                             else:
                                 _debug(
-                                    f"  [free] item {i}: type={itype}, keys={ikeys} summary_nolist encrypted={bool(item.get('encrypted_content'))}"
+                                    f"  [free] item {i}: type={itype}, keys={ikeys} summary_nolist "
+                                    f"encrypted={bool(item.get('encrypted_content'))}"
                                 )
                         else:
                             _debug(f"  [free] item {i}: type={itype}, keys={ikeys}")
@@ -1348,10 +1363,14 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
         except Exception:
             _ref_ra = ""
         _debug(
-            f"  [free] req_id={req_id} leg=free→refuse {free_model!r} free_status={resp.status_code} body={_redact(_ref_body, 300)!r} (strict_free, no paid leg)"
+            f"  [free] req_id={req_id} leg=free→refuse {free_model!r} free_status={resp.status_code} "
+            f"body={_redact(_ref_body, 300)!r} (strict_free, no paid "
+            f"leg)"
         )
         _log(
-            f"  [free] req_id={req_id} leg=free→refuse {free_model!r} free_status={resp.status_code} (strict_free, no paid leg)"
+            f"  [free] req_id={req_id} leg=free→refuse {free_model!r} free_status={resp.status_code} (strict_free, no "
+            f"paid "
+            f"leg)"
         )
         try:
             _fallback_ctx_push(req_id, free_model, resp.status_code)
@@ -1364,7 +1383,9 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
         _set_free_cooldown(free_model, 60, station)
         raise FreeRefusal(status=resp.status_code, body=_ref_body, retry_after=_ref_ra)
     _debug(
-        f"  [free] req_id={req_id} leg=free→paid {free_model!r} free_status={resp.status_code} body={_redact(_dbg_body, 500)} resp={_redact(_dbg_resp, 500)} → falling back to paid"
+        f"  [free] req_id={req_id} leg=free→paid {free_model!r} free_status={resp.status_code} "
+        f"body={_redact(_dbg_body, 500)} resp={_redact(_dbg_resp, 500)} → falling back to "
+        f"paid"
     )
     _log_fallback(req_id, "free→paid", free_model, resp.status_code, model_id)  # [O1] unifié
     _fallback_ctx_push(

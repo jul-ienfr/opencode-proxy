@@ -16,7 +16,9 @@ try:
 except ImportError:  # pragma: no cover - cible non implementee
     import pytest as _pending_pytest
 
-    _pending_pytest.skip("019 T316 : free.warp_rotation.rotation_queue_snapshot non implemente", allow_module_level=True)
+    _pending_pytest.skip(
+        "019 T316 : free.warp_rotation.rotation_queue_snapshot non implemente", allow_module_level=True
+    )
 
 
 @pytest.fixture(autouse=True)

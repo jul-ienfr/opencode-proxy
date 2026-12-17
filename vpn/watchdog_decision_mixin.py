@@ -1,6 +1,7 @@
 """[025 T028] Décision watchdog et incidents serveur.
 
-Seuils egress/watchdog, décision _decide_watchdog_action, blacklist d'hôte, circuit breaker, détection d'incident serveur/TLS, churn de redémarrage, rattrapage SOCKS et attente healthy.
+Seuils egress/watchdog, décision _decide_watchdog_action, blacklist d'hôte, circuit breaker, détection d'incident
+serveur/TLS, churn de redémarrage, rattrapage SOCKS et attente healthy.
 """
 
 from __future__ import annotations
@@ -576,7 +577,8 @@ class VpnWatchdogDecisionMixin:
                         logger.info("[vpn] socks catch-up OK — egress revenu (SOCKS5 ou proxy HTTP)")
                         return
                     await asyncio.sleep(max(0.0, min(5.0, deadline - time.monotonic())))
-                logger.warning("[vpn] socks catch-up expiré — egress toujours KO sur SOCKS5 et HTTP (tunnel UP, voir egress_state)")
+                logger.warning("[vpn] socks catch-up expiré — egress toujours KO sur SOCKS5 et HTTP (tunnel UP, voir "
+                "egress_state)")
 
             self._socks_catchup_task = loop.create_task(_catch())
         except Exception:

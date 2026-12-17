@@ -120,5 +120,11 @@ def test_verdict_et_tableau_de_preuve():
     assert [campaign._verdict(row) for row in rows] == ["VALIDÉ", "VALIDÉ", "ÉCHEC"]
     table = campaign._markdown({"states": []}, rows)
     assert "| État (identité/TLS) | Egress | IP de sortie | Version | Chat | Responses | Verdict |" in table
-    assert "| identite (1/0) | WARP 11 IPv6 | `2a09:bac5:32d1:28a0::40c:5` | 2.3.0 | 200 contenu | 200 contenu | VALIDÉ |" in table
-    assert "| tls (0/1) | WARP 8 IPv6 | `2a09:bac5:32d3:1519::21a:10` | 2.4.1 | 200 contenu | 429 vide | ÉCHEC |" in table
+    assert (
+        "| identite (1/0) | WARP 11 IPv6 | `2a09:bac5:32d1:28a0::40c:5` | 2.3.0 | 200 contenu | 200 contenu | "
+        "VALIDÉ "
+        "|"
+    ) in table
+    assert (
+        "| tls (0/1) | WARP 8 IPv6 | `2a09:bac5:32d3:1519::21a:10` | 2.4.1 | 200 contenu | 429 vide | ÉCHEC |" in table
+    )

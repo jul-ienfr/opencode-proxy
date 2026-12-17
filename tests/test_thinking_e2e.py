@@ -434,7 +434,10 @@ async def test_T1_retry_no_reasoning_nonstreaming(monkeypatch):
         # Retry sans reasoning → 200
         class _Ok:
             status_code = 200
-            content = b'{"id":"x","choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{}}'
+            content = (
+                b'{"id":"x","choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],'
+                b'"usage":{}}'
+            )
             headers = {}
 
             def json(self):

@@ -286,7 +286,8 @@ def _check_dashboard_token(request: Request):
                 status_code=403,
                 content={
                     "error": "forbidden",
-                    "message": "DASHBOARD_TOKEN requis quand host est 0.0.0.0 (définissez DASHBOARD_TOKEN env ou DASHBOARD_REQUIRE_TOKEN=false).",
+                    "message": "DASHBOARD_TOKEN requis quand host est 0.0.0.0 (définissez DASHBOARD_TOKEN env ou "
+                    "DASHBOARD_REQUIRE_TOKEN=false).",
                 },
             )
         return None
@@ -1680,9 +1681,7 @@ def _egress_capacity_counts() -> dict[str, dict[str, int]]:
                     "configured": max(0, int(raw.get("configured", 0) or 0)),
                     "enabled": max(0, int(raw.get("enabled", 0) or 0)),
                     "usable": max(0, int(raw.get("usable", 0) or 0)),
-                    "transport_usable": max(
-                        0, int(raw.get("transport_usable", raw.get("usable", 0)) or 0)
-                    ),
+                    "transport_usable": max(0, int(raw.get("transport_usable", raw.get("usable", 0)) or 0)),
                     "unique_buckets": max(
                         0,
                         int(raw.get("unique_buckets", raw.get("usable", 0)) or 0),

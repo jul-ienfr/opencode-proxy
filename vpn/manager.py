@@ -439,13 +439,19 @@ async def ensure_docker_running(timeout: int = 60) -> bool:
     candidates = [
         r"C:\Program Files\Docker\Docker\Docker Desktop.exe",  # platform-audit: allow Windows adapter debt
         r"C:\Program Files\Docker\Docker\resources\bin\docker.exe",  # platform-audit: allow Windows adapter debt
-        os.path.expandvars(r"%ProgramFiles%\Docker\Docker\Docker Desktop.exe"),  # platform-audit: allow Windows adapter debt
+        os.path.expandvars(
+            r"%ProgramFiles%\Docker\Docker\Docker Desktop.exe"  # platform-audit: allow Windows adapter debt
+        ),
         os.path.expandvars(r"%LocalAppData%\Docker\Docker Desktop.exe"),  # platform-audit: allow Windows adapter debt
     ]
     exe = None
     for p in candidates:
         try:
-            if p and os.path.exists(p) and p.lower().endswith("docker desktop.exe"):  # platform-audit: allow Windows adapter debt
+            if (
+                p
+                and os.path.exists(p)
+                and p.lower().endswith("docker desktop.exe")  # platform-audit: allow Windows adapter debt
+            ):
                 exe = p
                 break
         except Exception:
@@ -1232,7 +1238,24 @@ def _is_mutating_docker_op(args) -> bool:
         return False
 
 
-class VPNManager(StackLifecycleMixin, EgressProbeMixin, VpnCoreMixin, VpnLifecycleMixin, VpnHealthMixin, VpnConfigMixin, VpnDockerControlMixin, VpnCountryMixin, VpnServerCatalogMixin, VpnAutoFlipMixin, VpnAuthMixin, VpnWatchdogDecisionMixin, VpnActivityMixin, VpnUpdateMixin, VpnWatchdogLoopMixin, VpnStateMixin):
+class VPNManager(
+    StackLifecycleMixin,
+    EgressProbeMixin,
+    VpnCoreMixin,
+    VpnLifecycleMixin,
+    VpnHealthMixin,
+    VpnConfigMixin,
+    VpnDockerControlMixin,
+    VpnCountryMixin,
+    VpnServerCatalogMixin,
+    VpnAutoFlipMixin,
+    VpnAuthMixin,
+    VpnWatchdogDecisionMixin,
+    VpnActivityMixin,
+    VpnUpdateMixin,
+    VpnWatchdogLoopMixin,
+    VpnStateMixin,
+):
     """Manages the compose-managed gluetun VPN container.
 
     Container lifecycle is owned by docker-compose: this class only

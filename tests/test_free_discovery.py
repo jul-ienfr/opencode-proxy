@@ -165,7 +165,8 @@ def _isolated_settings(tmp_path, monkeypatch, yaml_data):
 
 
 def _restore_settings(st, old):
-    # old is list after st: [old_path, old_yaml, old_models, old_map, old_pool, old_free, old_state, cfg, old_ip, old_fp, old_mtime]
+    # old is list after st: [old_path, old_yaml, old_models, old_map, old_pool, old_free, old_state, cfg, old_ip,
+    # old_fp, old_mtime]
     # support both old 8-len and new 11-len
     old_path = old[0] if len(old) > 0 else ""
     old_yaml = old[1] if len(old) > 1 else {}

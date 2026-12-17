@@ -1,6 +1,7 @@
 """[025 T028] Santé des stations, seuils et planning proactif de rotation.
 
-Marques de santé (probe, réparation, ok, parking), seuils de rotation par quota, plan de rotation des doublons et ticker proactif, gestion du spare.
+Marques de santé (probe, réparation, ok, parking), seuils de rotation par quota, plan de rotation des doublons et ticker
+proactif, gestion du spare.
 """
 
 from __future__ import annotations

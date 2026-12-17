@@ -1,6 +1,7 @@
 """[025 T028] Réparation et cooldown AUTH.
 
-Suivi des redémarrages/parks, garde AUTH partagée, réparation auth bornée (_auth_repair_loop, _auth_probe_after_repair), détection AUTH_FAILED, cooldown et gate auth.
+Suivi des redémarrages/parks, garde AUTH partagée, réparation auth bornée (_auth_repair_loop, _auth_probe_after_repair),
+détection AUTH_FAILED, cooldown et gate auth.
 """
 
 from __future__ import annotations
@@ -356,7 +357,9 @@ class VpnAuthMixin:
                                 _auth_connect_done()
                             await self._wait_healthy(timeout=120)
                         elif action.action == STACK:
-                            target = "openvpn" if getattr(self, "_stack_effective", None) == "wireguard" else "wireguard"
+                            target = (
+                                "openvpn" if getattr(self, "_stack_effective", None) == "wireguard" else "wireguard"
+                            )
                             await self._apply_stack(target, reason="auth repair", auto=True, stations=[self._station])
                         healed = await self._auth_probe_after_repair()
                 except Exception as exc:

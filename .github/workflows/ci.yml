@@ -32,6 +32,13 @@ jobs:
           pip install httpx pytest-cov
       - name: Ruff check
         run: ruff check . --output-format=github
+      - name: Ruff S/PERF/SIM (warning, non bloquant)
+        # Palier P3/FR-024 (T029) : familles S + PERF/SIM visibles sans bloquer
+        # tant que le stock n'est pas résorbé (18 364 violations au 2026-12-18 :
+        # 16 000 S101, 1 118 S110, 518 SIM105, 98 S112, 85 S603, 64 S607, ...).
+        # Le pas bloquant `Ruff check` ci-dessus reste le seul gate.
+        run: ruff check . --select S,PERF,SIM --statistics
+        continue-on-error: true
       - name: Ruff format
         # NON bloquant : `ruff` est installé sans pinnage alors que le dépôt a
         # été formaté par une version antérieure — ~96 fichiers divergent au

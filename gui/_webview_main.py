@@ -70,7 +70,7 @@ if __name__ == "__main__":
                 # pywebview n'a pas pu créer la fenêtre (backend indisponible)
                 continue
 
-            window.events.closed += lambda: _save_state(window)
+            window.events.closed += lambda _window=window: _save_state(_window)
 
             webview.start(gui=gui_backend, debug=debug)  # type: ignore[arg-type]
             break  # success, window was shown and closed normally

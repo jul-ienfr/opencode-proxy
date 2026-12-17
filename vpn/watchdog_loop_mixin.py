@@ -1,6 +1,7 @@
 """[025 T028] Boucle watchdog de la station.
 
-Armement egress watchdog, récupération et tick watchdog (_watchdog_tick_impl), escalade, détection de changement externe, volume Gluetun et refresh serveurs.
+Armement egress watchdog, récupération et tick watchdog (_watchdog_tick_impl), escalade, détection de changement
+externe, volume Gluetun et refresh serveurs.
 """
 
 from __future__ import annotations
@@ -561,7 +562,8 @@ class VpnWatchdogLoopMixin:
                                 _wd_ev.set()
                             except Exception:
                                 pass
-                        # container absent/stopped → heal synchrone (FIX always functional: was create_task + return → s1 restait arrêté 30s)
+                        # container absent/stopped → heal synchrone (FIX always functional: was create_task + return →
+                        # s1 restait arrêté 30s)
                         if not info or not info.get("running"):
                             try:
                                 # [fiab 09/09] heal = restart = VRAI AUTH NordVPN :
@@ -662,7 +664,8 @@ class VpnWatchdogLoopMixin:
                     # transient window: don't reboot yet, but DON'T zero the
                     # egress counter so a persistent half-open escalates.
                     logger.warning(
-                        "[vpn-watchdog] s%s control=running (egress dead, transient eg_fail=%d) — clearing stale error, set CONNECTED",
+                        "[vpn-watchdog] s%s control=running (egress dead, transient eg_fail=%d) — clearing stale "
+                        "error, set CONNECTED",
                         self._station,
                         self._egress_failures,
                     )

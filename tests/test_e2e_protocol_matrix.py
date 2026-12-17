@@ -51,7 +51,8 @@ import config.settings as _cfg_settings
 import opencode as oc
 from protocol_mapping import sanitize_tool_names
 
-# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Endpoints amont attendus â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Endpoints amont attendus
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 EP_ANTHRO = "https://opencode.ai/inference/go/anthropic/v1/messages"
 EP_CHAT = "https://opencode.ai/inference/go/openai/v1/chat/completions"
@@ -142,7 +143,8 @@ def _free_matrix_pairs(monkeypatch):
 # (plus de ``xfail``) : ils ont Ã©tÃ© observÃ©s ROUGES avant le correctif et VERTS
 # aprÃ¨s, et redeviennent rouges si on retire ``anthro_body`` du ``nonlocal``.
 
-# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Corpus V4 embarquÃ© â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Corpus V4 embarquÃ©
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 CORPUS_TEXT: dict[str, Any] = {
     "name": "text_simple",
@@ -220,7 +222,8 @@ CORPUS_IMAGES: dict[str, Any] = {
                         "source": {
                             "type": "base64",
                             "media_type": "image/png",
-                            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/"
+                            "q842iQAAAABJRU5ErkJggg==",
                         },
                     },
                     {
@@ -291,7 +294,7 @@ CORPUS_REASONING: dict[str, Any] = {
 
 CORPUS: list[dict[str, Any]] = [CORPUS_TEXT, CORPUS_TOOLS, CORPUS_IMAGES, CORPUS_DOCUMENTS, CORPUS_REASONING]
 
-# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ RÃ©ponses amont canoniques â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ RÃ©ponses amont canoniques â”€â”€â”€
 
 
 def anthro_message(text="hello", tool_calls=False):
@@ -386,7 +389,7 @@ ANTHRO_SSE_LINES = [
 
 ANTHRO_SSE_BYTES = [(ln + "\n\n").encode() for ln in ANTHRO_SSE_LINES]
 
-# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Doubles amont â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Doubles amont â”€â”€â”€â”€â”€â”€â”€â
 
 
 class FakeResponse:
@@ -654,7 +657,7 @@ def _event_types(text: str) -> list[str]:
     return out
 
 
-# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• Matrice 6 chemins Ã— non-stream â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• Matrice 6 chemins Ã— non-stream â•â•â•â•â•â
 
 
 def test_p1_messages_anthropic_nonstream(client, recorder):
@@ -825,7 +828,7 @@ def test_p6_responses_to_anthropic_nonstream(client, recorder):
     assert payload["usage"]["output_tokens"] == 22
 
 
-# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• Matrice 6 chemins Ã— stream â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• Matrice 6 chemins Ã— stream â•â•â•â•â•â•â•
 
 
 def test_p1_messages_anthropic_stream(client, recorder):
@@ -1066,7 +1069,7 @@ def test_p6_responses_to_anthropic_stream(client, recorder):
     assert "hello" in text
 
 
-# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• Sous-chemin free-model (stream) â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• Sous-chemin free-model (stream) â•â•â•â•â•â
 
 
 def test_free_model_subpath_p2_stream(client, recorder):
@@ -1175,7 +1178,9 @@ def _free_leg_sans_entetes(monkeypatch, status_code=429):
 
 
 def test_p4_nonstream_jambe_free_sans_entetes_ne_fait_pas_500(client, recorder, monkeypatch):
-    """[A27] ``/v1/chat/completions`` non-stream â€” trace rÃ©elle ``opencode.py:12647``.    [CORRECTIF] Le mecanisme decrit ci-dessus n'est plus atteignable : le resultat de la
+    """
+    [A27] ``/v1/chat/completions`` non-stream â€” trace rÃ©elle ``opencode.py:12647``.    [CORRECTIF] Le mecanisme
+    decrit ci-dessus n'est plus atteignable : le resultat de la
     jambe free est depouille en `resp, _, _actual_model, _actual_ip` (opencode.py L12755),
     donc le `None` du creneau d'en-tetes ne parvient JAMAIS a `a_headers`. Le 503 observe
     ici vient de la traduction "cles en pause" en 503 retryable, pas d'une garde A27. Ce
@@ -1280,7 +1285,7 @@ def test_free_model_subpath_p1_stream_converts_chat_to_anthropic(client, recorde
     assert any("SYS-A-NE-PAS-PERDRE" in json.dumps(m) for m in free_call["body"]["messages"])
 
 
-# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• Sous-chemin failover (stream) â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• Sous-chemin failover (stream) â•â•â•â•â•â•
 
 
 @pytest.fixture
@@ -1519,9 +1524,9 @@ def test_corpus_is_wired_to_real_models():
     assert oc._resolve_free_model(oc._route_for(FREE_CLIENT_P4)["model"])
 
 
-# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â
 # [Lot L13 â€” point B1] Contrat `reasoning_content` + repli upstream strict
-# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â
 # `reasoning_content` n'est dans AUCUNE spec OpenAI (le `delta` officiel ne
 # connaÃ®t que content/function_call/refusal/role/tool_calls) : c'est une
 # convention vendeur (DeepSeek/GLM/Kimi). Le proxy en fait LE transport du
@@ -1666,7 +1671,8 @@ def test_l13_no_marker_means_no_retry_for_plain_requests(client, recorder):
     assert status == 400
 
 
-# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ [Lot L4 â€” A8] Restauration du nom d'outil en stream â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ [Lot L4 â€” A8] Restauration du nom d'outil en stream
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def _chat_sse_with_tool_call(short_name: str) -> list[str]:
@@ -1762,7 +1768,8 @@ def test_a8_stream_restore_returns_original_tool_name(client, recorder):
     )
 
 
-# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• TROU 13 â€” jambe free de P6 (responses â†’ amont anthropic) â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• TROU 13 â€” jambe free de P6 (responses â†’ amont anthropic)
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 #
 # Le harnais stube ``_try_free_model_first â†’ None`` (``_install_seams``) : la jambe
 # free n'Ã©tait donc exercÃ©e sur **aucun** chemin P6. Ces tests la rÃ©activent en

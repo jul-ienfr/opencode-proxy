@@ -1,6 +1,7 @@
 """[025 T028] Mise à jour de l'image Gluetun.
 
-Détection d'image/digest, check_update, verrou de mise à jour, apply_update, rollback, fenêtre opportune et boucle updater.
+Détection d'image/digest, check_update, verrou de mise à jour, apply_update, rollback, fenêtre opportune et boucle
+updater.
 """
 
 from __future__ import annotations

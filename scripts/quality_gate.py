@@ -218,7 +218,19 @@ def main() -> int:
     if not args.skip_coverage:
         coverage_run = run(
             "coverage_run",
-            [sys.executable, "-m", "coverage", "run", "--source=free/qualification", "-m", "pytest", *QUALIFICATION_TESTS, "-q", "-p", "no:homeassistant"],
+            [
+                sys.executable,
+                "-m",
+                "coverage",
+                "run",
+                "--source=free/qualification",
+                "-m",
+                "pytest",
+                *QUALIFICATION_TESTS,
+                "-q",
+                "-p",
+                "no:homeassistant",
+            ],
             timeout=300,
         )
         coverage_report = run(

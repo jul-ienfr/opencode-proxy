@@ -49,7 +49,11 @@ def load_catalog() -> list[dict]:
         locations = item.get("locations") or []
         location = locations[0] if locations else {}
         country = (location.get("country") or {}).get("name") or ""
-        city = (location.get("country") or {}).get("city", {}).get("name") if isinstance(location.get("country"), dict) else ""
+        city = (
+            (location.get("country") or {}).get("city", {}).get("name")
+            if isinstance(location.get("country"), dict)
+            else ""
+        )
         servers.append(
             {
                 "hostname": item.get("hostname"),

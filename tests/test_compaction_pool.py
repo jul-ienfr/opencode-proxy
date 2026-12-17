@@ -1,6 +1,7 @@
 """test_compaction_pool.py — P1-6 : jambe pool du résumeur (DI pure).
 
-``app.compaction.pool`` extrait de ``opencode.py`` : mêmes contrats, zérodépendance projet — les I/O et erreurs sont injectés.
+``app.compaction.pool`` extrait de ``opencode.py`` : mêmes contrats, zérodépendance projet — les I/O et erreurs sont
+injectés.
 """
 
 import pytest

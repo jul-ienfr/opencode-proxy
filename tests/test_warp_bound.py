@@ -18,7 +18,9 @@ try:
 except ImportError:  # pragma: no cover - cible non implementee
     import pytest as _pending_pytest
 
-    _pending_pytest.skip("019 T321 / 024 D03 : free.warp_provisioner.MAX_WARP_CONTAINERS non implemente", allow_module_level=True)
+    _pending_pytest.skip(
+        "019 T321 / 024 D03 : free.warp_provisioner.MAX_WARP_CONTAINERS non implemente", allow_module_level=True
+    )
 
 
 def _spec(label: str = "warp-test", port: int = 11080, **kwargs) -> WarpEndpointSpec:

@@ -26,7 +26,9 @@ STATS_MODELS_SQL = (
     " FROM requests "
 )
 STATS_ACCOUNTS_SQL = (
-    "SELECT COALESCE(NULLIF(free_model_ip, ''), account_alias, ''), COALESCE(SUM(tokens_input), 0), COALESCE(SUM(tokens_output), 0),"
+    "SELECT COALESCE(NULLIF(free_model_ip, ''), account_alias, ''), COALESCE(SUM(tokens_input), 0), "
+    "COALESCE(SUM(tokens_output), "
+    "0),"
     "       COALESCE(SUM(tokens_cache), 0), COUNT(*),"
     "       SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END),"
     "       SUM(CASE WHEN success = 0 OR success IS NULL THEN 1 ELSE 0 END),"

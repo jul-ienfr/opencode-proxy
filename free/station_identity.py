@@ -304,8 +304,8 @@ def translate_paths(
         windows_real = bool(re.match(r"^[A-Za-z]:[\\/]", real_s))
         sep = ("\\\\" if json_escape else "\\") if windows_real else "/"
 
-        def _rewrite(token: str, _fake: str = fake_s) -> str:
-            return target + _suffix(token).replace("/", sep)
+        def _rewrite(token: str, _target: str = target, _sep: str = sep) -> str:
+            return _target + _suffix(token).replace("/", _sep)
 
         # Racines factices HISTORIQUES : un tour précédent a pu utiliser un
         # autre suffixe de hash pour la même station (ou aucun suffixe). Toute
@@ -316,12 +316,12 @@ def translate_paths(
         if fake_s.startswith("/workspace"):
             out = re.sub(
                 r"/workspace/oc-[A-Za-z0-9._-]+[^\s\"',;}\]]*",
-                lambda _match: target
+                lambda _match, _target=target, _sep=sep: _target
                 + re.sub(
                     r"^/workspace/oc-[A-Za-z0-9._-]+",
                     "",
                     _match.group(0),
-                ).replace("/", sep),
+                ).replace("/", _sep),
                 out,
             )
         out = re.sub(

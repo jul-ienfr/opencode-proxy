@@ -1,6 +1,7 @@
 """[025 T028] Pays, géo-egress et hostname courant.
 
-Listes de pays (rotation, périmètre, pool), geo egress, pin/unpin pays, hostname/distante courants et récupération rapide via control.
+Listes de pays (rotation, périmètre, pool), geo egress, pin/unpin pays, hostname/distante courants et récupération
+rapide via control.
 """
 
 from __future__ import annotations

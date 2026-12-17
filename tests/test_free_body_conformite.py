@@ -657,7 +657,9 @@ def test_env_guard_keeps_existing_valid_block():
         "messages": [
             {
                 "role": "system",
-                "content": "<env>\n  Working directory: /tmp\n</env>\nYou are an AI agent running in OpenCode, a coding agent harness.",
+                "content": "<env>\n  Working directory: /tmp\n</env>\nYou are an AI agent running in OpenCode, a "
+                "coding agent "
+                "harness.",
             },
             {"role": "user", "content": "ping"},
         ],
@@ -715,7 +717,9 @@ def test_tool_choice_none_is_dropped_from_free_wire():
         "messages": [
             {
                 "role": "system",
-                "content": "<env>\n  Working directory: /\n</env>\nYou are an AI agent running in OpenCode, a coding agent harness.",
+                "content": "<env>\n  Working directory: /\n</env>\nYou are an AI agent running in OpenCode, a coding "
+                "agent "
+                "harness.",
             },
             {"role": "user", "content": "ping"},
         ],

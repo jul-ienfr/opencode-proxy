@@ -887,7 +887,8 @@ async def _db_migrate_bg() -> None:
         # DESC (BINARY collation) — warning différé, jamais sur le boot.
         if _naive_ts_count:
             _log(
-                f"  WARNING: {_naive_ts_count} requests row(s) with naive timestamps (mixed local/UTC) — run scripts/migrate_timestamps_utc.py"
+                f"  WARNING: {_naive_ts_count} requests row(s) with naive timestamps (mixed local/UTC) — run "
+                f"scripts/migrate_timestamps_utc.py"
             )
         log_boot_phase("db migrate+canary done (bg)")
     except Exception as e:
@@ -2219,7 +2220,8 @@ async def _apply_station_count(new_n: int) -> None:
                 if managers:
                     managers[0]._sync_stack_env({m._station: m._stack_effective for m in managers})
                 # [fix] Parallélise les compose up — 1→10 en // (gain 5-40s, 1 clic suffit)
-                # Use connect() for new stations so the container is actually up (start() only schedules background task)
+                # Use connect() for new stations so the container is actually up (start() only schedules background
+                # task)
                 if managers[old_n:]:
                     new_managers = managers[old_n:]
                     # start() for all to init watchdog/state, then connect() for new ones to block until healthy
@@ -2234,7 +2236,8 @@ async def _apply_station_count(new_n: int) -> None:
                                 f"  [vpn] upscale start soft-failed "
                                 f"(station {getattr(_m, '_station', '?')}, watchdog will heal): {_r}"
                             )
-                    # Now actually bring up the new tunnels (blocking) — real VPNManager has _compose_up, stub (tests) does not
+                    # Now actually bring up the new tunnels (blocking) — real VPNManager has _compose_up, stub (tests)
+                    # does not
                     connect_tasks = []
                     for m in new_managers:
                         if not getattr(m, "enabled", True):
@@ -2750,13 +2753,7 @@ def _note_catalog_probe_proof(pool, endpoint, outcome, model: str, ip: str = "")
     if pool is None or endpoint is None or status not in (200, 429):
         return
     try:
-        pool.note_model_ip(
-            model,
-            endpoint,
-            status,
-            ip=ip or None,
-            body=getattr(outcome, "body", None) or None,
-        )
+        pool.note_model_ip(model, endpoint, status, ip=ip or None, body=getattr(outcome, "body", None) or None,)
     except Exception:
         return
 
@@ -4388,13 +4385,22 @@ def _geo_i18n(key: str, lang: str | None = None) -> str:
         l = "en"
     msgs = {
         "en": {
-            "direct_via_vpn": "You are in Direct mode, but routed via VPN (station {station} {vpnCountry} {vpnIp}) because model {model} requires [{allowed}] and your direct egress {directIp} ({directCountry}) is outside that zone.",
-            "direct_via_vpn_unknown": "You are in Direct mode, but routed via VPN (station {station} {vpnCountry} {vpnIp}) because model {model} requires [{allowed}] and your direct IP is unknown.",
+            "direct_via_vpn": "You are in Direct mode, but routed via VPN (station {station} {vpnCountry} {vpnIp}) "
+            "because model {model} requires [{allowed}] and your direct egress {directIp} ({directCountry}) is "
+            "outside that "
+            "zone.",
+            "direct_via_vpn_unknown": "You are in Direct mode, but routed via VPN (station {station} {vpnCountry} "
+            "{vpnIp}) because model {model} requires [{allowed}] and your direct IP is "
+            "unknown.",
             "direct_via_vpn_short": "Direct → VPN (geo fallback)",
         },
         "fr": {
-            "direct_via_vpn": "Vous êtes en mode Direct, mais routé via VPN (station {station} {vpnCountry} {vpnIp}) car le modèle {model} exige [{allowed}] et votre IP directe {directIp} ({directCountry}) est hors zone.",
-            "direct_via_vpn_unknown": "Vous êtes en mode Direct, mais routé via VPN (station {station} {vpnCountry} {vpnIp}) car le modèle {model} exige [{allowed}] et votre IP directe est indéterminée.",
+            "direct_via_vpn": "Vous êtes en mode Direct, mais routé via VPN (station {station} {vpnCountry} {vpnIp}) "
+            "car le modèle {model} exige [{allowed}] et votre IP directe {directIp} ({directCountry}) est hors "
+            "zone.",
+            "direct_via_vpn_unknown": "Vous êtes en mode Direct, mais routé via VPN (station {station} {vpnCountry} "
+            "{vpnIp}) car le modèle {model} exige [{allowed}] et votre IP directe est "
+            "indéterminée.",
             "direct_via_vpn_short": "Direct → VPN (repli géo)",
         },
     }
@@ -4558,7 +4564,9 @@ def _geo_block_response(
         "type": "error",
         "error": {
             "type": "geo_blocked",
-            "message": f"Geographic restriction: model not available from {current_country or 'current egress'} — allowed: {body_allowed or 'none'}",
+            "message": f"Geographic restriction: model not available from {current_country or 'current egress'} — "
+            f"allowed: "
+            f"{body_allowed or 'none'}",
         },
         "status": 451,
         "code": "geo_unavailable",
@@ -4775,7 +4783,9 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
                 except Exception:
                     pass
                 _log(
-                    f"  geo: direct IP {_direct_country_val} ({_direct_ip_val}) ∈ [{_allowed_str}] → httpx direct allowed (no tunnel)"
+                    f"  geo: direct IP {_direct_country_val} ({_direct_ip_val}) ∈ [{_allowed_str}] → httpx direct "
+                    f"allowed (no "
+                    f"tunnel)"
                 )
                 return None
             # direct incompatible → must tunnel, keep flag for warning
@@ -6703,14 +6713,7 @@ def _strict_official_chat_body(body, version: str | None = None, egress_ip: str 
     except Exception:  # jamais bloquant : un corps sans effort vaut mieux qu'un 500
         _effort = None
     _effort_level = _effort.level if (_effort is not None and _effort.wants) else None
-    _official_keys = [
-        "model",
-        "messages",
-        "tools",
-        "stream",
-        "stream_options",
-        "max_completion_tokens",
-    ]
+    _official_keys = ["model", "messages", "tools", "stream", "stream_options", "max_completion_tokens",]
     if list(body) in (_official_keys, _official_keys + ["reasoning_effort"]):
         official_system = payload.get("system")
         official_messages = body.get("messages") or []
@@ -7195,26 +7198,9 @@ class _FreeWireHead:
     ``_current_free_attempt`` par ``_note_current_wire_fp``.
     """
 
-    __slots__ = (
-        "headers",
-        "wire_body",
-        "force_stream",
-        "impersonate",
-        "fp",
-        "wire_fp",
-        "ident_version",
-    )
+    __slots__ = ("headers", "wire_body", "force_stream", "impersonate", "fp", "wire_fp", "ident_version",)
 
-    def __init__(
-        self,
-        headers,
-        wire_body,
-        force_stream,
-        impersonate,
-        fp,
-        wire_fp,
-        ident_version="",
-    ):
+    def __init__(self, headers, wire_body, force_stream, impersonate, fp, wire_fp, ident_version="",):
         self.headers = headers
         self.wire_body = wire_body
         self.force_stream = force_stream
@@ -10847,7 +10833,8 @@ async def _buffered_compaction_stream(
     réception : sur sortie tiny, le client a déjà reçu l'octet défectueux et
     aucun retry same-stream n'est possible (``stream_retry_suppressed_...``).
     Pour le compactage détecté (y compris WITH-tools : les compactions Claude
-    Code rejouent l'historique avec outils — tâche de fond, pas d'interactivité), on fetche en bufferisé (stream OFF), on
+    Code rejouent l'historique avec outils — tâche de fond, pas d'interactivité), on fetche en bufferisé (stream OFF),
+    on
     rejoue UNE fois sur station fraîche si tiny (rien n'est parti : sûr à
     100 %), puis on émet le flux SSE reconstruit — contrat client inchangé.
 
@@ -11734,7 +11721,8 @@ def effective_free_max_attempts(forced_pool=None) -> int:
             usable_for_warn = max(1, min(int(usable_raw or 1), 5))
             if manual > usable_for_warn:
                 _debug(
-                    f"  [free] WARN manual max_free_attempts={manual} > usable={usable_for_warn} (auto=false) — clamping effective to {usable_for_warn} would waste retries"
+                    f"  [free] WARN manual max_free_attempts={manual} > usable={usable_for_warn} (auto=false) — "
+                    f"clamping effective to {usable_for_warn} would waste retries"
                 )
         except Exception:
             usable_raw = None
@@ -13891,7 +13879,8 @@ def _free_failover_exhausted(free_model: str, retry_after: str = "", stations=No
         except Exception:
             pass
     _log(
-        f"  FREE {free_model!r} FAILOVER-CASCADE: épuisement compte présumé → cooldown {secs:.0f}s sur {len([s for s in cands if s is not None])} station(s)"
+        f"  FREE {free_model!r} FAILOVER-CASCADE: épuisement compte présumé → cooldown {secs:.0f}s "
+        f"sur {len([s for s in cands if s is not None])} station(s)"
     )
 
 
@@ -14905,7 +14894,8 @@ async def _do_request_with_retry(endpoint, body, headers, protocol, retry_on_429
 
         elapsed_ms = (time.monotonic() - t0) * 1000
         _debug(
-            f"  ← upstream {resp.status_code} in {elapsed_ms:.0f}ms | content-type={resp.headers.get('content-type', '?')}"
+            f"  ← upstream {resp.status_code} in {elapsed_ms:.0f}ms | "
+            f"content-type={resp.headers.get('content-type', '?')}"
         )
 
         # Key failover on 429 — does NOT consume a retry attempt
@@ -15088,7 +15078,8 @@ def _update_token_usage(model_id, inp, out, cache, cache_creation=0):
             _token_usage[model_id]["cache"] += _cache
             _token_usage[model_id]["cache_write"] += _cache_creation
         _debug(
-            f"  [tokens] _update_token_usage: model={model_id} +{_inp} in +{_out} out +{_cache} cache +{_cache_creation} cache_write | totals: {_token_usage[model_id]}"
+            f"  [tokens] _update_token_usage: model={model_id} +{_inp} in +{_out} out +{_cache} cache "
+            f"+{_cache_creation} cache_write | totals: {_token_usage[model_id]}"
         )
     except Exception as e:
         _debug(f"  ✗ _update_token_usage failed: {type(e).__name__}: {e}")
@@ -15446,7 +15437,8 @@ async def _capture_free_stream_error_body(resp, req_id, free_model, tag, attempt
     _b = await _safe_aread(resp)
     _t = _b.decode("utf-8", "replace")
     _debug(
-        f"  [free-400-stream] req_id={req_id} leg=free {free_model!r} status={resp.status_code} attempt={attempt} ({tag}) body={_t[:512]!r}"
+        f"  [free-400-stream] req_id={req_id} leg=free {free_model!r} status={resp.status_code} attempt={attempt} "
+        f"({tag}) body={_t[:512]!r}"
     )
 
 
@@ -15690,7 +15682,8 @@ async def _free_429_stream_decision(free_model, resp, _attempt, forced_pool, tra
             ip=_free_usage_ip(),
         )
         _log(
-            f"  FREE {free_model!r} RATE LIMITED (429) → retry station fraîche (essai {_attempt + 2}/{effective_free_max_attempts(forced_pool)})"
+            f"  FREE {free_model!r} RATE LIMITED (429) → retry station fraîche "
+            f"(essai {_attempt + 2}/{effective_free_max_attempts(forced_pool)})"
         )
         return "retry_free", refuse
     # [fix strict_free 429] Budget d'essais free épuisé : en mode tunnel
@@ -15731,7 +15724,8 @@ async def _free_non429_cooldown_strict(
         # (diagnostic sans DEBUG).
         _fallback_ctx_push(req_id, free_model, resp.status_code)
         _log(
-            f"  [{tag}] req_id={req_id} leg=free→refuse free_status={resp.status_code} free_model={free_model!r} (strict_free GUI)"
+            f"  [{tag}] req_id={req_id} leg=free→refuse free_status={resp.status_code} free_model={free_model!r} "
+            f"(strict_free GUI)"
         )
         return True, await _free_stream_refuse_bytes(
             resp,
@@ -15771,7 +15765,8 @@ def _free_fallback_bookkeep(
     _log_fallback(req_id, _leg, free_model, status_code, track_model)
     if with_host:
         _debug(
-            f"  [{tag}] req_id={req_id} leg={_leg} free_status={status_code} free_model={free_model!r} {_arrow} host={urllib.parse.urlparse(paid_endpoint).hostname}"
+            f"  [{tag}] req_id={req_id} leg={_leg} free_status={status_code} free_model={free_model!r} {_arrow} "
+            f"host={urllib.parse.urlparse(paid_endpoint).hostname}"
         )
     else:
         _debug(f"  [{tag}] req_id={req_id} leg={_leg} free_status={status_code} free_model={free_model!r} {_arrow}")
@@ -15836,7 +15831,8 @@ def _finalize_stream_tokens(
             with _token_lock:
                 _token_usage[model_id]["output"] += stream_out
             _debug(
-                f"  [tokens] _finalize_stream_tokens: model={model_id} fallback (no actual_usage) est_in={est_input} stream_out={stream_out}"
+                f"  [tokens] _finalize_stream_tokens: model={model_id} fallback (no actual_usage) est_in={est_input} "
+                f"stream_out={stream_out}"
             )
     except Exception as e:
         _debug(f"  ✗ _finalize_stream_tokens failed: {type(e).__name__}: {e}")
@@ -16995,11 +16991,13 @@ async def _finalize_and_close_stream(
         )
     has_tools = bool(tool_block_idx)
     _debug(
-        f"  [stream-oai] summary: text={text_block_idx is not None} thinking={reasoning_block_idx is not None} tools={list(tool_block_idx.keys())} stop={'tool_use' if has_tools else 'end_turn'} out_tokens={final_out}"
+        f"  [stream-oai] summary: text={text_block_idx is not None} thinking={reasoning_block_idx is not None} "
+        f"tools={list(tool_block_idx.keys())} stop={'tool_use' if has_tools else 'end_turn'} out_tokens={final_out}"
     )
     if reasoning_block_idx is None and thinking_type != "none":
         _debug(
-            f"  [stream-oai] WARNING: thinking requested (type={thinking_type}, effort={effort}) but upstream returned no reasoning_content"
+            f"  [stream-oai] WARNING: thinking requested (type={thinking_type}, effort={effort}) but upstream returned "
+            f"no reasoning_content"
         )
     # [2026-11-14] Le tour ne contenait que des appels retirés (outil absent du
     # client) : on rend la liste de tâches en texte si elle existe.
@@ -17145,7 +17143,8 @@ def ensure_min_tokens(body: dict, default: int = None) -> dict:
     min_tokens = default
     if _cfg_settings.DEBUG:
         _debug(
-            f"  [thinking] ensure_min_tokens: model={model!r} THINKING_MODELS={THINKING_MODELS} keys={list(body.keys())}"
+            f"  [thinking] ensure_min_tokens: model={model!r} THINKING_MODELS={THINKING_MODELS} "
+            f"keys={list(body.keys())}"
         )
     for prefix, tokens in THINKING_MODELS.items():
         if model.startswith(prefix) or model == prefix:
@@ -17167,7 +17166,8 @@ def ensure_min_tokens(body: dict, default: int = None) -> dict:
     }
     current = min(present.values()) if present else None
     _debug(
-        f"  [thinking] ensure_min_tokens: current={current} min_tokens={min_tokens} will_bump={current is not None and current < min_tokens}"
+        f"  [thinking] ensure_min_tokens: current={current} min_tokens={min_tokens} "
+        f"will_bump={current is not None and current < min_tokens}"
     )
     if current is not None and current < min_tokens:
         bumped = [k for k, v in present.items() if v < min_tokens]

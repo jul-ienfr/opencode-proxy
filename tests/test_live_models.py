@@ -40,7 +40,9 @@ def test_effective_model_limits_free_first_uses_target(monkeypatch):
         128000,
     )
     # Free direct : sa propre limite.
-    assert oc._effective_model_limits("free-target", {"free_first": True, "free_target": None}, {"context": 200000}) == (
+    assert oc._effective_model_limits(
+        "free-target", {"free_first": True, "free_target": None}, {"context": 200000}
+    ) == (
         200000,
         None,
     )

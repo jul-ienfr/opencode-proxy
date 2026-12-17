@@ -424,9 +424,45 @@ et justifiée ; imports tardifs en forte baisse ; suite complète verte.
 
 ## Phase P3 — Hygiène durable (US8, FR-024..FR-028)
 
-- [ ] T029 [P3] [US8] Ruff par paliers : réactiver `B023`, appliquer `E501`
+- [~] T029 [P3] [US8] Ruff par paliers : réactiver `B023`, appliquer `E501`
   (ou assumer `line-length`), ajouter `S` + `PERF`/`SIM` en warning puis
   bloquant. **Preuve** : `ruff check .` vert à chaque palier. (FR-024)
+  - **Partiel au 2026-12-18 (paliers 1-2 faits, palier 3 en warning)** :
+    - `B023` réactivé (retiré de `[tool.ruff.lint] ignore`) : 24 sites corrigés
+      par binding explicite (paramètres par défaut ou fermeture déplacée après
+      les variables de boucle) dans `app/handlers/chat_completions.py`,
+      `free/station_identity.py`, `gui/_webview_main.py`,
+      `scripts/bench_perf.py`, `scripts/fresh_chain_supervisor.py`,
+      `tests/test_geo_routing.py` ; `ruff check . --select B023` = 0.
+    - `E501` activé (retiré de `ignore`) : 293 lignes > 120 corrigées dans
+      109 fichiers (docstrings/SQL multi-lignes, chaînes et f-strings,
+      commentaires) ; 2 f-strings à expression trop longue extraites en
+      variables (`app/handlers/messages.py`, `app/protocol/mapping_io.py`),
+      un commentaire `platform-audit` dupliqué dédoublonné
+      (`scripts/opencode_client_sync.py`). Les marqueurs `platform-audit`
+      restent sur la ligne du littéral contrôlé. AST identique à `HEAD` hors
+      correctifs B023 et extractions (vérifié fichier par fichier) ; 0 ligne
+      ajoutée > 120 ; les 9 monolithes gelés par `test_module_size_gate`
+      (chat_completions, messages, responses, settings, dashboard/api,
+      opencode, fresh_chain, fresh_chain_supervisor, gen_golden_fixtures) sont
+      compactés à budgét constant sans relever la baseline
+      (`module_size_audit --ratchet` : 0 violation).
+    - Palier 3 `S` + `PERF`/`SIM` : ajouté en **warning non bloquant** dans
+      `.github/workflows/ci.yml` (`ruff check . --select S,PERF,SIM
+      --statistics`, `continue-on-error: true`). Stock mesuré : 18 364
+      violations (16 000 S101, 1 118 S110, 518 SIM105, 98 S112, 85 S603,
+      64 S607, 54 S310, 54 SIM118, 52 SIM102, 50 PERF401, 48 S608, 42 S104,
+      32 SIM115, ...). **Reste** : résorber le stock puis passer ces familles
+      en bloquant (retirer le warning et ajouter `S`, `PERF`, `SIM` à
+      `select`) ; T029 reste `[~]`.
+    - Preuves exécutées : `ruff check . --no-cache` (« All checks passed! ») ;
+      `ruff check . --select E501 --config "lint.ignore=[]"` = 0 ;
+      `ruff check . --select B023` = 0 ; `module_size_audit --ratchet` 0
+      violation ; `python -m pytest -p no:homeassistant -q -m "not docker"`
+      suite complète verte ; `python scripts/ci_contracts.py` 519/519 ;
+      `python -X utf8 scripts/quality_gate.py --with-soak` 9/9 PASS
+      (`module_size_audit --ratchet scripts/module_size_baseline.json` :
+      files=542 violations=0).
 - [ ] T030 [P3] [US8] Mypy par paliers : `check_untyped_defs=true` sur les
   packages extraits (P2), puis liste bloquante étendue à `free/`, `vpn/`,
   `app/protocol/`. **Preuve** : 383 erreurs résorbées par périmètre, jamais

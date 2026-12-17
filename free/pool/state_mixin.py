@@ -1,6 +1,7 @@
 """[025 T028] État, propriétés et capacité de FreeIPPool.
 
-Quote-part état/instanciation : __init__, propriétés (enabled, proxy_mode, stations actives), _per_station, contrôles d'utilisabilité des stations et capacity_snapshot.
+Quote-part état/instanciation : __init__, propriétés (enabled, proxy_mode, stations actives), _per_station, contrôles
+d'utilisabilité des stations et capacity_snapshot.
 """
 
 from __future__ import annotations

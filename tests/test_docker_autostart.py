@@ -59,7 +59,8 @@ def test_classify_daemon_down():
     )
     assert vm.is_daemon_unreachable_error(
         RuntimeError(
-            "error during connect: Get http://%2F%2F.%2Fpipe%2FdockerDesktopLinuxEngine/v1.49/containers/json: open //./pipe/dockerDesktopLinuxEngine"
+            "error during connect: Get http://%2F%2F.%2Fpipe%2FdockerDesktopLinuxEngine/v1.49/containers/json: open "
+            "//./pipe/dockerDesktopLinuxEngine"
         )
     )
     assert not vm.is_daemon_unreachable_error(None)

@@ -34,7 +34,8 @@ def sh(c, cmd, t=25):
 def good(c):
     ip = sh(
         c,
-        'wget -q -T 8 -O - http://104.16.132.229/cdn-cgi/trace --header="Host: cloudflare.com" 2>/dev/null | grep -m1 "^ip="',
+        'wget -q -T 8 -O - http://104.16.132.229/cdn-cgi/trace --header="Host: cloudflare.com" 2>/dev/null | grep -m1 '
+        '"^ip="',
     )
     dns = sh(c, 'nslookup opencode.ai 2>/dev/null | grep -c "Address: 1"')
     oc = sh(c, "wget -q -T 10 -O /dev/null --no-check-certificate https://opencode.ai/ && echo OK", t=30)

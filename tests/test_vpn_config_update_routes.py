@@ -97,7 +97,10 @@ def test_update_fans_out_and_persists_stack_last(stations):
     assert pool.updates == managers[0].updated
     assert managers[0].stacks == [("wireguard", True)]
     assert managers[1].stacks == [("wireguard", False)]
-    assert persisted == [{"max_free_attempts": 3, "auto_max_free_attempts": True, "station_bad_ttl_s": 30}, {"vpn_stack": "wireguard"}]
+    assert persisted == [
+        {"max_free_attempts": 3, "auto_max_free_attempts": True, "station_bad_ttl_s": 30},
+        {"vpn_stack": "wireguard"},
+    ]
     assert audits == []
 
 

@@ -846,7 +846,8 @@ async def systemone(request: Request):
         account_alias = _alias_for_key(entry.get("api_key", ""))
 
     _log(
-        f"→ {original_model!r} → {model_id} | systemone | free={is_free} | free_first={free_first_model!r} | ip={client_ip}"
+        f"→ {original_model!r} → {model_id} | systemone | free={is_free} | free_first={free_first_model!r} | "
+        f"ip={client_ip}"
     )
 
     free_status_before_paid = None

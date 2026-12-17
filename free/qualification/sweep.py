@@ -319,7 +319,12 @@ class QualificationSweep:
             elif status is AttemptStatus.AUTH:
                 # Do not park the hostname for a station-local auth failure.
                 next_eligible = now + max(60.0, float(self.config.auth_backoff_s))
-            if wrapped and status not in {AttemptStatus.OK, AttemptStatus.AUTH, AttemptStatus.DEAD, AttemptStatus.SKIPPED}:
+            if wrapped and status not in {
+                AttemptStatus.OK,
+                AttemptStatus.AUTH,
+                AttemptStatus.DEAD,
+                AttemptStatus.SKIPPED,
+            }:
                 # The cycle wrapped to the first transport: wait before round 2
                 # instead of hammering the same host in one call.
                 next_eligible = max(

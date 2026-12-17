@@ -1,6 +1,7 @@
 """[025 T028] Persistance de l'état du pool.
 
-Fichier d'état, identifiants connus de stations, sauvegarde/restauration des compteurs et ip_stats, vues par sid et snapshot vault.
+Fichier d'état, identifiants connus de stations, sauvegarde/restauration des compteurs et ip_stats, vues par sid et
+snapshot vault.
 """
 
 from __future__ import annotations
@@ -67,7 +68,11 @@ class PoolPersistenceMixin:
                 except Exception:
                     continue
             health_raw = self._station_health.export_state() if hasattr(self, "_station_health") else {}
-            health = {k: v for k, v in health_raw.items() if _state_sid_kept(k, known)} if isinstance(health_raw, dict) else {}
+            health = (
+                {k: v for k, v in health_raw.items() if _state_sid_kept(k, known)}
+                if isinstance(health_raw, dict)
+                else {}
+            )
             quota_raw = self._quota.export_state() if hasattr(self, "_quota") else []
             quota = [item for item in (quota_raw or [])
                      if isinstance(item, dict) and _state_sid_kept(item.get("station"), known)]

@@ -1,6 +1,7 @@
 """[025 T028] Compose, catalogue serveurs Nord et chargement.
 
-Compose up/ensure container, clés et fichier de pin compose, refresh de la liste serveurs, API Nord (loads, ip map), filtres tech et choix des hostnames les moins chargés.
+Compose up/ensure container, clés et fichier de pin compose, refresh de la liste serveurs, API Nord (loads, ip map),
+filtres tech et choix des hostnames les moins chargés.
 """
 
 from __future__ import annotations

@@ -149,7 +149,8 @@ async def _open_free_stream(
         except Exception:
             pass
     _debug(
-        f"  [free-stream] _open_free_stream called: use_free={use_free} pool={_free_ip_pool is not None} pool_enabled={_free_ip_pool.enabled if _free_ip_pool else False}"
+        f"  [free-stream] _open_free_stream called: use_free={use_free} pool={_free_ip_pool is not None} "
+        f"pool_enabled={_free_ip_pool.enabled if _free_ip_pool else False}"
     )
     if use_free and _free_proxy_mode() != "direct" and _free_ip_pool and _free_ip_pool.enabled:
         _debug("  [free-stream] getting proxy from pool...")
@@ -396,7 +397,8 @@ async def _open_free_stream(
                 # mort est détecté par le watchdog cancel_streams AVANT le
                 # read (filet ultime > idle SSE).
                 _debug(
-                    f"  [free-stream] creating curl_cffi session proxy={_safe_proxy_label(_curl_proxy_url(proxy_url))} (pooled)"
+                    f"  [free-stream] creating curl_cffi session proxy={_safe_proxy_label(_curl_proxy_url(proxy_url))} "
+                    f"(pooled)"
                 )
                 _pool_kwargs: dict = {
                     "egress_ip": _egress_ip_s or None,

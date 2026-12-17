@@ -283,7 +283,8 @@ def openai_responses_to_anthropic(body: dict) -> dict:
                     _has_text = any(isinstance(s, dict) and s.get("text") for s in _summary)
                     if _has_text:
                         _debug(
-                            "  [convert] DROP reasoning summary historique → upstream Anthropic (pas de signature forgée)"
+                            "  [convert] DROP reasoning summary historique → upstream Anthropic (pas de signature "
+                            "forgée)"
                         )
 
         if not blocks:

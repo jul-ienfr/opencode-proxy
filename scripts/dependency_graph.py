@@ -73,7 +73,9 @@ def imports_of(path: Path, current: str) -> set[str]:
 def build_graph(root: Path) -> tuple[dict[str, int], dict[str, set[str]]]:
     files = _iter_python(root)
     names = {module_name(path, root): path for path in files}
-    sizes = {name: len(path.read_text(encoding="utf-8-sig", errors="replace").splitlines()) for name, path in names.items()}
+    sizes = {
+        name: len(path.read_text(encoding="utf-8-sig", errors="replace").splitlines()) for name, path in names.items()
+    }
     graph: dict[str, set[str]] = {}
     for name, path in names.items():
         graph[name] = {item for item in imports_of(path, name) if item in names}

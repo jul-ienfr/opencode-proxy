@@ -96,7 +96,11 @@ def _anthropic_body(model="big-pickle"):
 
 @pytest.mark.asyncio
 # V5.1 corrige (middleware) : le test doit maintenant PASSER.
-# "V5.1 NON CLOS : ce test reproduit le defaut et doit rester ROUGE jusqu'a sa correction. Ce qui a ete etabli : le chemin /v1/messages d'un modele a protocole openai passe par CINQ emetteurs d'erreur distincts, et corriger l'un revele le suivant (produit no output -> stream aborted -> upstream_free_empty_response -> ...). Les emetteurs connus : 13192, 14793, 14805, 14600/14651 (free), 16632. Prochain pas : un point d'etranglement unique (buffer du premier chunk avant d'envoyer les en-tetes) plutot qu'une chasse site par site.")
+# "V5.1 NON CLOS : ce test reproduit le defaut et doit rester ROUGE jusqu'a sa correction. Ce qui a ete etabli : le
+# chemin /v1/messages d'un modele a protocole openai passe par CINQ emetteurs d'erreur distincts, et corriger l'un
+# revele le suivant (produit no output -> stream aborted -> upstream_free_empty_response -> ...). Les emetteurs connus :
+# 13192, 14793, 14805, 14600/14651 (free), 16632. Prochain pas : un point d'etranglement unique (buffer du premier chunk
+# avant d'envoyer les en-tetes) plutot qu'une chasse site par site.")
 async def test_empty_upstream_yields_a_5xx_not_a_200(monkeypatch):
     """Le coeur de V5.1, verifie en execution."""
     monkeypatch.setattr(oc, "_free_ip_pool", _Pool())
@@ -118,7 +122,11 @@ async def test_empty_upstream_yields_a_5xx_not_a_200(monkeypatch):
 
 @pytest.mark.asyncio
 # V5.1 corrige (middleware) : le test doit maintenant PASSER.
-# "V5.1 NON CLOS : ce test reproduit le defaut et doit rester ROUGE jusqu'a sa correction. Ce qui a ete etabli : le chemin /v1/messages d'un modele a protocole openai passe par CINQ emetteurs d'erreur distincts, et corriger l'un revele le suivant (produit no output -> stream aborted -> upstream_free_empty_response -> ...). Les emetteurs connus : 13192, 14793, 14805, 14600/14651 (free), 16632. Prochain pas : un point d'etranglement unique (buffer du premier chunk avant d'envoyer les en-tetes) plutot qu'une chasse site par site.")
+# "V5.1 NON CLOS : ce test reproduit le defaut et doit rester ROUGE jusqu'a sa correction. Ce qui a ete etabli : le
+# chemin /v1/messages d'un modele a protocole openai passe par CINQ emetteurs d'erreur distincts, et corriger l'un
+# revele le suivant (produit no output -> stream aborted -> upstream_free_empty_response -> ...). Les emetteurs connus :
+# 13192, 14793, 14805, 14600/14651 (free), 16632. Prochain pas : un point d'etranglement unique (buffer du premier chunk
+# avant d'envoyer les en-tetes) plutot qu'une chasse site par site.")
 async def test_error_body_is_protocol_shaped(monkeypatch):
     """Le client Anthropic doit recevoir une erreur dans SON protocole."""
     monkeypatch.setattr(oc, "_free_ip_pool", _Pool())
@@ -138,7 +146,11 @@ async def test_error_body_is_protocol_shaped(monkeypatch):
 
 @pytest.mark.asyncio
 # V5.1 corrige (middleware) : le test doit maintenant PASSER.
-# "V5.1 NON CLOS : ce test reproduit le defaut et doit rester ROUGE jusqu'a sa correction. Ce qui a ete etabli : le chemin /v1/messages d'un modele a protocole openai passe par CINQ emetteurs d'erreur distincts, et corriger l'un revele le suivant (produit no output -> stream aborted -> upstream_free_empty_response -> ...). Les emetteurs connus : 13192, 14793, 14805, 14600/14651 (free), 16632. Prochain pas : un point d'etranglement unique (buffer du premier chunk avant d'envoyer les en-tetes) plutot qu'une chasse site par site.")
+# "V5.1 NON CLOS : ce test reproduit le defaut et doit rester ROUGE jusqu'a sa correction. Ce qui a ete etabli : le
+# chemin /v1/messages d'un modele a protocole openai passe par CINQ emetteurs d'erreur distincts, et corriger l'un
+# revele le suivant (produit no output -> stream aborted -> upstream_free_empty_response -> ...). Les emetteurs connus :
+# 13192, 14793, 14805, 14600/14651 (free), 16632. Prochain pas : un point d'etranglement unique (buffer du premier chunk
+# avant d'envoyer les en-tetes) plutot qu'une chasse site par site.")
 async def test_incident_is_counted_even_when_the_status_is_honest(monkeypatch):
     """Corriger le symptome ne doit pas rendre l'incident invisible."""
     oc._EMPTY_STREAM_INCIDENTS.clear()

@@ -1,6 +1,7 @@
 """[025 T028] Catalogue egress, providers et état IP.
 
-Compteurs et inventaire des endpoints, providers (WARP/publics/direct), disjoncteur et buckets libres, état egress_ip_state (quota dépensé, succès), santé adaptative et sélection du provider.
+Compteurs et inventaire des endpoints, providers (WARP/publics/direct), disjoncteur et buckets libres, état
+egress_ip_state (quota dépensé, succès), santé adaptative et sélection du provider.
 """
 
 from __future__ import annotations

@@ -176,8 +176,8 @@ def bench_static_middleware_overhead(iterations: int = 500) -> float:
         for _ in range(iterations):
             sent: list[dict] = []
 
-            async def send(message):
-                sent.append(message)
+            async def send(message, _sent=sent):
+                _sent.append(message)
 
             scope = dict(scope_tpl)
             t0 = time.perf_counter()

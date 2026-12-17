@@ -370,7 +370,8 @@ def _responses_sse_to_chat_deltas(raw_line: str, parsed=None, state: "ResponsesS
         if _cfg_settings.DEBUG:
             # [B4 perf] slice+repr par delta — construits seulement DEBUG on
             _debug(
-                f"  [responses-sse] content_part.delta dtype={dtype!r} text={text[:80]!r} full_delta_keys={list(delta_obj.keys())[:10]}"
+                f"  [responses-sse] content_part.delta dtype={dtype!r} text={text[:80]!r} "
+                f"full_delta_keys={list(delta_obj.keys())[:10]}"
             )
         if not text:
             return None
@@ -462,7 +463,8 @@ def _responses_sse_to_chat_deltas(raw_line: str, parsed=None, state: "ResponsesS
                 "name": name,
             }
             _debug(
-                f"  [responses-sse] function_call start idx={tool_idx} (out_idx={out_idx}) name={name!r} call_id={call_id}"
+                f"  [responses-sse] function_call start idx={tool_idx} (out_idx={out_idx}) name={name!r} "
+                f"call_id={call_id}"
             )
             return {
                 "choices": [
@@ -566,11 +568,14 @@ def _responses_sse_to_chat_deltas(raw_line: str, parsed=None, state: "ResponsesS
                         reasoning += s.get("text", "")
             if not reasoning and isinstance(item.get("summary"), dict):
                 reasoning = item["summary"].get("text", "")
-            # 100% fallback: if no summary text but encrypted_content exists, synthesize placeholder so client always sees thinking
+            # 100% fallback: if no summary text but encrypted_content exists, synthesize placeholder so client always
+            # sees thinking
             if not reasoning:
-                # vrai seulement : pas de placeholder synthétique — si pas de summary visible, on ne remonte rien (le vrai)
+                # vrai seulement : pas de placeholder synthétique — si pas de summary visible, on ne remonte rien (le
+                # vrai)
                 _debug(
-                    f"  [responses-sse] output_item.done no visible summary, skip (vrai seulement) iid={iid!r} encrypted={bool(item.get('encrypted_content'))}"
+                    f"  [responses-sse] output_item.done no visible summary, skip (vrai seulement) iid={iid!r} "
+                    f"encrypted={bool(item.get('encrypted_content'))}"
                 )
                 return None
             if reasoning:
@@ -605,7 +610,9 @@ def _responses_sse_to_chat_deltas(raw_line: str, parsed=None, state: "ResponsesS
                 # mais si le seen_any était seulement partiel (N>1), _emit==_unseen
                 # (queue seule) ; si single-part seen → déjà return None ci-dessus.
                 _debug(
-                    f"  [responses-sse] output_item.done reasoning fallback len={len(_emit)} iid={iid!r} unseen={len(_unseen)} seen_any={_seen_any}"
+                    f"  [responses-sse] output_item.done reasoning fallback len={len(_emit)} iid={iid!r} "
+                    f"unseen={len(_unseen)} "
+                    f"seen_any={_seen_any}"
                 )
                 return {"choices": [{"delta": {"reasoning_content": _emit}, "finish_reason": None}]}
         return _responses_item_delta(

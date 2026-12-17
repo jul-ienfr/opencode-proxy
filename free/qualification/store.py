@@ -780,12 +780,18 @@ class QualificationStore(EpochStoreMixin):
                 ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(station) DO UPDATE SET
                     state=excluded.state,
-                    current_option_key=COALESCE(NULLIF(excluded.current_option_key,''), station_runtime.current_option_key),
-                    current_egress_ip=COALESCE(NULLIF(excluded.current_egress_ip,''), station_runtime.current_egress_ip),
-                    current_transport=COALESCE(NULLIF(excluded.current_transport,''), station_runtime.current_transport),
-                    standby_option_key=COALESCE(NULLIF(excluded.standby_option_key,''), station_runtime.standby_option_key),
-                    standby_egress_ip=COALESCE(NULLIF(excluded.standby_egress_ip,''), station_runtime.standby_egress_ip),
-                    standby_transport=COALESCE(NULLIF(excluded.standby_transport,''), station_runtime.standby_transport),
+                    current_option_key=COALESCE(NULLIF(excluded.current_option_key,''),
+                    station_runtime.current_option_key),
+                    current_egress_ip=COALESCE(NULLIF(excluded.current_egress_ip,''),
+                    station_runtime.current_egress_ip),
+                    current_transport=COALESCE(NULLIF(excluded.current_transport,''),
+                    station_runtime.current_transport),
+                    standby_option_key=COALESCE(NULLIF(excluded.standby_option_key,''),
+                    station_runtime.standby_option_key),
+                    standby_egress_ip=COALESCE(NULLIF(excluded.standby_egress_ip,''),
+                    station_runtime.standby_egress_ip),
+                    standby_transport=COALESCE(NULLIF(excluded.standby_transport,''),
+                    station_runtime.standby_transport),
                     lease_until=excluded.lease_until,
                     last_cutover_at=COALESCE(excluded.last_cutover_at, station_runtime.last_cutover_at),
                     cutover_ms=COALESCE(excluded.cutover_ms, station_runtime.cutover_ms),
@@ -1219,7 +1225,8 @@ class QualificationStore(EpochStoreMixin):
             ).fetchone()[0]
             infra = int(
                 self._conn.execute(
-                    "SELECT COUNT(*) FROM qualification_attempts WHERE status IN ('no_egress','bind_error','timeout','duplicate')"
+                    "SELECT COUNT(*) FROM qualification_attempts WHERE status IN "
+                    "('no_egress','bind_error','timeout','duplicate')"
                 ).fetchone()[0]
             )
         return {

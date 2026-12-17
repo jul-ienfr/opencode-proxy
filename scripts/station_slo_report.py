@@ -143,7 +143,9 @@ def build_report(
         lines.append(
             f"| {sid} | {100 * ok / d['samples']:.1f} % | {100 * d['with_ip'] / d['samples']:.1f} % | "
             f"{100 * d['degraded'] / d['samples']:.1f} % | {100 * d['error'] / d['samples']:.1f} % | "
-            f"{100 * d['secondary'] / d['samples']:.1f} % | {d['max_flap']} | {rotations if rotations is not None else '—'} |"
+            f"{100 * d['secondary'] / d['samples']:.1f} % | {d['max_flap']} | "
+            f"{rotations if rotations is not None else '—'} "
+            f"|"
         )
     # ── Qualité (TTFB/probe, succès, 429) et compteurs upstream ──
     qper: dict[int, dict] = defaultdict(

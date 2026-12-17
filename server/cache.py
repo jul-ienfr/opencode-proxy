@@ -92,7 +92,8 @@ class ResponseCache:
                 break
         if evicted > 0:
             self._debug_fn(
-                f"  [cache] _evict: evicted {evicted} entries, store_size={len(self._store)}/{self._max_size} bytes={self._total_bytes}/{self._max_bytes}"
+                f"  [cache] _evict: evicted {evicted} entries, store_size={len(self._store)}/{self._max_size} "
+                f"bytes={self._total_bytes}/{self._max_bytes}"
             )
 
     def get(self, key: str) -> tuple[bytes, dict] | None:
@@ -103,7 +104,8 @@ class ResponseCache:
         ts, body, headers = entry
         if time.monotonic() - ts > self._ttl:
             self._debug_fn(
-                f"  [cache] get: TTL expired (age={time.monotonic() - ts:.1f}s > ttl={self._ttl}s), evicting key={key[:16]}..."
+                f"  [cache] get: TTL expired (age={time.monotonic() - ts:.1f}s > ttl={self._ttl}s), evicting "
+                f"key={key[:16]}..."
             )
             self._store.pop(key, None)
             self._access_order.pop(key, None)
@@ -141,7 +143,8 @@ class ResponseCache:
         self._access_order[key] = None  # append to end — O(1)
         self._evict()
         self._debug_fn(
-            f"  [cache] put: key={key[:16]}... store_size={len(self._store)}/{self._max_size} bytes={self._total_bytes}/{self._max_bytes}"
+            f"  [cache] put: key={key[:16]}... store_size={len(self._store)}/{self._max_size} "
+            f"bytes={self._total_bytes}/{self._max_bytes}"
         )
 
     def make_key(

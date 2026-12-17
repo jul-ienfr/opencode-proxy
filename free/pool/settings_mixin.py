@@ -1,6 +1,7 @@
 """[025 T028] Configuration à chaud et comptabilité hedge.
 
-Callbacks qualité par host, fusion des blocs qualité (seed), update_config à chaud, comptabilité des gagnants/perdants hedge et état des rotations en cours.
+Callbacks qualité par host, fusion des blocs qualité (seed), update_config à chaud, comptabilité des gagnants/perdants
+hedge et état des rotations en cours.
 """
 
 from __future__ import annotations

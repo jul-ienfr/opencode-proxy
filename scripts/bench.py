@@ -32,7 +32,8 @@ async def bench_health(url, conc, total):
         elapsed = time.perf_counter() - start
         print(f"health {total} reqs conc={conc} in {elapsed:.2f}s = {total / elapsed:.0f} rps")
         print(
-            f"p50 {statistics.median(lat):.1f}ms p95 {sorted(lat)[int(len(lat) * 0.95)]:.1f}ms p99 {sorted(lat)[int(len(lat) * 0.99)]:.1f}ms"
+            f"p50 {statistics.median(lat):.1f}ms p95 {sorted(lat)[int(len(lat) * 0.95)]:.1f}ms p99 "
+            f"{sorted(lat)[int(len(lat) * 0.99)]:.1f}ms"
         )
 
 

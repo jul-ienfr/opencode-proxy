@@ -53,9 +53,7 @@ EMBEDDED = ROOT / "logs" / "gluetun_nordvpn_embedded.json"
 GLUETUN_MANIFEST_CACHE = ROOT / "logs" / "gluetun_nordvpn_servers.json"
 API_CACHE_TTL_S = 6 * 3600.0
 MANIFEST_CACHE_TTL_S = 600.0
-CONTAINERS = ("opencode-vpn",) + tuple(
-    f"opencode-vpn-{station}" for station in range(2, 11)
-)
+CONTAINERS = ("opencode-vpn",) + tuple(f"opencode-vpn-{station}" for station in range(2, 11))
 
 
 def log(msg: str) -> None:
@@ -1094,7 +1092,9 @@ def build_candidates(
         if not country:
             loc = (item.get("locations") or [{}])[0]
             if isinstance(loc, dict):
-                country = str(((loc.get("country") or {}) if isinstance(loc.get("country"), dict) else {}).get("name") or "")
+                country = str(
+                    ((loc.get("country") or {}) if isinstance(loc.get("country"), dict) else {}).get("name") or ""
+                )
         if not country:
             return
         if valid_hosts is not None:

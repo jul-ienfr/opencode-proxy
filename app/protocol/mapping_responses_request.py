@@ -342,7 +342,9 @@ def _chat_to_responses_request(chat: dict) -> dict:
     # Guard: Responses input must be non-empty; log original chat for audit if empty
     if not inp:
         _debug(
-            f"  [free] _chat_to_responses_request empty input for model {chat.get('model', '')} — original messages={len(chat.get('messages', []))} — injecting fallback"
+            f"  [free] _chat_to_responses_request empty input for model {chat.get('model', '')} — original "
+            f"messages={len(chat.get('messages', []))} — injecting "
+            f"fallback"
         )
         inp.append({"role": "user", "content": [{"type": "input_text", "text": "hello"}]})
     req = {"model": chat.get("model", ""), "input": inp, "stream": bool(chat.get("stream", False))}

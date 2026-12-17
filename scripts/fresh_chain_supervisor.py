@@ -463,13 +463,7 @@ def _reconcile_registry(stations: dict[int, dict]) -> None:
             and winner_ip == ip
         )
         functional = bool(station.get("station_usable"))
-        if (
-            ip
-            and host
-            and functional
-            and proof_fresh
-            and (assigned is None or assigned_ip != ip)
-        ):
+        if (ip and host and functional and proof_fresh and (assigned is None or assigned_ip != ip)):
             record = assign_observed(
                 egress_ip=ip,
                 hostname=host,
@@ -2448,19 +2442,6 @@ def _supervise() -> None:
                 or ""
             ).strip()
 
-            def _winner_for(station_id: int) -> dict | None:
-                configured = transports.get(str(station_id), "wireguard")
-                preferred = _preferred_transport(
-                    stations.get(station_id, {}), configured, auth_fallback
-                )
-                winner = _winner(station_id, preferred)
-                if winner is None:
-                    # The transport may have changed (AUTH fallback, stack flip)
-                    # while the proven winner still lives in another transport's
-                    # state file. Use it rather than declaring the station
-                    # winner-less and burning a fresh bind.
-                    winner = _winner_any(station_id)
-                return winner
             rebind_limit = max(
                 1, int(alloc.get("rebind_limit_per_min", 4) or 4)
             )
@@ -2539,6 +2520,25 @@ def _supervise() -> None:
             stations = {
                 int(s.get("station") or 0): s for s in data.get("stations", [])
             }
+
+            def _winner_for(
+                station_id: int,
+                _transports=transports,
+                _stations=stations,
+                _auth_fallback=auth_fallback,
+            ) -> dict | None:
+                configured = _transports.get(str(station_id), "wireguard")
+                preferred = _preferred_transport(
+                    _stations.get(station_id, {}), configured, _auth_fallback
+                )
+                winner = _winner(station_id, preferred)
+                if winner is None:
+                    # The transport may have changed (AUTH fallback, stack flip)
+                    # while the proven winner still lives in another transport's
+                    # state file. Use it rather than declaring the station
+                    # winner-less and burning a fresh bind.
+                    winner = _winner_any(station_id)
+                return winner
             auth_backoff_base = max(
                 90.0,
                 float(
@@ -2909,8 +2909,8 @@ def _supervise() -> None:
                             f"{station.get('current_ip')} (real 200 < 180s)"
                         )
 
-            def _rank(sid: int) -> int:
-                return _need_rank(stations.get(sid, {}))
+            def _rank(sid: int, _stations=stations) -> int:
+                return _need_rank(_stations.get(sid, {}))
 
             broken.sort(key=lambda sid: (_LAST_CHAIN_AT.get(sid, 0.0), _rank(sid), sid))
             running: dict[int, bool] = {}

@@ -1,6 +1,7 @@
 """[025 T028] Proxys publics, connectivité et service SOCKS5.
 
-Worker et cycle de vie des proxys publics (set_public_proxies, revalidation, statut), rebuild des endpoints statiques, rotation SOCKS5 manuelle, connexion à la demande et service _serve_socks5.
+Worker et cycle de vie des proxys publics (set_public_proxies, revalidation, statut), rebuild des endpoints statiques,
+rotation SOCKS5 manuelle, connexion à la demande et service _serve_socks5.
 """
 
 from __future__ import annotations

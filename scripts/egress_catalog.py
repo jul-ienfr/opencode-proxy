@@ -278,7 +278,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for row in rows:
                 status = "OK" if row.get("ok", True) else "ERR"
-                print(f"{status:3} {row['id']:22} {row.get('scheme') or '-':7} {row.get('count', 0):>7} {row.get('error', '')}")
+                print(f"{status:3} {row['id']:22} {row.get('scheme') or '-':7} {row.get('count', 0):>7} "
+                f"{row.get('error', '')}")
         return 0 if all(row.get("ok", True) for row in rows) else 1
 
     if args.command == "refresh":

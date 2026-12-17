@@ -240,10 +240,14 @@ def fetch_morluto(out: Path, *, refresh: bool) -> dict:
 
 def fetch_decbench(out: Path, *, refresh: bool) -> dict:
     cache = out / "cache"
-    index, error = cached_fetch("https://decbench.com/data/snapshots/index.json", cache / "decbench__index.json", refresh=refresh)
+    index, error = cached_fetch(
+        "https://decbench.com/data/snapshots/index.json", cache / "decbench__index.json", refresh=refresh
+    )
     if error:
         return {"error": error[0]}
-    aggregates, agg_error = cached_fetch("https://decbench.com/data/aggregates.json", cache / "decbench__aggregates.json", refresh=refresh)
+    aggregates, agg_error = cached_fetch(
+        "https://decbench.com/data/aggregates.json", cache / "decbench__aggregates.json", refresh=refresh
+    )
     result = {
         "latest_snapshot": index[0] if index else None,
         "snapshots": [
@@ -313,7 +317,18 @@ def main() -> int:
         encoding="utf-8",
     )
     with (out / "repos.csv").open("w", newline="", encoding="utf-8") as handle:
-        fields = ["repo", "stars", "forks", "open_issues", "created", "pushed", "archived", "license", "language", "error"]
+        fields = [
+            "repo",
+            "stars",
+            "forks",
+            "open_issues",
+            "created",
+            "pushed",
+            "archived",
+            "license",
+            "language",
+            "error",
+        ]
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(repos)

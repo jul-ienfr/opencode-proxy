@@ -1,6 +1,7 @@
 """[025 T028] Proxys statiques SOCKS5 et HTTPS du pool.
 
-Endpoints statiques SOCKS5/HTTPS : éligibilité, affinité de conversation, sélection round-robin / moins chargée, configuration set_socks5_proxies / set_https_proxies et reconstruction des listes.
+Endpoints statiques SOCKS5/HTTPS : éligibilité, affinité de conversation, sélection round-robin / moins chargée,
+configuration set_socks5_proxies / set_https_proxies et reconstruction des listes.
 """
 
 from __future__ import annotations

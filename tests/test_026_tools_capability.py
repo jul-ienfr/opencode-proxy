@@ -54,8 +54,13 @@ def test_collect_empty_after_dropping_all_calls_is_explicit_failure():
     # Tour entier retiré (client sans outils, appel natif parasite) :
     # erreur de protocole explicite, jamais un completion vide en 200.
     lines = [
-        'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"shell","arguments":"{\\"command\\":\\"ls\\"}"}}]},"finish_reason":null}]}',
-        'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}',
+        'data: '
+        '{"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":'
+        '{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"shell","arguments":'
+        '"{\\"command\\":\\"ls\\"}"}}]},"finish_reason":null}]}',
+        'data: '
+        '{"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},'
+        '"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}',
         "data: [DONE]",
     ]
     err_cls = getattr(oc, "_EmptyAfterToolDropError", None)

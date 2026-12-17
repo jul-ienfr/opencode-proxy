@@ -1,6 +1,7 @@
 """[025 T028] Streams en vol, rotation des stations et fermeture.
 
-Suivi des streams en vol (register/unregister/cancel), attente de rotation, fermeture ordonnée (close), file de rotation (_launch_rotation/_rotation_worker/_rotate_station), set_stations, cancel_rotations et retrait des stations.
+Suivi des streams en vol (register/unregister/cancel), attente de rotation, fermeture ordonnée (close), file de rotation
+(_launch_rotation/_rotation_worker/_rotate_station), set_stations, cancel_rotations et retrait des stations.
 """
 
 from __future__ import annotations
@@ -154,7 +155,10 @@ class RotationFlowMixin:
         self._public_refresh_task = None
         _public_handles = [
             handle
-            for handle in [getattr(self, "_public_worker", None), *(getattr(self, "_public_worker_retired", None) or [])]
+            for handle in [
+                getattr(self, "_public_worker", None),
+                *(getattr(self, "_public_worker_retired", None) or []),
+            ]
             if handle is not None
         ]
         self._public_worker = None

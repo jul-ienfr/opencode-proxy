@@ -596,7 +596,8 @@ def _restore_token_counters():
             rt.debug("  [db] token_counters_daily vide — backfill de fond requis")
             rt.log("  Token counters: agrégat quotidien en cours de construction (backfill)")
         rt.debug(
-            f"  [db] token counters restored: {n_models} models, total in={total_in} out={total_out} cache={total_cache}"
+            f"  [db] token counters restored: {n_models} models, total in={total_in} out={total_out} "
+            f"cache={total_cache}"
         )
         rt.log(f"  Restored token counters for {n_models} models (daily aggregate)")
     except Exception as e:

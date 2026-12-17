@@ -1,6 +1,7 @@
 """[025 T028] Initialisation et propriétés de VPNManager.
 
-__init__ (état, configuration, files d'attente), propriétés publiques (enabled, proxy_mode, status, identités, URLs proxy, fichier compose) et garde keep-usable.
+__init__ (état, configuration, files d'attente), propriétés publiques (enabled, proxy_mode, status, identités, URLs
+proxy, fichier compose) et garde keep-usable.
 """
 
 from __future__ import annotations

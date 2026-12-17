@@ -84,7 +84,10 @@ def test_paid_conversation_keeps_paid_summarizer(model_id):
 def test_override_wins_over_conversation_class():
     """summarizer_model_override posé reste souverain."""
     m, ep, proto, is_free = oc._compaction_summarizer_plan(
-        "mimo-v2.6-flash", "gpt-6-luna", endpoint="https://opencode.ai/inference/go/openai/v1/chat/completions", protocol="openai"
+        "mimo-v2.6-flash",
+        "gpt-6-luna",
+        endpoint="https://opencode.ai/inference/go/openai/v1/chat/completions",
+        protocol="openai",
     )[:4]
     assert m == "gpt-6-luna"
     assert is_free is False, "un override payant doit gagner sur une conversation free"
@@ -93,7 +96,10 @@ def test_override_wins_over_conversation_class():
 def test_override_to_free_model_stays_free():
     """Un override pointant un modèle mappé free reste servi par la jambe free."""
     m, ep, proto, is_free = oc._compaction_summarizer_plan(
-        "gpt-6-luna", "mimo-v2.6-flash", endpoint="https://opencode.ai/inference/go/openai/v1/chat/completions", protocol="openai"
+        "gpt-6-luna",
+        "mimo-v2.6-flash",
+        endpoint="https://opencode.ai/inference/go/openai/v1/chat/completions",
+        protocol="openai",
     )[:4]
     assert is_free is True
     assert "/zen/go/" not in (ep or "")
@@ -103,7 +109,10 @@ def test_blank_override_ignored():
     """Override vide/espaces = absent (pas de route parasite)."""
     oc._free_model_rr.clear()
     m, ep, proto, is_free = oc._compaction_summarizer_plan(
-        "mimo-v2.6-flash", "   ", endpoint="https://opencode.ai/inference/go/openai/v1/chat/completions", protocol="openai"
+        "mimo-v2.6-flash",
+        "   ",
+        endpoint="https://opencode.ai/inference/go/openai/v1/chat/completions",
+        protocol="openai",
     )[:4]
     assert is_free is True
     assert m == "mimo-v2.6-flash-free"
@@ -262,7 +271,9 @@ def test_normalize_never_raises_on_garbage():
     out = (
         asyncio.get_event_loop_policy()
         .new_event_loop()
-        .run_until_complete(oc._compaction_normalize_response(resp, "https://opencode.ai/inference/openai/v1/responses", {}))
+        .run_until_complete(
+            oc._compaction_normalize_response(resp, "https://opencode.ai/inference/openai/v1/responses", {})
+        )
     )
     assert out is resp
 

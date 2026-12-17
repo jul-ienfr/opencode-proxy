@@ -1,6 +1,7 @@
 """[025 T028] Docker et contrôle Gluetun.
 
-Exécution docker/compose, inspection, redémarrage, opérations docker auto-marquées, API de contrôle Gluetun (exec, status, IP publique, pin pays) et pin gated.
+Exécution docker/compose, inspection, redémarrage, opérations docker auto-marquées, API de contrôle Gluetun (exec,
+status, IP publique, pin pays) et pin gated.
 """
 
 from __future__ import annotations
@@ -352,7 +353,8 @@ class VpnDockerControlMixin:
         try:
             result = await asyncio.to_thread(self._docker_run, ["restart", self._docker_container], 60)
             if result.returncode != 0:
-                raise RuntimeError(f"\u00e9chec red\u00e9marrage docker : {result.stderr.strip() or result.stdout.strip()}")
+                raise RuntimeError(f"\u00e9chec red\u00e9marrage docker "
+                f": {result.stderr.strip() or result.stdout.strip()}")
         finally:
             self._docker_op_end()
 
@@ -623,7 +625,8 @@ class VpnDockerControlMixin:
                         except Exception:
                             pass
                     logger.warning(
-                        "[vpn] control pin %s rejected (choices/hostnames): %s — blacklisted %d hosts, retrying filtered",
+                        "[vpn] control pin %s rejected (choices/hostnames): %s — blacklisted %d hosts, retrying "
+                        "filtered",
                         country,
                         lines[0][:200],
                         len(hostnames),

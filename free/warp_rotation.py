@@ -648,7 +648,12 @@ class WarpRotator:
         while time.monotonic() < deadline:
             try:
                 state = self._docker(
-                    ["inspect", "-f", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}", container],
+                    [
+                        "inspect",
+                        "-f",
+                        "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}",
+                        container,
+                    ],
                     timeout=10,
                 )
             except Exception:

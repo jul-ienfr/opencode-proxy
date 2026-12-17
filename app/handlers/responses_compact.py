@@ -55,7 +55,9 @@ async def responses_compact(request: Request):
         return _openai_error(400, "invalid body")
     original_model = str(body.get("model") or "")
     if not bool(get_server_compaction("native_passthrough", True)):
-        return _openai_error(400, "Native Responses compaction is disabled (server_compaction.native_passthrough=false)")
+        return _openai_error(
+            400, "Native Responses compaction is disabled (server_compaction.native_passthrough=false)"
+        )
     route = _route_for(original_model)
     if route is None:
         return _openai_error(404, f"Model not found: {original_model!r}")

@@ -161,7 +161,8 @@ async def responses(request: Request):
         except Exception:
             _native = False
         _log(
-            f"  [compaction] req_id={req_id} model={original_model!r} body={len(body_bytes)}B (responses) native={int(_native)}"
+            f"  [compaction] req_id={req_id} model={original_model!r} body={len(body_bytes)}B (responses) "
+            f"native={int(_native)}"
         )
     route = _route_for(original_model)
     if route is None:
@@ -1050,11 +1051,7 @@ async def responses(request: Request):
                                 max_attempts=get_server_compaction("max_attempts", 1),
                                 keep_tail=get_server_compaction("keep_tail", True),
                                 tools=oai_body.get("tools") if isinstance(oai_body, dict) else None,
-                                instructions=(
-                                    oai_body.get("instructions")
-                                    if isinstance(oai_body, dict)
-                                    else None
-                                ),
+                                instructions=(oai_body.get("instructions") if isinstance(oai_body, dict) else None),
                             )
                         except Exception:
                             _r6_condensed = None
@@ -1102,7 +1099,8 @@ async def responses(request: Request):
                             account_alias = _alias_for_key(_key_from_headers(headers, "openai"))
                             _r6_condensed_ok = True
                             _log(
-                                f"  [compaction] req_id={req_id} 400-overflow → condense-and-retry once (model={_r6_model!r})"
+                                f"  [compaction] req_id={req_id} 400-overflow → condense-and-retry once "
+                                f"(model={_r6_model!r})"
                             )
                         # Re-overflow ou non-200 : fall through vers le relais intact (pas de 2e tentative).
         account_alias = _alias_for_key(_key_from_headers(headers, "openai"))
@@ -1370,7 +1368,9 @@ async def responses(request: Request):
                                     _in = int(_native_usage.get("input_tokens") or 0)
                                     _out = int(_native_usage.get("output_tokens") or 0)
                                     _det = _native_usage.get("input_tokens_details")
-                                    _cache = int((_det or {}).get("cached_tokens") or 0) if isinstance(_det, dict) else 0
+                                    _cache = (
+                                        int((_det or {}).get("cached_tokens") or 0) if isinstance(_det, dict) else 0
+                                    )
                                     _update_token_usage(model_id, _in, _out, _cache)
                                     await _save_and_log_request(
                                         req_id,

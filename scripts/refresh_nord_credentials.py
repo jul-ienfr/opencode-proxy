@@ -153,7 +153,11 @@ def main() -> int:
         data = fetch(token)
         status = 200
     except urllib.error.HTTPError as exc:
-        print(json.dumps({"ok": False, "status": exc.code, "error": "token refusé (401)" if exc.code == 401 else str(exc)}))
+        print(
+            json.dumps(
+                {"ok": False, "status": exc.code, "error": "token refusé (401)" if exc.code == 401 else str(exc)}
+            )
+        )
         return 1
     except Exception as exc:
         print(json.dumps({"ok": False, "status": 0, "error": f"{type(exc).__name__}: {exc}"}))

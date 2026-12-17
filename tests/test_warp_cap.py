@@ -9,7 +9,9 @@ try:
 except ImportError:  # pragma: no cover - cible non implementee
     import pytest as _pending_pytest
 
-    _pending_pytest.skip("019 T321 / 024 D03 : free.pool._warp_allowed_containers non implemente", allow_module_level=True)
+    _pending_pytest.skip(
+        "019 T321 / 024 D03 : free.pool._warp_allowed_containers non implemente", allow_module_level=True
+    )
 from free.warp_provisioner import (
     ProvisionAction,
     WarpEndpointSpec,

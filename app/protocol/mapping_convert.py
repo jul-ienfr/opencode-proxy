@@ -361,7 +361,8 @@ def anthropic_to_openai(body: dict, model: str, raw: bytes | None = None) -> dic
                                 {
                                     "type": "file",
                                     "file": {
-                                        "file_data": f"data:{_tr_dsrc.get('media_type', 'application/pdf')};base64,{_tr_dsrc['data']}",
+                                        "file_data": f"data:{_tr_dsrc.get('media_type', 'application/pdf')};"
+                                        f"base64,{_tr_dsrc['data']}",
                                         # [A25] champ client ``title`` (cf. branche
                                         # document homologue plus haut).
                                         "filename": _tr_b.get("title") or _tr_b.get("name") or "document.pdf",

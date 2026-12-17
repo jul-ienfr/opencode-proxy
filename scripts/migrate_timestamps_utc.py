@@ -187,7 +187,8 @@ def main() -> None:
 
     free, needed, enough = _check_disk(db_path)
     print(
-        f"  disk free: {free / 1e9:.2f} GiB, needed: {needed / 1e9:.2f} GiB (2.5x DB+WAL) -> {'OK' if enough else 'INSUFFICIENT'}"
+        f"  disk free: {free / 1e9:.2f} GiB, needed: {needed / 1e9:.2f} GiB (2.5x DB+WAL) -> "
+        f"{'OK' if enough else 'INSUFFICIENT'}"
     )
     backup_path = os.path.join(
         args.backup_dir or os.path.dirname(db_path), os.path.basename(db_path) + ".bak-<timestamp>"

@@ -38,8 +38,10 @@ except ImportError:
 Contrat config — audit F-H4:
 - YAML (config.yaml) = source primaire (upstream, routing, models, ip_rotation, geo, cache, etc.)
 - ENV (.env) = secrets only (OPENCODE_API_KEY, OPENCODE_PROXY, DASHBOARD_TOKEN, OPENCODE_GO_*, PROXY)
-- ENV_DIVERGENCE guard: warn when VPN_*/GEO_* env differs from .env file (compose children inherit process env, file not reloaded)
-- Hot-reload: maybe_reload_custom_routes() poll 5s (vs inotify: cross-platform Windows/Linux, cheap mtime stat, no watchdog dep)
+- ENV_DIVERGENCE guard: warn when VPN_*/GEO_* env differs from .env file (compose children inherit process env, file not
+reloaded)
+- Hot-reload: maybe_reload_custom_routes() poll 5s (vs inotify: cross-platform Windows/Linux, cheap mtime stat, no
+watchdog dep)
 """
 
 logger = logging.getLogger(__name__)
@@ -132,7 +134,8 @@ def load_yaml_config() -> dict:
                 and str(_yaml_data["ip_rotation"].get("control_api_key") or "").strip()
             ):
                 logger.warning(
-                    "[config] control_api_key en clair dans config.yaml — migrez vers VPN_CONTROL_API_KEY dans .env (chmod 600, gitignoré)"
+                    "[config] control_api_key en clair dans config.yaml — migrez vers VPN_CONTROL_API_KEY dans .env "
+                    "(chmod 600, gitignoré)"
                 )
         except Exception:
             pass
@@ -345,7 +348,11 @@ def save_yaml_config():
         # (test_persist_drops_purged_id_from_config_models). On retire les
         # ids tombstonés restaurés ci-dessus, et on ne les restaure pas.
         try:
-            _purged_now = {str(x).strip().lower() for x in (globals().get("PURGED_IDS") or set()) if isinstance(x, str) and x.strip()}
+            _purged_now = {
+                str(x).strip().lower()
+                for x in (globals().get("PURGED_IDS") or set())
+                if isinstance(x, str) and x.strip()
+            }
         except Exception:
             _purged_now = set()
         if _purged_now and isinstance(_yaml_data.get("models"), dict):
@@ -715,14 +722,7 @@ def get_server_compaction(key: str | None = None, default=None):
         return default
     if key == "enabled":
         return bool(cfg["enabled"]) if isinstance(cfg["enabled"], bool) else default
-    if key in (
-        "native_passthrough",
-        "keep_tail",
-        "summary_paid_bypass",
-        "tiny_retry",
-        "summary_lean",
-        "auto",
-    ):
+    if key in ("native_passthrough", "keep_tail", "summary_paid_bypass", "tiny_retry", "summary_lean", "auto",):
         v = cfg[key]
         return bool(v) if isinstance(v, bool) else default
     if key == "class_policy":

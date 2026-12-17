@@ -45,7 +45,13 @@ def classify_cli_output_line(line: str) -> str:
     return "ok" if clean.strip() == "OK" else ""
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_CLI = ROOT / "_research" / "oc-1.19.3" / "bin" / "opencode.exe"  # platform-audit: allow binaire officiel du dépôt (adapter)
+DEFAULT_CLI = (
+    ROOT
+    / "_research"
+    / "oc-1.19.3"
+    / "bin"
+    / "opencode.exe"  # platform-audit: allow binaire officiel du dépôt (adapter)
+)
 DEFAULT_HOME = ROOT / "logs" / "oc-cli-home"
 
 

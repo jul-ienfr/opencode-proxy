@@ -130,7 +130,8 @@ class PoolStatusMixin:
         else:
             s1 = stations[0]
 
-        # [prancy-unicorn Phase1] agrégat honnête N/M healthy — connected si une station l'est, error seulement si toutes error
+        # [prancy-unicorn Phase1] agrégat honnête N/M healthy — connected si une station l'est, error seulement si
+        # toutes error
         # [graceful-aurora LOT J] up = connected + degraded (statut routable).
         def _is_up_status(_v: object) -> bool:
             try:

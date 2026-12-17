@@ -111,10 +111,15 @@ async def _run(args) -> int:
             registry.record(lease, result)
             registry.release(lease, f"discover_{result.status}", now)
             current = registry.get(ip)
+            _reset = (
+                time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(current.reset_at))
+                if current and current.reset_at
+                else "-"
+            )
             print(
                 f"  free={result.status} ra={result.retry_after_s:g} "
                 f"state={current.state.value if current else '?'} "
-                f"reset={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(current.reset_at)) if current and current.reset_at else '-'}"
+                f"reset={_reset}"
             )
     finally:
         registry.close()

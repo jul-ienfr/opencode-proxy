@@ -180,7 +180,9 @@ async def lifespan(app):
                         break
             if IP_ROTATION.get("control_enabled", True) and _ck_yaml and _ck_yaml != _ck_env:
                 _debug(
-                    f"  [lifespan] WARN control 401 risque: config.yaml key != credentials.env ({_ck_yaml[:4]}... vs {_ck_env[:4]}...) — resync forcé"
+                    f"  [lifespan] WARN control 401 risque: config.yaml key != credentials.env ({_ck_yaml[:4]}... vs "
+                    f"{_ck_env[:4]}...) — resync "
+                    f"forcé"
                 )
                 _boot_sync_ck()
                 # R3-Q2 fail-closed: si toujours divergent après resync, refuse VPN (pas de conteneur stale)
@@ -193,7 +195,9 @@ async def lifespan(app):
                                 break
                     if _ck_yaml != _ck_env2:
                         _debug(
-                            "  [lifespan] ERROR fail-closed: clé toujours divergente après resync — VPN non démarré (corriger config.yaml/credentials.env)"
+                            "  [lifespan] ERROR fail-closed: clé toujours divergente après resync — VPN non démarré "
+                            "(corriger "
+                            "config.yaml/credentials.env)"
                         )
                         IP_ROTATION["_fail_closed"] = True
                 except Exception:
@@ -522,7 +526,10 @@ async def lifespan(app):
                     in ("connected", "degraded")
                 )
                 if _connected < _n_expected and IP_ROTATION.get("enabled"):
-                    _msg = f"boot {_connected}/{_n_expected}: expected {_n_expected}, connected {_connected} — reconcile/pool"
+                    _msg = (
+                        f"boot {_connected}/{_n_expected}: expected {_n_expected}, connected {_connected} — "
+                        f"reconcile/pool"
+                    )
                     _debug(f"  CRITICAL: {_msg}")
                     shared_state.boot_error = _msg
                 else:
@@ -846,7 +853,8 @@ async def lifespan(app):
     db_maintenance_task = asyncio.create_task(_db_maintenance_loop())
 
     _debug(
-        "  [lifespan] background tasks created (WAL checkpoint, DB flush, key pause cleanup, DB body cleanup, quota fetcher)"
+        "  [lifespan] background tasks created (WAL checkpoint, DB flush, key pause cleanup, DB body cleanup, quota "
+        "fetcher)"
     )
 
     # [free-discovery] periodic refresh (±10% jitter, backoff after 3 failures)

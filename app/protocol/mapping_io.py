@@ -159,7 +159,8 @@ def _drop_orphan_tool_messages(messages: list[dict], body: dict | None = None) -
                 filtered.append(m)
             else:
                 _debug(
-                    f"  [orphan] DROP tool output call_id={cid!r} — no preceding tool_call (compaction or empty-name skip)"
+                    f"  [orphan] DROP tool output call_id={cid!r} — no preceding tool_call (compaction or empty-name "
+                    f"skip)"
                 )
         else:
             filtered.append(m)
@@ -577,9 +578,12 @@ def _extract_text(content) -> str:
                 elif i.get("type") in ("video", "video_url"):
                     parts.append("[video:unsupported]")
                 elif i.get("type") == "file":
-                    parts.append(
-                        f"[file:{(i.get('file') or {}).get('filename', 'unknown') if isinstance(i.get('file'), dict) else 'unknown'}]"
+                    _file_name = (
+                        (i.get("file") or {}).get("filename", "unknown")
+                        if isinstance(i.get("file"), dict)
+                        else "unknown"
                     )
+                    parts.append(f"[file:{_file_name}]")
                 else:
                     parts.append(i.get("text", str(i)))
         return "\n".join(parts)
@@ -925,7 +929,8 @@ def _restructure_for_cache(oai_body: dict, model_id: str) -> dict:
     sys_content = messages[sys_idx].get("content", "")
     if not isinstance(sys_content, str) or len(sys_content) < CACHE_MIN_PROMPT_SIZE:
         _debug(
-            f"  [cache-restructure] skipped: sys_content len={len(sys_content) if isinstance(sys_content, str) else 0} < min={CACHE_MIN_PROMPT_SIZE}"
+            f"  [cache-restructure] skipped: sys_content len={len(sys_content) if isinstance(sys_content, str) else 0} "
+            f"< min={CACHE_MIN_PROMPT_SIZE}"
         )
         return oai_body  # Small prompt, no need to restructure
 
@@ -961,7 +966,8 @@ def _restructure_for_cache(oai_body: dict, model_id: str) -> dict:
 
     oai_body["messages"] = new_messages
     _debug(
-        f"  [cache-restructure] split at point={split_point}: static={len(static_part)} dynamic={len(dynamic_part)} chars"
+        f"  [cache-restructure] split at point={split_point}: static={len(static_part)} dynamic={len(dynamic_part)} "
+        f"chars"
     )
     _log(f"  [cache] split system prompt: static={len(static_part)} dynamic={len(dynamic_part)} chars")
     return oai_body

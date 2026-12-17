@@ -255,7 +255,8 @@ async def chat_completions(request: Request):
         except Exception:
             _native = False
         _log(
-            f"  [compaction] req_id={req_id} model={original_model!r} msgs={_n} body={len(body_bytes)}B native={int(_native)}"
+            f"  [compaction] req_id={req_id} model={original_model!r} msgs={_n} body={len(body_bytes)}B "
+            f"native={int(_native)}"
         )
     if DEBUG:
         _debug(f"[chat] headers={_sanitize_headers(dict(request.headers))}")
@@ -269,10 +270,7 @@ async def chat_completions(request: Request):
         available = sorted(MODELS.keys())
         return JSONResponse(
             status_code=404,
-            content={
-                "error": f"Model not found: {original_model!r}",
-                "available_models": available,
-            },
+            content={"error": f"Model not found: {original_model!r}", "available_models": available,},
         )
     model_id = route["model"]
     body = _clamp_native_output_limit(body, model_id)
@@ -404,7 +402,9 @@ async def chat_completions(request: Request):
             body["input"] = _drop_orphan_responses_input(body["input"], _chain_guard)
 
     _log(
-        f"→ {original_model!r} → {model_id} | {protocol} | chat/completions | stream={is_stream} | thinking={thinking_type} | effort={effort} | ip={client_ip}"
+        f"→ {original_model!r} → {model_id} | {protocol} | chat/completions | stream={is_stream} | "
+        f"thinking={thinking_type} | effort={effort} | "
+        f"ip={client_ip}"
     )
 
     _geo_gate = await _enforce_geo_gate(route, request, is_stream=bool(is_stream), protocol="openai")
@@ -568,7 +568,8 @@ async def chat_completions(request: Request):
                     # explicite à la place.
                     if not _has_usable_paid_key():
                         _debug(
-                            f"  [chat] req_id={req_id} leg=paid-skipped no usable paid key (free failed) → erreur locale"
+                            f"  [chat] req_id={req_id} leg=paid-skipped no usable paid key (free failed) → erreur "
+                            f"locale"
                         )
                         return _openai_error(
                             503,
@@ -794,7 +795,8 @@ async def chat_completions(request: Request):
                                     account_alias = _alias_for_key(_key_from_headers(headers, "openai"))
                                     _condensed_ok = True
                                     _log(
-                                        f"  [compaction] req_id={req_id} 400-overflow → condense-and-retry once (model={_ch_model!r})"
+                                        f"  [compaction] req_id={req_id} 400-overflow → condense-and-retry once "
+                                        f"(model={_ch_model!r})"
                                     )
                                 # Re-overflow ou non-200 : fall through vers le relais intact (pas de 2e tentative).
                 # Convert 429/401/403 → 503 to avoid Claude Code auth window
@@ -812,7 +814,9 @@ async def chat_completions(request: Request):
                         )
                     # [C0] corrélation paid par req_id (logging-only) : statut + body upstream
                     _debug(
-                        f"  [paid] req_id={req_id} leg=paid paid_status={resp.status_code} host={urllib.parse.urlparse(endpoint).hostname} body={_redact(resp.text, 500)}"
+                        f"  [paid] req_id={req_id} leg=paid paid_status={resp.status_code} "
+                        f"host={urllib.parse.urlparse(endpoint).hostname} "
+                        f"body={_redact(resp.text, 500)}"
                     )
                     # [Étape 2B — B1] 403 DataPolicyError → message explicite
                     # (URL opt-in + alias) ; vrai 403 → texte région conservé.
@@ -828,11 +832,7 @@ async def chat_completions(request: Request):
                     )
                 if resp.status_code == 499:
                     return _openai_error(502, "Upstream disconnected (499). Retrying may help.")
-                return Response(
-                    content=resp.content,
-                    status_code=resp.status_code,
-                    media_type="application/json",
-                )
+                return Response(content=resp.content, status_code=resp.status_code, media_type="application/json",)
             try:
                 data = resp.json()
             except Exception:
@@ -860,9 +860,7 @@ async def chat_completions(request: Request):
             # client recevait quand même le nom raccourci. On re-sérialise donc
             # le SEUL cas où un rename a eu lieu (aucun changement d'octets pour
             # le passthrough ordinaire).
-            _restored_body_bytes = (
-                _json_dumps(data) if (_name_map or _adapt_changed) else None
-            )
+            _restored_body_bytes = (_json_dumps(data) if (_name_map or _adapt_changed) else None)
             if data.get("status") in ("queued", "in_progress"):
                 _debug(f"  [unwrap] status={data.get('status')} (non-stream) → 503 retryable")
                 _log(f"  Responses status {data.get('status')} (non-stream) → 503 retryable")
@@ -1065,10 +1063,7 @@ async def chat_completions(request: Request):
                             _free_done_ip = ""
                         if resp.status_code != 200:
                             if _using_free and _free_admission_refused(resp):
-                                _log(
-                                    "  FREE admission saturated — refus immédiat "
-                                    "(no retry, no paid)"
-                                )
+                                _log("  FREE admission saturated — refus immédiat " "(no retry, no paid)")
                                 yield await _free_stream_refuse_bytes(
                                     resp,
                                     req_id,
@@ -1132,7 +1127,9 @@ async def chat_completions(request: Request):
                                         )
                                         return
                                     _log(
-                                        f"  FREE {free_model!r} DataPolicyError ({resp.status_code}) → retry station fraîche (essai {_attempt + 2}/{effective_free_max_attempts(_free_forced_pool)})"
+                                        f"  FREE {free_model!r} DataPolicyError ({resp.status_code}) → retry station "
+                                        f"fraîche (essai "
+                                        f"{_attempt + 2}/{effective_free_max_attempts(_free_forced_pool)})"
                                     )
                                     _log_free_model_usage(
                                         model_id,
@@ -1159,7 +1156,9 @@ async def chat_completions(request: Request):
                                             )
                                             return
                                         _log(
-                                            f"  FREE {free_model!r} non-429 ({resp.status_code}) → retry station fraîche (essai {_attempt + 2}/{effective_free_max_attempts(_free_forced_pool)})"
+                                            f"  FREE {free_model!r} non-429 ({resp.status_code}) → retry station "
+                                            f"fraîche (essai "
+                                            f"{_attempt + 2}/{effective_free_max_attempts(_free_forced_pool)})"
                                         )
                                         _log_free_model_usage(
                                             model_id,
@@ -1190,7 +1189,10 @@ async def chat_completions(request: Request):
                                         return
                                 if not _has_usable_paid_key():
                                     _debug(
-                                        f"  [chat-stream] req_id={req_id} leg=free→refuse free_status={resp.status_code} free_model={free_model!r} (no usable paid key, strict_free={bool(IP_ROTATION.get('strict_free', False))})"
+                                        f"  [chat-stream] req_id={req_id} leg=free→refuse "
+                                        f"free_status={resp.status_code} free_model={free_model!r} (no usable paid "
+                                        f"key, "
+                                        f"strict_free={bool(IP_ROTATION.get('strict_free', False))})"
                                     )
                                     if IP_ROTATION.get("strict_free", False):
                                         yield await _free_stream_refuse_bytes(
@@ -1213,7 +1215,10 @@ async def chat_completions(request: Request):
                                         + _json_dumps_str(
                                             {
                                                 "error": {
-                                                    "message": "Free model request failed and no usable paid API key is configured — cannot fall back to paid. Configure a paid key or retry later."
+                                                    "message": "Free model request failed and no usable paid API key "
+                                                    "is configured — cannot fall back to paid. Configure a paid "
+                                                    "key or retry "
+                                                    "later."
                                                 }
                                             },
                                             ensure_ascii=False,
@@ -1325,7 +1330,9 @@ async def chat_completions(request: Request):
                             # [C0] corrélation paid-stream par req_id (logging-only)
                             if resp.status_code in (401, 403, 429):
                                 _debug(
-                                    f"  [paid-stream] req_id={req_id} leg=paid paid_status={resp.status_code} host={urllib.parse.urlparse(endpoint).hostname} body={_redact(err, 500)!r}"
+                                    f"  [paid-stream] req_id={req_id} leg=paid paid_status={resp.status_code} "
+                                    f"host={urllib.parse.urlparse(endpoint).hostname} "
+                                    f"body={_redact(err, 500)!r}"
                                 )
                             # Convert 429/401/403 → 503 to avoid Claude Code auth window
                             # [Phase 1 compaction] shape-compaction : relayer statut
@@ -1406,24 +1413,26 @@ async def chat_completions(request: Request):
                         # [2026-10-26] Répare les tool_calls amont sans nom/id
                         # AVANT tout yield (cf. _ChatToolCallHealer). Le client
                         # harness refuse ensuite de rejouer le tour.
-                        _tool_path_map = _free_path_map.get() or _path_map_from_body(
-                            body
-                        )
+                        _tool_path_map = _free_path_map.get() or _path_map_from_body(body)
                         _tool_healer = _ChatToolCallHealer(
                             body.get("tools"), path_map=_tool_path_map
                         )
 
-                        def _sync_healer() -> None:
+                        def _sync_healer(
+                            _healer=_tool_healer,
+                            _used_tools=used_tools,
+                            _seen_indices=seen_tool_indices,
+                        ) -> None:
                             """Reporte les appels réellement émis dans le tracking."""
                             nonlocal _synth_finish
-                            for _name in _tool_healer.used_names:
-                                if _name not in used_tools:
-                                    used_tools.append(_name)
-                            seen_tool_indices.update(_tool_healer.emitted_indices)
-                            if _tool_healer.emitted_indices and _synth_finish in (None, "", "stop"):
+                            for _name in _healer.used_names:
+                                if _name not in _used_tools:
+                                    _used_tools.append(_name)
+                            _seen_indices.update(_healer.emitted_indices)
+                            if _healer.emitted_indices and _synth_finish in (None, "", "stop"):
                                 _synth_finish = "tool_calls"
 
-                        def _enrich_chunk(_c):
+                        def _enrich_chunk(_c, _id_meta=_out_id_meta, _created_meta=_out_created_meta,):
                             """Ajoute id/object/created/model absents d'un delta.
 
                             [2026-10-25] Normalise AUSSI le raisonnement. Les
@@ -1438,30 +1447,30 @@ async def chat_completions(request: Request):
                             (les clients OpenRouter les utilisent).
                             """
                             if isinstance(_c, dict) and _c.get("choices"):
-                                _c.setdefault("id", _out_id_meta)
+                                _c.setdefault("id", _id_meta)
                                 _c.setdefault("object", "chat.completion.chunk")
-                                _c.setdefault("created", _out_created_meta)
+                                _c.setdefault("created", _created_meta)
                                 _c.setdefault("model", original_model)
                                 _normalize_chat_reasoning_chunk(_c)
                             return _c
 
-                        def _usage_frame() -> bytes:
+                        def _usage_frame(_usage, _id_meta=_out_id_meta, _created_meta=_out_created_meta,) -> bytes:
                             """Frame usage terminale (format OpenAI include_usage).
 
                             Émise UNIQUEMENT si l'amont a fourni un usage réel :
                             inventer des compteurs serait pire que l'absence.
                             """
                             nonlocal _usage_emitted
-                            if _usage_emitted or not isinstance(actual_usage, dict):
+                            if _usage_emitted or not isinstance(_usage, dict):
                                 return b""
                             _usage_emitted = True
-                            _u = dict(actual_usage)
+                            _u = dict(_usage)
                             if "total_tokens" not in _u:
                                 _u["total_tokens"] = (_u.get("prompt_tokens") or 0) + (_u.get("completion_tokens") or 0)
                             _frame = {
-                                "id": _out_id_meta,
+                                "id": _id_meta,
                                 "object": "chat.completion.chunk",
-                                "created": _out_created_meta,
+                                "created": _created_meta,
                                 "model": original_model,
                                 "choices": [],
                                 "usage": _u,
@@ -1498,7 +1507,7 @@ async def chat_completions(request: Request):
                                     # reprise « stream vide » rejouer le tour au lieu
                                     # de clore sur un [DONE] vide.
                                     break
-                                yield _usage_frame()
+                                yield _usage_frame(actual_usage)
                                 yield line.encode() + b"\n\n"
                                 _done_emitted = True
                                 continue
@@ -1685,12 +1694,16 @@ async def chat_completions(request: Request):
                                     model_id, free_model, "free (no auth)", "free (no auth)", 200, ip=_free_usage_ip()
                                 )
                                 _log(
-                                    f"  FREE {free_model!r} EMPTY RESPONSE (response.incomplete ou EOF nu) → retry station fraîche (essai {_attempt + 2}/{effective_free_max_attempts(_free_forced_pool)})"
+                                    f"  FREE {free_model!r} EMPTY RESPONSE (response.incomplete ou EOF nu) → retry "
+                                    f"station fraîche (essai "
+                                    f"{_attempt + 2}/{effective_free_max_attempts(_free_forced_pool)})"
                                 )
                                 continue
                             if not _has_usable_paid_key():
                                 _debug(
-                                    f"  [chat-stream] req_id={req_id} leg=free→refuse free_status=empty_incomplete free_model={free_model!r} (no usable paid key, strict_free={bool(IP_ROTATION.get('strict_free', False))})"
+                                    f"  [chat-stream] req_id={req_id} leg=free→refuse free_status=empty_incomplete "
+                                    f"free_model={free_model!r} (no usable paid key, "
+                                    f"strict_free={bool(IP_ROTATION.get('strict_free', False))})"
                                 )
                                 if _refuse:
                                     yield await _stream_error_response(
@@ -1710,7 +1723,9 @@ async def chat_completions(request: Request):
                                             "type": "error",
                                             "error": {
                                                 "type": "rate_limit_error",
-                                                "message": "upstream_free_empty_response: free model produced no output on all stations. Retry later.",
+                                                "message": "upstream_free_empty_response: free model produced no "
+                                                "output on all stations. Retry "
+                                                "later.",
                                             },
                                         },
                                         request_body=request_body,
@@ -1724,7 +1739,10 @@ async def chat_completions(request: Request):
                                     + _json_dumps_str(
                                         {
                                             "error": {
-                                                "message": "Free model request failed and no usable paid API key is configured — cannot fall back to paid. Configure a paid key or retry later."
+                                                "message": "Free model request failed and no usable paid API key is "
+                                                "configured — cannot fall back to paid. Configure a paid key or "
+                                                "retry "
+                                                "later."
                                             }
                                         },
                                         ensure_ascii=False,
@@ -1764,7 +1782,9 @@ async def chat_completions(request: Request):
                                         "type": "error",
                                         "error": {
                                             "type": "rate_limit_error",
-                                            "message": "upstream_free_empty_response: free model produced no output on all stations. Retry later.",
+                                            "message": "upstream_free_empty_response: free model produced no output on "
+                                            "all stations. Retry "
+                                            "later.",
                                         },
                                     },
                                     request_body=request_body,
@@ -1829,7 +1849,7 @@ async def chat_completions(request: Request):
                                             "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
                                         }
                                         yield f"data: {_json_dumps_str(_synth, ensure_ascii=False)}\n\n".encode()
-                                        yield _usage_frame()
+                                        yield _usage_frame(actual_usage)
                                         yield b"data: [DONE]\n\n"
                                         emitted_finish = True
                                         _done_emitted = True
@@ -1866,7 +1886,7 @@ async def chat_completions(request: Request):
                                     "choices": [{"index": 0, "delta": {}, "finish_reason": _synth_finish}],
                                 }
                                 yield f"data: {_json_dumps_str(_synth, ensure_ascii=False)}\n\n".encode()
-                                yield _usage_frame()
+                                yield _usage_frame(actual_usage)
                                 yield b"data: [DONE]\n\n"
                                 emitted_finish = True
                                 _done_emitted = True
@@ -1882,12 +1902,7 @@ async def chat_completions(request: Request):
                                 yield (
                                     b"data: "
                                     + _json_dumps_str(
-                                        {
-                                            "error": {
-                                                "message": "upstream produced no output",
-                                                "type": "api_error",
-                                            }
-                                        },
+                                        {"error": {"message": "upstream produced no output", "type": "api_error",}},
                                         ensure_ascii=False,
                                     ).encode()
                                     + b"\n\ndata: [DONE]\n\n"
@@ -1905,19 +1920,14 @@ async def chat_completions(request: Request):
                                     "choices": [{"index": 0, "delta": {}, "finish_reason": _synth_finish}],
                                 }
                                 yield f"data: {_json_dumps_str(_synth, ensure_ascii=False)}\n\n".encode()
-                                yield _usage_frame()
+                                yield _usage_frame(actual_usage)
                                 yield b"data: [DONE]\n\n"
                                 emitted_finish = True
                                 _done_emitted = True
                             else:
                                 # Nothing yielded — emit error to avoid silent failure
                                 _debug("  [oai-stream] no content yielded, emitting error termination")
-                                _err = {
-                                    "error": {
-                                        "message": "stream truncated without content",
-                                        "type": "api_error",
-                                    }
-                                }
+                                _err = {"error": {"message": "stream truncated without content", "type": "api_error",}}
                                 yield (
                                     b"data: "
                                     + _json_dumps_str(_err, ensure_ascii=False).encode()
@@ -1937,7 +1947,7 @@ async def chat_completions(request: Request):
                         # ajoute uniquement la clôture manquante, et la frame
                         # usage si l'amont en a fourni un (jamais inventée).
                         if not _done_emitted and emitted_finish:
-                            yield _usage_frame()
+                            yield _usage_frame(actual_usage)
                             yield b"data: [DONE]\n\n"
                             _done_emitted = True
                         _stream_truncated = _real_truncation or (
@@ -2014,7 +2024,9 @@ async def chat_completions(request: Request):
                     st = _free_attempt_station()
                     if st is not None and _attempt == 0 and _is_watchdog_cancelled(st):
                         _debug(
-                            f"  ⟳ stream watchdog-cancelled (dead tunnel, station {getattr(st, '_station', '?')}) — failover retry"
+                            f"  ⟳ stream watchdog-cancelled (dead tunnel, station {getattr(st, '_station', '?')}) — "
+                            f"failover "
+                            f"retry"
                         )
                         _log("  FREE STREAM on confirmed-dead tunnel cancelled → switching station")
                         if _stream_content_started(stream_out, seen_tool_indices):
@@ -2038,7 +2050,9 @@ async def chat_completions(request: Request):
                     # (bad-mark → exclusion of the dead station).
                     _cb_record_failure(endpoint)  # Record failure for circuit breaker
                     _log(
-                        f"  FREE STREAM via station {getattr(ftf.station, '_station', '?')} tunnel FAILED ({ftf.cause}) → retry station fraîche"
+                        f"  FREE STREAM via station {getattr(ftf.station, '_station', '?')} tunnel FAILED "
+                        f"({ftf.cause}) → retry station "
+                        f"fraîche"
                     )
                     if _stream_content_started(stream_out, seen_tool_indices):
                         _cb_record_failure(endpoint)
@@ -2057,15 +2071,7 @@ async def chat_completions(request: Request):
                     if _attempt == 0:
                         # Network errors (server disconnect, timeout) → retry with same key first
                         _is_network_error = (
-                            isinstance(
-                                e,
-                                (
-                                    httpx.RemoteProtocolError,
-                                    httpx.ReadError,
-                                    ConnectionError,
-                                    OSError,
-                                ),
-                            )
+                            isinstance(e, (httpx.RemoteProtocolError, httpx.ReadError, ConnectionError, OSError,),)
                             or "disconnected" in str(e).lower()
                         )
                         if _is_network_error:
@@ -2215,7 +2221,9 @@ async def chat_completions(request: Request):
         _stripped_thinking = strip_synthetic_thinking(anthro_body)
         if _stripped_thinking:
             _log(
-                f"  [thinking] {_stripped_thinking} bloc(s) thinking à signature locale strippé(s) de l'historique (upstream anthropic)"
+                f"  [thinking] {_stripped_thinking} bloc(s) thinking à signature locale strippé(s) de l'historique "
+                f"(upstream "
+                f"anthropic)"
             )
     except Exception as e:
         _debug(f"  [thinking] strip_synthetic_thinking failed: {type(e).__name__}: {e}")
@@ -2306,12 +2314,7 @@ async def chat_completions(request: Request):
         retry_after = int(e.retry_after) + 1
         return Response(
             content=_json_dumps_str(
-                {
-                    "error": {
-                        "message": f"All API keys exhausted. Retry after {retry_after}s.",
-                        "type": "api_error",
-                    }
-                }
+                {"error": {"message": f"All API keys exhausted. Retry after {retry_after}s.", "type": "api_error",}}
             ),
             status_code=503,
             media_type="application/json",
@@ -2566,10 +2569,7 @@ async def chat_completions(request: Request):
                         _free_done_ip = ""
                     if resp.status_code != 200:
                         if _using_free and _free_admission_refused(resp):
-                            _log(
-                                "  FREE admission saturated — refus immédiat "
-                                "(no retry, no paid)"
-                            )
+                            _log("  FREE admission saturated — refus immédiat " "(no retry, no paid)")
                             yield await _free_stream_refuse_bytes(
                                 resp,
                                 req_id,
@@ -2622,7 +2622,9 @@ async def chat_completions(request: Request):
                                     yield b"data: [DONE]\n\n"
                                     return
                                 _log(
-                                    f"  FREE {free_model!r} DataPolicyError ({resp.status_code}) → retry station fraîche (essai {_attempt + 2}/{effective_free_max_attempts(_free_forced_pool)})"
+                                    f"  FREE {free_model!r} DataPolicyError ({resp.status_code}) → retry station "
+                                    f"fraîche (essai "
+                                    f"{_attempt + 2}/{effective_free_max_attempts(_free_forced_pool)})"
                                 )
                                 _log_free_model_usage(
                                     model_id,
@@ -2644,7 +2646,9 @@ async def chat_completions(request: Request):
                                         yield b"data: [DONE]\n\n"
                                         return
                                     _log(
-                                        f"  FREE {free_model!r} non-429 ({resp.status_code}) → retry station fraîche (essai {_attempt + 2}/{effective_free_max_attempts(_free_forced_pool)})"
+                                        f"  FREE {free_model!r} non-429 ({resp.status_code}) → retry station fraîche "
+                                        f"(essai "
+                                        f"{_attempt + 2}/{effective_free_max_attempts(_free_forced_pool)})"
                                     )
                                     _log_free_model_usage(
                                         model_id,
@@ -2724,7 +2728,8 @@ async def chat_completions(request: Request):
                         if resp.status_code == 499:
                             wait = 1.0 * (2**_attempt)
                             _debug(
-                                f"  [anthro-to-oai-stream] upstream 499, retrying in {wait:.1f}s (attempt {_attempt + 1})"
+                                f"  [anthro-to-oai-stream] upstream 499, retrying in {wait:.1f}s (attempt "
+                                f"{_attempt + 1})"
                             )
                             await asyncio.sleep(wait)
                             if _stream_has_yielded(started, open_blocks, stream_out, _line_buf):
@@ -2879,10 +2884,7 @@ async def chat_completions(request: Request):
                                                     "index": idx,
                                                     "id": tool_data[idx]["id"],
                                                     "type": "function",
-                                                    "function": {
-                                                        "name": tool_data[idx]["name"],
-                                                        "arguments": "",
-                                                    },
+                                                    "function": {"name": tool_data[idx]["name"], "arguments": "",},
                                                 }
                                             ]
                                         },
@@ -2915,10 +2917,7 @@ async def chat_completions(request: Request):
                                                         "index": idx,
                                                         "id": tool_data[idx]["id"],
                                                         "type": "function",
-                                                        "function": {
-                                                            "name": tool_data[idx]["name"],
-                                                            "arguments": pj,
-                                                        },
+                                                        "function": {"name": tool_data[idx]["name"], "arguments": pj,},
                                                     }
                                                 ]
                                             },
@@ -3028,7 +3027,9 @@ async def chat_completions(request: Request):
                 st = _free_attempt_station()
                 if st is not None and _attempt == 0 and _is_watchdog_cancelled(st):
                     _debug(
-                        f"  ⟳ stream watchdog-cancelled (dead tunnel, station {getattr(st, '_station', '?')}) — failover retry"
+                        f"  ⟳ stream watchdog-cancelled (dead tunnel, station {getattr(st, '_station', '?')}) — "
+                        f"failover "
+                        f"retry"
                     )
                     _log("  FREE STREAM on confirmed-dead tunnel cancelled → switching station")
                     if _stream_has_yielded(started, open_blocks, stream_out, _line_buf):
@@ -3047,7 +3048,9 @@ async def chat_completions(request: Request):
                 # (bad-mark → exclusion of the dead station).
                 _cb_record_failure(endpoint)  # Record failure for circuit breaker
                 _log(
-                    f"  FREE STREAM via station {getattr(ftf.station, '_station', '?')} tunnel FAILED ({ftf.cause}) → retry station fraîche"
+                    f"  FREE STREAM via station {getattr(ftf.station, '_station', '?')} tunnel FAILED ({ftf.cause}) → "
+                    f"retry station "
+                    f"fraîche"
                 )
                 if _stream_has_yielded(started, open_blocks, stream_out, _line_buf):
                     _cb_record_failure(endpoint)
@@ -3063,10 +3066,7 @@ async def chat_completions(request: Request):
                 if _attempt == 0:
                     # Network errors (server disconnect, timeout) → retry with same key first
                     _is_network_error = (
-                        isinstance(
-                            e,
-                            (httpx.RemoteProtocolError, httpx.ReadError, ConnectionError, OSError),
-                        )
+                        isinstance(e, (httpx.RemoteProtocolError, httpx.ReadError, ConnectionError, OSError),)
                         or "disconnected" in str(e).lower()
                     )
                     if _is_network_error:

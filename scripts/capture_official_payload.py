@@ -131,7 +131,8 @@ def main() -> None:
     ap.add_argument(
         "--standalone",
         action="store_true",
-        help="passe --standalone au client (v2 : sinon il utilise le service en arrière-plan et ignore OPENCODE_CONFIG)",
+        help="passe --standalone au client (v2 : sinon il utilise le service en arrière-plan et ignore "
+        "OPENCODE_CONFIG)",
     )
     args = ap.parse_args()
 

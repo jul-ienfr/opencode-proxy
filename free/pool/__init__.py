@@ -691,7 +691,22 @@ def _state_sid_kept(sid, known: set[int]) -> bool:
         return True
     return sid_i in known
 
-class FreeIPPool(QuotaStateMixin, PoolStateMixin, PoolHealthMixin, PoolBadMarkMixin, PoolRoutingMixin, StaticProxyMixin, PublicProxyMixin, EgressProviderMixin, RequestFlowMixin, RotationFlowMixin, PoolSettingsMixin, PoolPersistenceMixin, PoolStatusMixin):
+
+class FreeIPPool(
+    QuotaStateMixin,
+    PoolStateMixin,
+    PoolHealthMixin,
+    PoolBadMarkMixin,
+    PoolRoutingMixin,
+    StaticProxyMixin,
+    PublicProxyMixin,
+    EgressProviderMixin,
+    RequestFlowMixin,
+    RotationFlowMixin,
+    PoolSettingsMixin,
+    PoolPersistenceMixin,
+    PoolStatusMixin,
+):
     """Manages IP rotation for free model requests.
 
     Routes free model requests through the gluetun SOCKS5 tunnel(s)

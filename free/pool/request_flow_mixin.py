@@ -1,6 +1,7 @@
 """[025 T028] Cycle de vie des requêtes free du pool.
 
-on_request, switch_ip, suivi des événements upstream (429/timeout/auth), demande de réparation, on_quota_exhausted, on_disconnect_retry, notifications de panne et callback d'épuisement.
+on_request, switch_ip, suivi des événements upstream (429/timeout/auth), demande de réparation, on_quota_exhausted,
+on_disconnect_retry, notifications de panne et callback d'épuisement.
 """
 
 from __future__ import annotations
@@ -216,7 +217,8 @@ class RequestFlowMixin:
                     if not _station_is_up(st):
                         continue
                     try:
-                        # [P3.2] bail court — 2s au lieu de 10s, au-delà on sert direct/paid et le pin finit en background si possible
+                        # [P3.2] bail court — 2s au lieu de 10s, au-delà on sert direct/paid et le pin finit en
+                        # background si possible
                         _geo_timeout = float(_yaml_get("geo", "pin_inline_timeout_s", 2) or 2)
                         ok = await st.ensure_geo_egress(forced_pool, timeout=_geo_timeout)
                         if ok:
