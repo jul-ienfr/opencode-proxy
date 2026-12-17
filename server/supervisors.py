@@ -26,14 +26,16 @@ def lock_pid_alive(lock_path: Path) -> bool:
         if pid <= 0:
             return False
         if sys.platform == "win32":
+            # tasklist écrit en page de code OEM : décoder les octets de façon
+            # tolérante (le mode UTF-8 de Python ferait échouer text=True).
             r = subprocess.run(
                 ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
                 capture_output=True,
-                text=True,
                 timeout=5,
                 creationflags=0x08000000,
             )
-            return str(pid) in (r.stdout or "")
+            out = (r.stdout or b"").decode("mbcs", errors="ignore")
+            return str(pid) in out
         os.kill(pid, 0)
         return True
     except Exception:

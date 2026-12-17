@@ -291,10 +291,34 @@ chaque extraction. Ordre imposé par la taille des spans et les couplages.
     `chat_completions` (3 194) et `messages` (3 851) dépassent 1 500 l. et
     restent des baselines intermédiaires assumées ; leur découpe est à
     planifier (checkpoint P2 non clos).
-- [ ] T024 [P2] [US7] Orchestration free → `free/engine.py`
+- [x] T024 [P2] [US7] Orchestration free → `free/engine.py`
   (`_try_free_model_first`, `_open_free_stream`, cooldowns, probes,
   `_free_wire_body`) avec état explicite injecté. **Preuve** : quota/429
   testable sans boot complet ; suite verte. (FR-019)
+  - **Réalisé (2026-12-17)** : `_try_free_model_first` (1 374 l.) dans
+    `free/engine.py`, `_open_free_stream` (773 l., décoré
+    `@asynccontextmanager`, `free/engine_stream.py`) et `_free_wire_body`
+    (495 l., `free/engine_wire.py`) déplacés verbatim (seule la ligne
+    `global _free_ip_pool`, sans aucun rebind dans le corps, est retirée) ;
+    `opencode.py` passe de 23 316 à 20 897 l. et les ré-exporte (ancien
+    chemin `oc._...` conservé). Les globales de la façade sont injectées par
+    `core.runtime.RuntimeProxy` (`free/_engine_runtime.py`, partagé avec
+    `app/handlers/_runtime.py`) résolu À L'APPEL : patchs `oc.*` actifs,
+    `free/engine*.py` n'importe pas `opencode`. Cooldowns, sondes et quota
+    restent dans la façade et sont lus via le proxy (`_set_free_cooldown`,
+    `_free_retry_delay_seconds`, …). Preuve :
+    `tests/test_p2_t024_free_engine.py` (6/6, dont la branche quota/429
+    `strict_free` rejouée en sous-processus sans import d'`opencode` avec un
+    namespace factice injecté, et le contrôle du décorateur unique de
+    `_open_free_stream` / `_open_via_pool`) ; 41 fichiers de tests liés
+    verts ; suite complète verte ; `quality_gate --with-soak` 9/9 PASS ;
+    `ci_contracts` 519/519 ; ruff, mypy verts ; ratchets alignés
+    (`opencode.py` 20 897, `free/engine.py` 1 374, `engine_stream.py` 773,
+    `engine_wire.py` 495, `core/runtime.py` 30, `free/_engine_runtime.py` 25,
+    `app/handlers/_runtime.py` 28, `server/supervisors.py` 56). Correctif
+    collatéral : `server/supervisors.py` décode la sortie OEM de `tasklist`
+    en octets tolérants (le mode `-X utf8` de Python faisait échouer
+    `lock_pid_alive` sous Windows, test T025 compris).
 - [x] T025 [P2] [US7] Boot → `server/lifespan.py` (`lifespan` 1 192 l. +
   superviseurs subprocess dédupliqués ×4). **Preuve** : imports tardifs du
   boot en baisse mesurée ; boot ≤ 1 200 ms tenu. (FR-020, SC-008)
@@ -312,7 +336,7 @@ chaque extraction. Ordre imposé par la taille des spans et les couplages.
     `test_boot_db_phase2`) et budget d'import verts ;
     `quality_gate --with-soak` 9/9 PASS ; `ci_contracts` 519/519 ; ruff,
     mypy 23 sources (+ `server/*`), ratchets alignés (`opencode.py` 33 081,
-    `server/lifespan.py` 1 285, `server/supervisors.py` 54).
+    `server/lifespan.py` 1 285, `server/supervisors.py` 56 depuis T024).
 - [x] T026 [P2] [US7] [P] DB writer → `app/db/writer.py` (`_db_writer_loop`,
   `_save_request`, token counters) — extraction mécanique, retire la
   connexion créée à l'import. **Preuve** : suite verte. (FR-021)
