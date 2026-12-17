@@ -112,6 +112,10 @@ def test_strict_health_rejects_auth_failed_and_stale_egress(monkeypatch):
     # « now - 600 borne a 0.5 » non stale et le test flaky.
     monkeypatch.setattr(station_health, "_now", lambda now=None: 1000.0)
     pool, st1, st2 = _pool()
+    # Horloge contrat fixee a 1000 s : recaler les preuves posees avec
+    # l'horloge reelle de la construction (_RelStation utilise monotonic()).
+    st1._last_effective_ok_at = 990.0
+    st2._last_effective_ok_at = 990.0
     st1._auth_failed = True
     assert pool.station_usable(st1) is False
     assert pool.model_usable("m", st1)[0] is False
