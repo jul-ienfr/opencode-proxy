@@ -104,7 +104,8 @@ def _pair_text(pair) -> str:
                 pieces.append("" if content is None else str(content))
             for tc in m.get("tool_calls") or []:
                 if isinstance(tc, dict):
-                    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                    raw_fn = tc.get("function")
+                    fn = raw_fn if isinstance(raw_fn, dict) else {}
                     pieces.append(str(fn.get("name", "")))
                     pieces.append(str(fn.get("arguments", "")))
             parts.append(f"{role}: {' '.join(p for p in pieces if p)}")
@@ -352,7 +353,8 @@ def _recent_message_text(msg, *, role: str = "") -> str:
                     lines.append(f"[Assistant]: {text}")
             for tc in msg.get("tool_calls") or []:
                 if isinstance(tc, dict):
-                    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                    raw_fn = tc.get("function")
+                    fn = raw_fn if isinstance(raw_fn, dict) else {}
                     lines.append(
                         f"[Assistant tool call]: {fn.get('name', '')}({fn.get('arguments', '')})"
                     )

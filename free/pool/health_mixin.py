@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from free.pool._mixin_base import PoolMixinBase
+
 if TYPE_CHECKING:
     from vpn.manager import VPNManager
 
@@ -16,7 +18,7 @@ import contextlib
 from free.pool._runtime import get_runtime
 
 
-class PoolHealthMixin:
+class PoolHealthMixin(PoolMixinBase):
     """Santé des stations, seuils et planning proactif de rotation"""
 
     def _note_health_probe(self, station, ok: bool, *, cause: str | None = None) -> None:

@@ -308,7 +308,9 @@ async def lifespan(app):
     # effective, jamais la stack globale de la station 1.
     try:
         if _managers:
-            _managers[0]._sync_stack_env({m._station: m._stack_effective for m in _managers})
+            _managers[0]._sync_stack_env(
+                {m._station: m._stack_effective for m in _managers if m._stack_effective}
+            )
     except Exception as _e_env_sync:
         _debug(f"  [lifespan] stack env sync failed (fail-soft): {_e_env_sync}")
     _sync_station_supervisors(shared_state)
@@ -849,7 +851,8 @@ async def lifespan(app):
     # [free-discovery] periodic refresh (±10% jitter, backoff after 3 failures)
     app.state._free_discovery_lock = asyncio.Lock()
     app.state._free_discovery_task = None
-    app.state._free_refresh_last_minute: dict[str, float] = {}
+    _free_refresh_last_minute: dict[str, float] = {}
+    app.state._free_refresh_last_minute = _free_refresh_last_minute
 
     async def _free_discovery_loop():
         # [Phase 3b-1] Le boot n'est plus fait « synchroniquement à l'import » :
@@ -1059,7 +1062,7 @@ async def lifespan(app):
     # liée à la boucle morte → « Queue is bound to a different event loop »
     # en boucle (6 878 occurrences le 22/10) et écritures DB perdues. On
     # recrée la queue à chaque lifespan, avant de relancer le writer.
-    _db_queue = asyncio.Queue(maxsize=10000)
+    _db_queue: asyncio.Queue = asyncio.Queue(maxsize=10000)
     rt.set("_db_queue", _db_queue)
     _db_writer.reset_queue_bytes()
     # [025 T026] La connexion sqlite n'est plus ouverte à l'import : on

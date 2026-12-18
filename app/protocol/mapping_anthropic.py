@@ -235,7 +235,7 @@ def openai_to_anthropic(
     msg = choice.get("message", {})
     usage = resp.get("usage", {})
 
-    blocks = []
+    blocks: list[dict[str, Any]] = []
     dropped: list[tuple[str, object]] = []
     if reasoning := msg.get("reasoning_content") or msg.get("reasoning"):
         if _looks_encrypted_reasoning(reasoning):
@@ -465,7 +465,7 @@ def openai_to_anthropic_request(oai_body: dict) -> dict:
         if role not in ("user", "assistant"):
             continue
 
-        blocks = []
+        blocks: list[dict[str, Any]] = []
 
         # [audit 2026-10-30] Anthropic requires every tool_use to be followed
         # IMMEDIATELY by a user message carrying its tool_result. A Chat
@@ -813,7 +813,7 @@ def anthropic_to_openai_response(anthro: dict, model: str) -> dict:
     cache_creation = _usage_int(usage.get("cache_creation_input_tokens"))
     prompt_tokens = _non_cached + cache_read + cache_creation
     completion_tokens = _usage_int(usage.get("output_tokens"))
-    oai_usage = {
+    oai_usage: dict[str, Any] = {
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_tokens": prompt_tokens + completion_tokens,

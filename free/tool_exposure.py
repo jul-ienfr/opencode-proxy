@@ -19,7 +19,8 @@ def exposed_names(client_names=None) -> frozenset[str]:
 def _tool_name(tool) -> str:
     if not isinstance(tool, dict):
         return ""
-    fn = tool.get("function") if isinstance(tool.get("function"), dict) else tool
+    _raw_fn = tool.get("function")
+    fn = _raw_fn if isinstance(_raw_fn, dict) else tool
     return str(fn.get("name") or "").strip()
 
 def filter_tools(tools, client_names=None):

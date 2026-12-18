@@ -5,10 +5,11 @@ Comptage des requêtes et streams free en cours pour choisir le moment d'une mis
 
 from __future__ import annotations
 
+from vpn._mixin_base import VpnMixinBase
 from vpn._runtime import get_runtime
 
 
-class VpnActivityMixin:
+class VpnActivityMixin(VpnMixinBase):
     """Activité free de la station"""
 
     def note_free_request(self) -> None:

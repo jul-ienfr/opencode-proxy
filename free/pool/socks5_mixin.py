@@ -8,13 +8,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from free.pool._mixin_base import PoolMixinBase
+
 if TYPE_CHECKING:
     from free.pool import HttpsProxyEndpoint, Socks5Endpoint
 
 from free.pool._runtime import get_runtime
 
 
-class StaticProxyMixin:
+class StaticProxyMixin(PoolMixinBase):
     """Proxys statiques SOCKS5 et HTTPS du pool"""
 
     # [Axe 3.1] Static SOCKS5 proxies (socks5 mode — NO docker is ever

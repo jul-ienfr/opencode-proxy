@@ -932,7 +932,7 @@ class SqliteIpRegistry:
         successes = record.successes + (1 if result.ok else 0)
         failures = record.failures + (0 if result.ok else 1)
         latency = result.latency_ms if result.latency_ms is not None else record.latency_ms
-        common = {
+        common: dict[str, Any] = {
             "tests": tests,
             "successes": successes,
             "failures": failures,

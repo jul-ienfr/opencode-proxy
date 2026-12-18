@@ -9,10 +9,11 @@ from __future__ import annotations
 import contextlib
 from typing import Any
 
+from free.pool._mixin_base import PoolMixinBase
 from free.pool._runtime import get_runtime
 
 
-class EgressProviderMixin:
+class EgressProviderMixin(PoolMixinBase):
     """Catalogue egress, providers et état IP"""
 
     def _provider_matches(self, endpoint, provider: str) -> bool:
@@ -545,9 +546,9 @@ class EgressProviderMixin:
         cached = getattr(self, "_spent_egress_cache", None)
         if cached is not None:
             with contextlib.suppress(Exception):
-                expires, ips = cached
+                expires, cached_ips = cached
                 if ts < float(expires):
-                    return set(ips)
+                    return set(cached_ips)
         store = self._ipstate_store()
         if store is None:
             self._spent_egress_cache = (ts + 2.0, frozenset())
@@ -578,7 +579,7 @@ class EgressProviderMixin:
             window = float(adaptive.get("window_s", 300.0) or 300.0)
         except (TypeError, ValueError):
             window = 300.0
-        stats = {
+        stats: dict[str, dict[str, Any]] = {
             name: {
                 "ok": 0,
                 "n429": 0,

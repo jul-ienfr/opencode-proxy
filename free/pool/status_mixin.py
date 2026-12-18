@@ -6,11 +6,13 @@ Construction du rapport get_status (stations, quotas, identités, capacité) agr
 from __future__ import annotations
 
 import contextlib
+from typing import Any
 
+from free.pool._mixin_base import PoolMixinBase
 from free.pool._runtime import get_runtime
 
 
-class PoolStatusMixin:
+class PoolStatusMixin(PoolMixinBase):
     """Vue agrégée get_status du pool pour le dashboard"""
 
     def get_status(self) -> dict:
@@ -448,14 +450,16 @@ class PoolStatusMixin:
                 if str(item).strip()
             ]
             now = time.monotonic()
-            try:
-                from free.quota_ledger import server_ip_key
-            except Exception:
-                server_ip_key = None
-            try:
-                from free.egress_reconcile import bucket_for_endpoint as _bucket_for_endpoint
-            except Exception:
-                _bucket_for_endpoint = None
+            _server_ip_key: Any = None
+            with contextlib.suppress(Exception):
+                from free.quota_ledger import server_ip_key as _server_ip_key_impl
+
+                _server_ip_key = _server_ip_key_impl
+            _bucket_for_endpoint: Any = None
+            with contextlib.suppress(Exception):
+                from free.egress_reconcile import bucket_for_endpoint as _bucket_for_endpoint_impl
+
+                _bucket_for_endpoint = _bucket_for_endpoint_impl
             usable_blocks: set[str] = set()
             quota_blocks: set[str] = set()
             for ep in eps:
@@ -489,7 +493,7 @@ class PoolStatusMixin:
                         usable_blocks.add(block)
                     if raw_ip and raw_ip != "unknown" and not raw_ip.startswith("socks5:"):
                         try:
-                            real_ips.add(server_ip_key(raw_ip) if server_ip_key else raw_ip)
+                            real_ips.add(_server_ip_key(raw_ip) if _server_ip_key else raw_ip)
                         except Exception:
                             real_ips.add(raw_ip)
                 quota_ok, quota_why = True, None
@@ -509,7 +513,7 @@ class PoolStatusMixin:
                         quota_blocks.add(block)
                     if raw_ip and raw_ip != "unknown" and not raw_ip.startswith("socks5:"):
                         try:
-                            quota_ips.add(server_ip_key(raw_ip) if server_ip_key else raw_ip)
+                            quota_ips.add(_server_ip_key(raw_ip) if _server_ip_key else raw_ip)
                         except Exception:
                             quota_ips.add(raw_ip)
                 rows.append(

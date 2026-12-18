@@ -890,7 +890,7 @@ def adapt_tool_call(
     family = _FAMILY_OF.get(original.lower())
     target_family = _FAMILY_OF.get(target.lower())
     obj, ok = _parse_object(arguments)
-    if not ok:
+    if not ok or obj is None:
         return target, arguments
 
     before = dict(obj)

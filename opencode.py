@@ -4001,7 +4001,7 @@ class ModelTierHeaderMiddleware:
             await self.app(scope, receive, send)
             return
 
-        resets = [
+        resets: list[tuple[Any, Any]] = [
             (_current_actual_tier, _current_actual_tier.set(None)),
             (_current_actual_model, _current_actual_model.set(None)),
             (_current_requested_tier, _current_requested_tier.set(None)),
@@ -5851,7 +5851,8 @@ def _free_official_placeholder_defs(official_defs):
     for tool in official_defs or []:
         if not isinstance(tool, dict):
             continue
-        _fn = tool.get("function") if isinstance(tool.get("function"), dict) else {}
+        _raw_fn = tool.get("function")
+        _fn = _raw_fn if isinstance(_raw_fn, dict) else {}
         name = str(_fn.get("name") or "").strip()
         if not name:
             continue
@@ -10703,9 +10704,8 @@ async def _buffered_compaction_stream(
                     usage = final.get("usage", {}) if isinstance(final.get("usage"), dict) else {}
                     req_in = usage.get("input_tokens", 0)
                     req_out = usage.get("output_tokens", 0)
-                    _inp_det = (
-                        usage.get("input_tokens_details") if isinstance(usage.get("input_tokens_details"), dict) else {}
-                    )
+                    _raw_inp_det = usage.get("input_tokens_details")
+                    _inp_det = _raw_inp_det if isinstance(_raw_inp_det, dict) else {}
                     cache = _inp_det.get("cached_tokens", 0)
                 elif "choices" in data:
                     _map = dict(_fetch).pop(_TOOL_NAME_MAP_KEY, None)
@@ -11791,7 +11791,7 @@ async def _open_free_stream_hedged(
     """
     pool = _free_ip_pool
     try:
-        cands = pool.pick_candidates(forced_pool)[:2] if pool else []
+        cands: list[dict] = pool.pick_candidates(forced_pool)[:2] if pool else []
     except Exception:
         cands = []
     _pinned_conversation = False
@@ -11913,7 +11913,9 @@ async def _open_free_stream_hedged(
             )
         with contextlib.suppress(Exception):
             if getattr(pool, "socks5_mode", False):
-                pool.pin_socks5_conversation(_free_affinity_key(body), winner["station"])
+                _pin_cb = getattr(pool, "pin_socks5_conversation", None)
+                if callable(_pin_cb):
+                    _pin_cb(_free_affinity_key(body), winner["station"])
         _debug(
             f"  [free-stream] hedge gagné par station "
             f"{getattr(winner['station'], '_station', '?')} (stagger={stagger:.1f}s)"
@@ -13843,7 +13845,7 @@ async def _official_cli_free_attempt(body, free_model):
     if not _enabled():
         return None
     pool = _free_ip_pool
-    stations = list(getattr(pool, "_stations", None) or []) if pool is not None else []
+    stations: list[Any] = list(getattr(pool, "_stations", None) or []) if pool is not None else []
     if not stations:
         return None
     station = None
@@ -18043,8 +18045,8 @@ async def api_free_health():
     systemone = [name for name in free_routed if _is_systemone(name)]
     served = sorted(name for name in chat_routed if name in ok)
     unproven = sorted(name for name in chat_routed if name not in ok)
-    model_ip_health = []
-    model_global_backoff = []
+    model_ip_health: list = []
+    model_global_backoff: list = []
     capacity: dict = {}
     station_health: dict = {}
     quota_leases: list = []

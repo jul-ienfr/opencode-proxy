@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from free.pool._mixin_base import PoolMixinBase
+
 if TYPE_CHECKING:
     from free.pool import Socks5Endpoint
     from vpn.manager import VPNManager
@@ -17,7 +19,7 @@ import contextlib
 from free.pool._runtime import get_runtime
 
 
-class PoolBadMarkMixin:
+class PoolBadMarkMixin(PoolMixinBase):
     """Qualité, bad-marks et rotation des WARP managés"""
 
     def on_quality_completion(self, station: VPNManager, ip: str, *, success: bool = True) -> None:

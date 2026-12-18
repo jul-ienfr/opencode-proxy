@@ -744,8 +744,10 @@ async def chat_completions(request: Request):
                             _ch_condensed = None
                         if _ch_condensed:
                             try:
-                                _ch_retry: dict | None = dict(body) if isinstance(body, dict) else {}
-                                if isinstance(_ch_retry.get("messages"), list):
+                                _ch_retry_src = dict(body) if isinstance(body, dict) else {}
+                                _ch_retry: dict | None
+                                if isinstance(_ch_retry_src.get("messages"), list):
+                                    _ch_retry = _ch_retry_src
                                     _ch_retry["messages"] = list(_ch_condensed)
                                 else:
                                     _ch_retry = None
@@ -1023,8 +1025,8 @@ async def chat_completions(request: Request):
                 # (max_free_attempts=1 ⇒ exact legacy behaviour).
                 _free_bound += max(0, effective_free_max_attempts(_free_forced_pool) - 1)
             for _attempt in range(_free_bound):
-                used_tools = []
-                seen_tool_indices = set()  # dedup tool calls by index
+                used_tools: list[str] = []
+                seen_tool_indices: set[int] = set()  # dedup tool calls by index
                 # [2026-10-30] Le flag suit la réponse courante : une enveloppe
                 # `role` d'une tentative précédente ne doit pas faire croire
                 # qu'un contenu est déjà parti (cf. _stream_content_started).
@@ -2119,8 +2121,8 @@ async def chat_completions(request: Request):
                         est_input = await _ensure_est_input()
                         with _token_lock:
                             _token_usage[_track_model]["input"] -= est_input
-                    except Exception as e:
-                        _debug(f"  ✗ token rollback failed: {type(e).__name__}: {e}")
+                    except Exception as _rb_exc:
+                        _debug(f"  ✗ token rollback failed: {type(_rb_exc).__name__}: {_rb_exc}")
                     ak_h = _alias_for_key(_key_from_headers(hdrs, "openai"))
                     await _log_and_save_error(
                         req_id,
@@ -2486,10 +2488,10 @@ async def chat_completions(request: Request):
         _created = int(time.time())
         started = False
         content_types = {}
-        text_data = {}
-        thinking_data = {}
-        tool_data = {}
-        open_blocks = set()
+        text_data: dict[int, str] = {}
+        thinking_data: dict[int, str] = {}
+        tool_data: dict[int, dict] = {}
+        open_blocks: set[int] = set()
         stream_out = 0
         _free_done_station = None
         _free_done_ip = ""

@@ -6,7 +6,9 @@ on_disconnect_retry, notifications de panne et callback d'épuisement.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
+
+from free.pool._mixin_base import PoolMixinBase
 
 if TYPE_CHECKING:
     from free.pool import Socks5Endpoint
@@ -17,7 +19,7 @@ import contextlib
 from free.pool._runtime import get_runtime
 
 
-class RequestFlowMixin:
+class RequestFlowMixin(PoolMixinBase):
     """Cycle de vie des requêtes free du pool"""
 
     async def on_request(
@@ -453,7 +455,7 @@ class RequestFlowMixin:
         """
         rt = get_runtime()
         RotationFailed = rt.RotationFailed
-        Socks5Endpoint = rt.Socks5Endpoint
+        from free.pool import Socks5Endpoint
         asyncio = rt.asyncio
         logger = rt.logger
         time = rt.time
@@ -768,11 +770,10 @@ class RequestFlowMixin:
         No-op when VPN is disabled or in direct mode.
         """
         rt = get_runtime()
-        Socks5Endpoint = rt.Socks5Endpoint
+        from free.pool import Socks5Endpoint
         _fresh_chain_supervisor_alive = rt._fresh_chain_supervisor_alive
         _fresh_chain_supervisor_paused = rt._fresh_chain_supervisor_paused
         _supervisor_stalled = rt._supervisor_stalled
-        cast = rt.cast
         logger = rt.logger
         from config.settings import normalize_429_action as _norm_429
 
@@ -985,7 +986,7 @@ class RequestFlowMixin:
         instead of burning another attempt on a dead IP.
         """
         rt = get_runtime()
-        Socks5Endpoint = rt.Socks5Endpoint
+        from free.pool import Socks5Endpoint
         logger = rt.logger
         if not self._vpn.enabled:
             return None, None
@@ -1114,7 +1115,7 @@ class RequestFlowMixin:
         freshly rotated (healthy) station.
         """
         rt = get_runtime()
-        Socks5Endpoint = rt.Socks5Endpoint
+        from free.pool import Socks5Endpoint
         logger = rt.logger
         time = rt.time
         if self._vpn.proxy_mode == "socks5":

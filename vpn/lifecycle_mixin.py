@@ -9,10 +9,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
+from vpn._mixin_base import VpnMixinBase
 from vpn._runtime import get_runtime
 
 
-class VpnLifecycleMixin:
+class VpnLifecycleMixin(VpnMixinBase):
     """Cycle de vie de la station VPN"""
 
     async def start(self) -> None:

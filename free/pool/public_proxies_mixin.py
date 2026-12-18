@@ -6,7 +6,9 @@ rotation SOCKS5 manuelle, connexion à la demande et service _serve_socks5.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+from free.pool._mixin_base import PoolMixinBase
 
 if TYPE_CHECKING:
     from vpn.manager import VPNManager
@@ -16,7 +18,7 @@ import contextlib
 from free.pool._runtime import get_runtime
 
 
-class PublicProxyMixin:
+class PublicProxyMixin(PoolMixinBase):
     """Proxys publics, connectivité et service SOCKS5"""
 
     def _stop_public_worker(self, handle, delay_s: float = 0.0) -> None:
@@ -124,6 +126,7 @@ class PublicProxyMixin:
             return len(self._public_https_proxies)
 
         upstreams = {f"p{index}": str(row["url"]) for index, row in enumerate(selected)}
+        handle: Any
         if mode == "container":
             from free.public_egress_container import start_worker_container
 
@@ -448,9 +451,12 @@ class PublicProxyMixin:
                 logger.info("[public-proxies] catalogue sans option usable : pool courant conservé")
                 return
         else:
-            rows = cfg.get("proxies")
-            if not isinstance(rows, list):
-                rows = self._load_public_feed(str(cfg.get("feed_path") or ""))
+            _raw_rows = cfg.get("proxies")
+            rows = (
+                _raw_rows
+                if isinstance(_raw_rows, list)
+                else self._load_public_feed(str(cfg.get("feed_path") or ""))
+            )
         if not rows:
             logger.warning("[public-proxies] enabled mais aucune ligne/feed")
             if self._public_worker is not None or self._public_https_proxies:

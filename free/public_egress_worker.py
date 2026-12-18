@@ -301,9 +301,10 @@ class PublicEgressWorker:
 
     @property
     def port(self) -> int:
-        if self._server is None or not self._server.sockets:
+        sockets = getattr(self._server, "sockets", None)
+        if self._server is None or not sockets:
             return 0
-        return int(self._server.sockets[0].getsockname()[1])
+        return int(sockets[0].getsockname()[1])
 
     async def start(self) -> int:
         self._server = await asyncio.start_server(

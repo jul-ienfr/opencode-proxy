@@ -23,7 +23,7 @@ def _normalize_message(msg: Any) -> dict[str, Any] | None:
     content = out.get("content")
     if isinstance(content, list):
         # Chat accepte des parties ; les blocs Anthropic "text" sont convertis.
-        parts = []
+        parts: list[Any] = []
         for block in content:
             if isinstance(block, dict) and block.get("type") == "text":
                 parts.append({"type": "text", "text": str(block.get("text") or "")})
@@ -106,7 +106,9 @@ def count_tokens(
 ) -> int:
     """Compte les tokens pour une requête Chat (messages + tools)."""
     if estimate_fn is None:
-        from protocol.tokens import estimate_input_tokens as estimate_fn
+        from protocol.tokens import estimate_input_tokens
+
+        estimate_fn = estimate_input_tokens
     return estimate_fn(
         {
             "messages": body.get("messages") or [],

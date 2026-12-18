@@ -8,8 +8,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from vpn._mixin_base import VpnMixinBase
+
 if TYPE_CHECKING:
+    import asyncio as _asyncio
+
     from shared_rotation import SharedRotationState
+    from station_repair import RepairPolicy as _RepairPolicy
+    from station_repair import RepairState as _RepairState
 
 
 import contextlib
@@ -17,7 +23,7 @@ import contextlib
 from vpn._runtime import get_runtime
 
 
-class VpnCoreMixin:
+class VpnCoreMixin(VpnMixinBase):
     """Initialisation et propriétés de VPNManager"""
 
     def __init__(self, cfg: dict, station: int = 1, shared=None):
@@ -394,14 +400,14 @@ class VpnCoreMixin:
         # so a stale worker thread finishing late skips its decrement instead
         # of corrupting the NEXT rotation's count (see _docker_run).
         self._rotation_op_generation = 0
-        self._rotation_op_event: asyncio.Event | None = None
-        self._rotation_loop: asyncio.AbstractEventLoop | None = None
+        self._rotation_op_event: _asyncio.Event | None = None
+        self._rotation_loop: _asyncio.AbstractEventLoop | None = None
         # Pool-signal observability (am.23): the last real connection-
         # failure report (time + count) and the skipped-tick trace — per
         # ROTATION TASK, not a global flag (a flag that resets on any normal
         # tick loses the "lost pool wake on rotation X" trace; a per-task
         # pointer re-logs for each distinct rotation).
-        self._skipped_rotation_task: asyncio.Task | None = None
+        self._skipped_rotation_task: _asyncio.Task | None = None
         self._last_conn_failure_at: float | None = None
         self._conn_failure_signal_count = 0
         # [plan 18/08 §3c] Auto-mode reliability counters. Clock is
@@ -462,7 +468,7 @@ class VpnCoreMixin:
             self._identity_profiles_base, self._identity_diversity, self._identity_max_profiles
         )
         self._identity_index = 0  # restored/clamped by load_state()
-        self._rotation_task: asyncio.Task | None = None  # single-flight rotation ([1]+[18])
+        self._rotation_task: _asyncio.Task | None = None  # single-flight rotation ([1]+[18])
         self._rotation_started_at: float | None = None
         # [audit watchdog 2026-10-30] Le setter `enabled` créait la tâche dès
         # le boot, avant le registry/pool/reconcile. On ne démarre la boucle
@@ -489,13 +495,13 @@ class VpnCoreMixin:
         self._update_apply_window = cfg.get("update_apply_window", "03:00-05:00")
         self._update_idle_minutes = cfg.get("update_apply_idle_minutes", 15)
         self._update_max_defer_hours = cfg.get("update_apply_max_defer_hours", 24)
-        self._update_task: asyncio.Task | None = None
-        self._watchdog_task: asyncio.Task | None = None
+        self._update_task: _asyncio.Task | None = None
+        self._watchdog_task: _asyncio.Task | None = None
         # Docker-events wake-up for the watchdog ([plan] C): created in
         # start() — inside the running loop — so a container die/restart is
         # acted on immediately instead of at the next interval.
-        self._watchdog_event: asyncio.Event | None = None
-        self._startup_connect_task: asyncio.Task | None = None
+        self._watchdog_event: _asyncio.Event | None = None
+        self._startup_connect_task: _asyncio.Task | None = None
         self._startup_connect_started_at: float | None = None
         self._update_available = False
         self._update_current_digest: str | None = None
@@ -666,14 +672,14 @@ class VpnCoreMixin:
         self._server_issue_grace_s = _clamp_cfg_number(cfg, "server_issue_grace_s", 25.0, 5.0, 120.0)
         self._server_issue_recheck = bool(cfg.get("server_issue_recheck", True))
         self._server_issue_pending = False
-        self._server_issue_recheck_task: asyncio.Task | None = None
+        self._server_issue_recheck_task: _asyncio.Task | None = None
         self._last_reset_age_s: float | None = None
         self._last_init_ok_at: str | None = None
         self._wait_healthy_late_retry_s = _clamp_cfg_number(cfg, "wait_healthy_late_retry_s", 30.0, 0.0, 120.0)
         self._socks_catchup_s = _clamp_cfg_number(cfg, "socks_catchup_s", 90.0, 10.0, 300.0)
         self._wait_healthy_require_socks = bool(cfg.get("wait_healthy_require_socks", False))
         self._egress_socks_pending = False
-        self._socks_catchup_task: asyncio.Task | None = None
+        self._socks_catchup_task: _asyncio.Task | None = None
         # LOT C — cooldown AUTH local (deque monotonic, mémoire seule)
         from collections import deque as _deque
 
@@ -709,7 +715,7 @@ class VpnCoreMixin:
         self._watchdog_last_action: str | None = None
         # [P2] Réparation auth bornée : restart immédiat -> stop 5/15 min ->
         # pin dernier bon serveur -> recreate -> stack -> park 30 min.
-        self._repair_policy: RepairPolicy = RepairPolicy.from_config(cfg)
+        self._repair_policy: _RepairPolicy = RepairPolicy.from_config(cfg)
         self._station_repair_enabled: bool = bool(self._repair_policy.enabled)
         self._configure_auth_guard()
         # [2026-11-05] Who owns hostname rotation/repair:
@@ -719,8 +725,8 @@ class VpnCoreMixin:
         self._repair_owner = str(
             cfg.get("repair_owner", "manager") or "manager"
         ).strip().lower()
-        self._repair_state: RepairState = RepairState()
-        self._auth_repair_task: asyncio.Task | None = None
+        self._repair_state: _RepairState = RepairState()
+        self._auth_repair_task: _asyncio.Task | None = None
         self._auth_park_until: float = 0.0
         self._auth_next_retry_at: float = 0.0
         self._auth_global_pause_until: float = 0.0
@@ -800,7 +806,7 @@ class VpnCoreMixin:
         self._pin_widen_original: str | None = None
         self._pin_widen_extended = False
         # LOT H — garde réentrance restart (appels directs hors superviseur)
-        self._restart_lock: asyncio.Lock | None = None
+        self._restart_lock: _asyncio.Lock | None = None
         self._restart_in_progress = False
         try:
             self._restart_lock = asyncio.Lock()
@@ -811,7 +817,7 @@ class VpnCoreMixin:
         # [P5.4 perf] debounced save_state — évite copy2+dump sur la boucle event loop
         self._save_state_debounce = 1.0
         self._save_state_last = 0.0
-        self._save_state_task: asyncio.Task | None = None
+        self._save_state_task: _asyncio.Task | None = None
         if self._shared is not None:
             # Make the shared identity cursor aware of this station's live
             # index at boot so next_identity immediately avoids a collision.

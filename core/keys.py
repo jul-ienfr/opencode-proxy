@@ -385,9 +385,9 @@ class KeyPauser:
                 del self._paused[k]
                 self._reasons.pop(k, None)
             expired_models = [k for k, v in self._model_paused.items() if v <= now]
-            for k in expired_models:
-                del self._model_paused[k]
-                self._model_reasons.pop(k, None)
+            for mk in expired_models:
+                del self._model_paused[mk]
+                self._model_reasons.pop(mk, None)
         if expired or expired_models:
             self._save()  # [P1-8] hors lock
             self._debug_fn(

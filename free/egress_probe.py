@@ -47,7 +47,7 @@ def _curl_cffi(proxy: str, ipv6: bool, timeout_s: float) -> str | None:
     url = EGRESS_URL_V6 if ipv6 else EGRESS_URL_V4
     try:
         if ipv6:
-            session = curl_requests.Session(curl_options={CurlOpt.IPRESOLVE: 2})
+            session: Any = curl_requests.Session(curl_options={CurlOpt.IPRESOLVE: 2})
             try:
                 response = session.get(url, proxy=proxy, timeout=timeout_s)
             finally:

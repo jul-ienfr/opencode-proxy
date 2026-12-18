@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import contextlib
 
+from vpn._mixin_base import VpnMixinBase
 from vpn._runtime import get_runtime
 
 
-class StackLifecycleMixin:
+class StackLifecycleMixin(VpnMixinBase):
     """Dé-substitution de ``vpn/manager.py`` (FR-023) : méthodes déplacées"""
 
     def _wg_key_present(self) -> bool:

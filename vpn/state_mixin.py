@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import contextlib
 
+from vpn._mixin_base import VpnMixinBase
 from vpn._runtime import get_runtime
 
 
-class VpnStateMixin:
+class VpnStateMixin(VpnMixinBase):
     """Persistance de l'état VPN"""
 
     # ── State persistence ──────────────────────────────────────

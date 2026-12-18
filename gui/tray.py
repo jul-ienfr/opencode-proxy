@@ -243,7 +243,8 @@ class TrayApp:
         """
         import threading as _th
 
-        if getattr(self, "_state_poll_thread", None) is not None and (self._state_poll_thread.is_alive()):
+        _poll_thread = getattr(self, "_state_poll_thread", None)
+        if _poll_thread is not None and _poll_thread.is_alive():
             return
         self._state_poll_thread = _th.Thread(target=self._state_poll_loop, daemon=True)
         self._state_poll_thread.start()

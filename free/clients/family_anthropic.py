@@ -166,7 +166,9 @@ def count_tokens(
 ) -> int:
     """Compte les tokens pour une requête Anthropic (messages + system + tools)."""
     if estimate_fn is None:
-        from protocol.tokens import estimate_input_tokens as estimate_fn
+        from protocol.tokens import estimate_input_tokens
+
+        estimate_fn = estimate_input_tokens
     return estimate_fn(
         {
             "messages": body.get("messages") or [],

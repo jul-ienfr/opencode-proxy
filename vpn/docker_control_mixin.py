@@ -9,10 +9,11 @@ from __future__ import annotations
 import contextlib
 import subprocess
 
+from vpn._mixin_base import VpnMixinBase
 from vpn._runtime import get_runtime
 
 
-class VpnDockerControlMixin:
+class VpnDockerControlMixin(VpnMixinBase):
     """Docker et contrôle Gluetun"""
 
     # ── Docker helpers (all blocking — run via asyncio.to_thread) ──
@@ -715,7 +716,7 @@ class VpnDockerControlMixin:
                 _entries = (_cache[1].get(country) if _cache else None) or []
                 for _h, _load in _entries:
                     if _h == chosen:
-                        self._server_load = float(_load)
+                        self._server_load: float | None = float(_load)
                         break
 
         while time.monotonic() < deadline:

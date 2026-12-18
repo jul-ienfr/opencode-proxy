@@ -13,6 +13,7 @@ import sqlite3
 import time
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 __all__ = [
     "MAX_STATION",
@@ -107,7 +108,7 @@ def clear_pin(db_path: str, station: int) -> bool:
         return False
 
 
-def load_pins(db_path: str = DEFAULT_DB) -> dict[int, dict[str, str]]:
+def load_pins(db_path: str = DEFAULT_DB) -> dict[int, dict[str, Any]]:
     try:
         conn = _connect(db_path)
         try:

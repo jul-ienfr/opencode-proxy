@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import contextlib
 
+from vpn._mixin_base import VpnMixinBase
 from vpn._runtime import get_runtime
 
 
-class VpnUpdateMixin:
+class VpnUpdateMixin(VpnMixinBase):
     """Mise à jour de l'image Gluetun"""
 
     async def _docker_image_id(self, image: str) -> str | None:

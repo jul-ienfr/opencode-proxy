@@ -429,16 +429,16 @@ def start_input_thread():
                             elif ch2 == b"O":
                                 _log_scroll = max(0, len(log_lines) - LOG_VISIBLE)
                             continue
-                        ch = ch.decode("utf-8", errors="ignore")
-                        if ch == "\x03":
+                        _key = ch.decode("utf-8", errors="ignore")
+                        if _key == "\x03":
                             _stop_event.set()
-                        elif ch == "k":
+                        elif _key == "k":
                             _log_scroll = max(0, _log_scroll - 1)
-                        elif ch == "j":
+                        elif _key == "j":
                             _log_scroll = min(max(0, len(log_lines) - LOG_VISIBLE), _log_scroll + 1)
-                        elif ch == "G":
+                        elif _key == "G":
                             _log_scroll = max(0, len(log_lines) - LOG_VISIBLE)
-                        elif ch == "g":
+                        elif _key == "g":
                             _log_scroll = 0
                 else:
                     time.sleep(0.05)

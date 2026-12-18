@@ -15,6 +15,7 @@ import hashlib
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from free.control_plane.client import GluetunControlClient, legacy_fallback_reason
 from free.control_plane.errors import (
@@ -75,7 +76,7 @@ class GluetunControlV2Binder:
         on_fallback: Callable[[str], None] | None = None,
         hot_wait_s: float = 45.0,
         hot_poll_s: float = 1.0,
-        to_thread: Callable[..., Awaitable[object]] = asyncio.to_thread,
+        to_thread: Callable[..., Awaitable[Any]] = asyncio.to_thread,
     ) -> None:
         self._client = client
         self._station = int(station)

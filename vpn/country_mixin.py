@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import contextlib
 
+from vpn._mixin_base import VpnMixinBase
 from vpn._runtime import get_runtime
 
 
-class VpnCountryMixin:
+class VpnCountryMixin(VpnMixinBase):
     """Pays, géo-egress et hostname courant"""
 
     def _countries_list(self) -> list[str]:

@@ -2254,7 +2254,7 @@ def load_routes():
     """
     routes = {}
     if not DISABLE_MAPPING:
-        alias_reverse = {}
+        alias_reverse: dict[str, list[str]] = {}
         for alias, canonical in ALIASES.items():
             alias_reverse.setdefault(canonical, []).append(alias)
 
@@ -2575,7 +2575,7 @@ def maybe_reload_custom_routes():
                         IP_ROTATION.update(new_ip)
                     # [plan v2 auto-sync] ensure auto flag + WARN on divergence (idempotent)
                     with contextlib.suppress(Exception):
-                        _ensure_auto_max_free_attempts_warn(IP_ROTATION, source="reload")
+                        _ensure_auto_max_free_attempts_warn(IP_ROTATION, new_yaml, source="reload")
                     # free_parallel in-place (hot-reload without restart)
                     with contextlib.suppress(Exception):
                         _norm = _normalize_free_parallel(IP_ROTATION.get("free_parallel", {}))

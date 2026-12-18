@@ -37,7 +37,8 @@ class SourceDefinition:
     @classmethod
     def from_config(cls, raw: dict[str, Any], *, default_interval: int = 21_600) -> SourceDefinition:
         data = raw if isinstance(raw, dict) else {}
-        extra = data.get("config") if isinstance(data.get("config"), dict) else {}
+        _raw_extra = data.get("config")
+        extra = _raw_extra if isinstance(_raw_extra, dict) else {}
         source_type = str(data.get("type") or "").strip().lower()
         if source_type not in SOURCE_TYPES:
             raise ValueError(f"type de source inconnu: {source_type!r}")

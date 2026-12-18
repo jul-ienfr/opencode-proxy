@@ -6,10 +6,11 @@ snapshot vault.
 
 from __future__ import annotations
 
+from free.pool._mixin_base import PoolMixinBase
 from free.pool._runtime import get_runtime
 
 
-class PoolPersistenceMixin:
+class PoolPersistenceMixin(PoolMixinBase):
     """Persistance de l'état du pool"""
 
     def _pool_state_file(self) -> str:

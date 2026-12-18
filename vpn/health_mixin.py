@@ -8,10 +8,11 @@ from __future__ import annotations
 import contextlib
 from typing import Any
 
+from vpn._mixin_base import VpnMixinBase
 from vpn._runtime import get_runtime
 
 
-class VpnHealthMixin:
+class VpnHealthMixin(VpnMixinBase):
     """Rafraîchissement d'état, health check et identité IP"""
 
     async def refresh_status(self, force: bool = False) -> dict:

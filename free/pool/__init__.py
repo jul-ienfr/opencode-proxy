@@ -244,9 +244,9 @@ def _proven_reserve_ips(*, now: float | None = None) -> set[str]:
     cached = _PROVEN_RESERVE_CACHE
     if cached is not None:
         with contextlib.suppress(Exception):
-            expires, ips = cached
+            expires, cached_ips = cached
             if ts < float(expires):
-                return set(ips)
+                return set(cached_ips)
     ips: set[str] = set()
     with contextlib.suppress(Exception):
         from free.client_reserve import reserved_ips

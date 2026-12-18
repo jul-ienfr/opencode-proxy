@@ -301,7 +301,7 @@ class WarpRotator:
     def _run(self, endpoint, pool, persist, job_id: int | None = None) -> None:
         label = str(getattr(endpoint, "label", "") or "")
         outcome_result = "failed"
-        outcome_reason = "unknown"
+        outcome_reason: str | None = "unknown"
         try:
             with _ROTATE_LOCK:
                 forbidden = set()

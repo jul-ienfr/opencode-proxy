@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import contextlib
 
+from vpn._mixin_base import VpnMixinBase
 from vpn._runtime import get_runtime
 
 
-class VpnAutoFlipMixin:
+class VpnAutoFlipMixin(VpnMixinBase):
     """Slots mixtes et décision d'auto-flip"""
 
     def _server_recent(self, host: str) -> bool:

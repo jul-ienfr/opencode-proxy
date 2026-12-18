@@ -569,7 +569,8 @@ def _serialize_history_for_summary(messages) -> str:
             # Chat tool calls live outside content.
             for _tc in m.get("tool_calls") or []:
                 if isinstance(_tc, dict):
-                    _fn = _tc.get("function") if isinstance(_tc.get("function"), dict) else {}
+                    _raw_fn = _tc.get("function")
+                    _fn = _raw_fn if isinstance(_raw_fn, dict) else {}
                     parts.append(
                         f"assistant tool_call {_fn.get('name','')}({_fn.get('arguments','')})"
                     )

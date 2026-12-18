@@ -99,7 +99,7 @@ def _float(value: Any, default: float) -> float:
         return default
 
 
-_DEFAULT_POLICIES = {
+_DEFAULT_POLICIES: dict[str, ProviderPolicy] = {
     Provider.PUBLIC: ProviderPolicy(provider=Provider.PUBLIC),
     Provider.WARP: ProviderPolicy(
         provider=Provider.WARP,

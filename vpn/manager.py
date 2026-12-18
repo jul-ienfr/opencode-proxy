@@ -651,6 +651,7 @@ def _normalize_identity_profiles(profiles) -> list[dict]:
             if imp not in _KNOWN_IMPERSONATIONS:
                 logger.warning("[identity] skipping unknown impersonation target %r", imp)
                 continue
+            ua: str | None
             if client:
                 ua = _official_ua_for_client(client)
             else:
@@ -700,10 +701,10 @@ def _build_identity_pool(profiles, diversity: bool, max_profiles: int) -> list[d
     # A plain carrier seed (UA None, no extras) is replaced by the official
     # client grid; explicit profiles are preserved and followed by the grid.
     keep_base = any(p.get("user_agent") or p.get("extra_headers") for p in base)
-    pool = list(base) if keep_base else []
+    pool: list[dict[str, Any]] = list(base) if keep_base else []
     seen = {(p["impersonate"], p["user_agent"], _headers_key(p["extra_headers"])) for p in pool}
     for ua in _OFFICIAL_UA_BY_CLIENT.values():
-        profile = {"impersonate": "chrome131", "user_agent": ua, "extra_headers": {}}
+        profile: dict[str, Any] = {"impersonate": "chrome131", "user_agent": ua, "extra_headers": {}}
         key = (profile["impersonate"], profile["user_agent"], _headers_key(profile["extra_headers"]))
         if key in seen:
             continue

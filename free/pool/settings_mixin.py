@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import contextlib
 
+from free.pool._mixin_base import PoolMixinBase
 from free.pool._runtime import get_runtime
 
 
-class PoolSettingsMixin:
+class PoolSettingsMixin(PoolMixinBase):
     """Configuration à chaud et comptabilité hedge"""
 
     def _host_quality(self, host: str) -> dict | None:
@@ -95,13 +96,14 @@ class PoolSettingsMixin:
                             continue
                         target[key] = raw
                         continue
+                    num: float
                     if typ is int:
                         if isinstance(raw, bool):
                             continue
                         num = int(float(raw))
                     else:
                         num = float(raw)
-                    if lo is not None and not lo <= num <= hi:
+                    if lo is not None and hi is not None and not lo <= num <= hi:
                         continue
                     target[key] = num
                 except (TypeError, ValueError):
@@ -218,7 +220,12 @@ class PoolSettingsMixin:
                     # Merge over the current config before rebuilding.
                     from dataclasses import asdict, is_dataclass
 
-                    _base = asdict(eng.cfg) if is_dataclass(eng.cfg) else {}
+                    _cfg_obj = eng.cfg
+                    _base = (
+                        asdict(_cfg_obj)
+                        if is_dataclass(_cfg_obj) and not isinstance(_cfg_obj, type)
+                        else {}
+                    )
                     if isinstance(cfg.get("latency_rotation"), dict):
                         _base.update(cfg["latency_rotation"])
                     eng.update_config(_base)
@@ -289,15 +296,12 @@ class PoolSettingsMixin:
             with contextlib.suppress(Exception):
                 _rel_cfg = dict(getattr(self._vpn, "_config", {}) or {})
                 _rel_cfg.update(cfg)
-                _health_cfg = (
-                    _rel_cfg.get("station_health") if isinstance(_rel_cfg.get("station_health"), dict) else {}
-                )
-                _quota_cfg = _rel_cfg.get("ip_quota") if isinstance(_rel_cfg.get("ip_quota"), dict) else {}
-                _rotation_cfg = (
-                    _rel_cfg.get("rotation_planner")
-                    if isinstance(_rel_cfg.get("rotation_planner"), dict)
-                    else {}
-                )
+                _raw_health = _rel_cfg.get("station_health")
+                _health_cfg = _raw_health if isinstance(_raw_health, dict) else {}
+                _raw_quota = _rel_cfg.get("ip_quota")
+                _quota_cfg = _raw_quota if isinstance(_raw_quota, dict) else {}
+                _raw_rotation = _rel_cfg.get("rotation_planner")
+                _rotation_cfg = _raw_rotation if isinstance(_raw_rotation, dict) else {}
                 self._strict_health = bool(_health_cfg.get("strict", False))
                 self._shadow_selector = bool(_health_cfg.get("shadow", False))
                 self._max_effective_age_s = max(

@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import contextlib
 
+from vpn._mixin_base import VpnMixinBase
 from vpn._runtime import get_runtime
 
 
-class VpnServerCatalogMixin:
+class VpnServerCatalogMixin(VpnMixinBase):
     """Compose, catalogue serveurs Nord et chargement"""
 
     async def _compose_up(self, force_recreate: bool = False) -> None:

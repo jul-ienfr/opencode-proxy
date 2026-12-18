@@ -19,6 +19,7 @@ from collections import deque
 from contextlib import asynccontextmanager, suppress
 from typing import Any
 
+from free.pool._mixin_base import PoolMixinBase
 from free.quota_ledger import QuotaLedger, bucket_for, is_free_usage_error
 
 from .quota import ledger_ip
@@ -68,7 +69,7 @@ class ModelSlotTimeout(RuntimeError):
         )
 
 
-class QuotaStateMixin:
+class QuotaStateMixin(PoolMixinBase):
     """Quota ledger, cooldowns modèle/IP et admission (extrait de FreeIPPool)."""
 
     # ---- ledger --------------------------------------------------------------
@@ -91,7 +92,7 @@ class QuotaStateMixin:
         if hasattr(self, "_ledger"):
             return None
         try:
-            self._ledger = QuotaLedger(persist=False)
+            self._ledger: QuotaLedger | None = QuotaLedger(persist=False)
             self._ledger_enabled = True
         except Exception:
             self._ledger = None

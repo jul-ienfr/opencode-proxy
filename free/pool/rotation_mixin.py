@@ -8,7 +8,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from free.pool._mixin_base import PoolMixinBase
+
 if TYPE_CHECKING:
+    import weakref as _weakref
+
     from vpn.manager import VPNManager
 
 import contextlib
@@ -16,7 +20,7 @@ import contextlib
 from free.pool._runtime import get_runtime
 
 
-class RotationFlowMixin:
+class RotationFlowMixin(PoolMixinBase):
     """Streams en vol, rotation des stations et fermeture"""
 
     # ── In-flight free stream registry (plan 18/08 §am.22) ──────
@@ -80,7 +84,7 @@ class RotationFlowMixin:
         # IDs forward would only risk misclassifying a genuine client cancel.
         # [plan v10 §14.3.9] WeakSet d'OBJETS et plus {id(t)} : un id réutilisé
         # par une nouvelle tâche post-GC était classé à tort "watchdog-cancelled".
-        _cancelled_ws: weakref.WeakSet = weakref.WeakSet()
+        _cancelled_ws: _weakref.WeakSet = weakref.WeakSet()
         _cancelled_ws.update(tasks)
         per["watchdog_cancelled"] = _cancelled_ws
         for t in list(tasks):

@@ -1026,7 +1026,7 @@ async def messages(request: Request):
             stream_in = None
             stream_out = stream_cache = 0
             started = False
-            open_blocks = []
+            open_blocks: list[int] = []
             # [P0.1] Station/IP du dernier flux ouvert : capturés à l'ouverture
             # (avant une éventuelle rotation) pour mesurer le débit réel.
             _free_done_station = None
@@ -1744,8 +1744,8 @@ async def messages(request: Request):
                                     _token_usage[_track_model]["input"] -= est_input
                                 if stream_out:
                                     _token_usage[_track_model]["output"] += stream_out
-                        except Exception as e:
-                            _debug(f"  ✗ token rollback failed: {type(e).__name__}: {e}")
+                        except Exception as _rb_exc:
+                            _debug(f"  ✗ token rollback failed: {type(_rb_exc).__name__}: {_rb_exc}")
                     est_input = await _est_task
                     if _using_free and _free_done_station is not None:
                         _record_free_completion(
@@ -2383,10 +2383,13 @@ async def messages(request: Request):
                         _condensed = None
                     if _condensed:
                         try:
-                            _retry_body: dict | None = dict(oai_body) if isinstance(oai_body, dict) else {}
-                            if "/responses" in (endpoint or "") and isinstance(_retry_body.get("input"), list):
+                            _retry_src = dict(oai_body) if isinstance(oai_body, dict) else {}
+                            _retry_body: dict | None
+                            if "/responses" in (endpoint or "") and isinstance(_retry_src.get("input"), list):
+                                _retry_body = _retry_src
                                 _retry_body["input"] = list(_condensed)
-                            elif isinstance(_retry_body.get("messages"), list):
+                            elif isinstance(_retry_src.get("messages"), list):
+                                _retry_body = _retry_src
                                 _retry_body["messages"] = list(_condensed)
                             else:
                                 _retry_body = None
@@ -2670,7 +2673,7 @@ async def messages(request: Request):
 
         _est_task = asyncio.create_task(_ensure_stream_in_est())
         started = False
-        open_blocks = []
+        open_blocks: list[int] = []
         text_block_idx = None
         reasoning_block_idx = None
         reasoning_acc = ""
@@ -2705,8 +2708,8 @@ async def messages(request: Request):
             _free_bound += max(0, effective_free_max_attempts(_free_forced_pool) - 1)
         _debug(f"  [stream-oai] final _free_bound={_free_bound}, starting for loop")
         for _attempt in range(_free_bound):
-            used_tools = []  # Reset on each retry attempt
-            tool_block_idx = {}  # Reset tracking dict on each retry
+            used_tools: list[str] = []  # Reset on each retry attempt
+            tool_block_idx: dict[int, int] = {}  # Reset tracking dict on each retry
             skipped_tool_idx = set()  # [2026-10-26] tool_calls amont sans nom
             args_started = set()  # [2026-10-26] premier fragment d'arguments
             # [2026-11-12] Famille absente du client : args retenus jusqu'à la

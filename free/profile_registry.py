@@ -419,7 +419,7 @@ class ProfileRegistry:
     def select_for_station(
         self,
         label: str,
-        secret: str,
+        secret: str | bytes,
         *,
         now: float | None = None,
         allowed_versions: Iterable[str] | None = None,

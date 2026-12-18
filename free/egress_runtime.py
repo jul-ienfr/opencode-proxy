@@ -351,7 +351,8 @@ def build_runtime(
         target,
         retention_days=float(catalog.get("retention_days") or 7),
     )
-    threat_cfg = catalog.get("threat_feeds") if isinstance(catalog.get("threat_feeds"), dict) else {}
+    _raw_threat = catalog.get("threat_feeds")
+    threat_cfg = _raw_threat if isinstance(_raw_threat, dict) else {}
     threat_intel = None
     if bool(threat_cfg.get("enabled", False)):
         threat_intel = ThreatIntel(

@@ -20,6 +20,7 @@ Le module est volontairement sans I/O réseau : il ne lit que SQLite.
 
 from __future__ import annotations
 
+import builtins
 import contextlib
 import sqlite3
 import threading
@@ -316,7 +317,7 @@ class IPStateStore:
         *,
         wire_fp: str | None = None,
         now: float | None = None,
-    ) -> list[IPState]:
+    ) -> builtins.list[IPState]:
         return [
             st
             for st in self.list(provider)
@@ -584,7 +585,7 @@ class IPStateStore:
             )
             return int(cur.lastrowid or 0)
 
-    def events(self, *, since: float = 0.0, limit: int = 200) -> list[dict[str, Any]]:
+    def events(self, *, since: float = 0.0, limit: int = 200) -> builtins.list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, created_at, kind, provider, ip, bucket_key, "

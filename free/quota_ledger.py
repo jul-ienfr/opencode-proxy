@@ -940,7 +940,7 @@ class QuotaLedger:
             self._save_sqlite()
             return
         with self._lock:
-            payload = {
+            payload: dict[str, Any] = {
                 "version": 1,
                 "saved_at": self._now(None),
                 "items": [state.to_dict() for state in self._items.values()],

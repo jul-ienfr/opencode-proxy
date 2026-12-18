@@ -284,7 +284,8 @@ def _allocator_summary(cfg: dict[str, Any]) -> dict[str, Any]:
                 "winner": state.get("winner"),
             }
         )
-    alloc = cfg.get("allocator") if isinstance(cfg.get("allocator"), dict) else {}
+    _raw_alloc = cfg.get("allocator")
+    alloc = _raw_alloc if isinstance(_raw_alloc, dict) else {}
     pause: dict[str, Any] = {}
     try:
         from free.chain_state import load_json_state
@@ -312,7 +313,8 @@ def registry_status(
     """Return the full observe-mode picture for the IP registry."""
 
     cfg = config if isinstance(config, dict) else load_registry_config()
-    sources_cfg = cfg.get("sources") if isinstance(cfg.get("sources"), dict) else {}
+    _raw_sources = cfg.get("sources")
+    sources_cfg = _raw_sources if isinstance(_raw_sources, dict) else {}
     path = Path(db_path) if db_path is not None else _resolve(
         cfg.get("registry_db_path") or cfg.get("db_path"), "logs/registry.db"
     )

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from free.pool._mixin_base import PoolMixinBase
+
 if TYPE_CHECKING:
     from vpn.manager import VPNManager
 
@@ -16,7 +18,7 @@ import contextlib
 from free.pool._runtime import get_runtime
 
 
-class PoolRoutingMixin:
+class PoolRoutingMixin(PoolMixinBase):
     """Sélection de station et routage des requêtes free"""
 
     def _persist_socks5_egress(self, label: str, egress_ip: str, block: str) -> None:
@@ -358,11 +360,11 @@ class PoolRoutingMixin:
             with contextlib.suppress(Exception):
                 _prov = self._provider_for_station(station)
                 _store = self._ipstate_store()
-                _st = _store.get(_prov, ip) if (_prov and _store is not None) else None
+                _ip_state_record = _store.get(_prov, ip) if (_prov and _store is not None) else None
                 if (
-                    _st is not None
-                    and str(getattr(_st, "state", "")) == "burned"
-                    and not _st.reset_elapsed()
+                    _ip_state_record is not None
+                    and str(getattr(_ip_state_record, "state", "")) == "burned"
+                    and not _ip_state_record.reset_elapsed()
                 ):
                     return "format=blocked"
             return "quota=quota-blocked"
@@ -421,7 +423,8 @@ class PoolRoutingMixin:
                 st, exclude_approaching=False, forced_pool=forced_pool, model=model
             )
         ]
-        if not usable and getattr(self, "_spare_station", 0) and not getattr(self, "_spare_promoted", False):
+        _spare_id = int(getattr(self, "_spare_station", 0) or 0)
+        if not usable and _spare_id and not getattr(self, "_spare_promoted", False):
             # Toutes les stations actives sont indisponibles : le spare chaud
             # devient la dernière capacité utilisable.
             self._spare_promoted = True
@@ -485,8 +488,8 @@ class PoolRoutingMixin:
         _canary_on = False
         try:
             _canary = getattr(self, "_canary", None)
-            _canary_on = bool(_canary is not None and _canary.cfg.enabled)
-            if _canary_on:
+            if _canary is not None and _canary.cfg.enabled:
+                _canary_on = True
                 _use_new = _canary.use_new(self._total_free_requests)
                 if _canary.cfg.shadow:
                     _use_new = False
@@ -686,7 +689,8 @@ class PoolRoutingMixin:
                 st, exclude_approaching=False, forced_pool=forced_pool, model=model
             )
         ]
-        if not usable and getattr(self, "_spare_station", 0) and not getattr(self, "_spare_promoted", False):
+        _spare_id = int(getattr(self, "_spare_station", 0) or 0)
+        if not usable and _spare_id and not getattr(self, "_spare_promoted", False):
             self._spare_promoted = True
             _stations_for_pick = self._selection_stations()
             usable = [

@@ -1909,7 +1909,7 @@ async def _socks5_probe(
                 "verify": True,
             }
         )
-        session_kwargs = {}
+        session_kwargs: dict[str, Any] = {}
         if ipv6:
             try:
                 from curl_cffi import CurlOpt
@@ -2645,7 +2645,7 @@ def register_dashboard(
         managers_getter=_dashboard_managers,
         rotation_config_getter=lambda: getattr(config_settings, "IP_ROTATION", None) or {},
         free_policy_getter=config_settings.get_free_substitution_policy,
-        quality_blocks=_QUALITY_BLOCK_SPEC,
+        quality_blocks=tuple(_QUALITY_BLOCK_SPEC),
     )
 
     from dashboard.routers.capacity_routes import register_capacity_routes

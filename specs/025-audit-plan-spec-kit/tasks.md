@@ -464,10 +464,33 @@ et justifiée ; imports tardifs en forte baisse ; suite complète verte.
         violations=0 ; `git diff --check` exit 0 ; 320 fichiers .py parsés
         sans erreur ; `python scripts/ci_contracts.py` 519/519 ; suite
         complète `pytest -p no:homeassistant -q -m "not docker"` exit 0.
-- [ ] T030 [P3] [US8] Mypy par paliers : `check_untyped_defs=true` sur les
+- [x] T030 [P3] [US8] Mypy par paliers : `check_untyped_defs=true` sur les
   packages extraits (P2), puis liste bloquante étendue à `free/`, `vpn/`,
   `app/protocol/`. **Preuve** : 383 erreurs résorbées par périmètre, jamais
   par abaissement de config silencieuse. (FR-024)
+  - Réalisation : `check_untyped_defs = true` dans `pyproject.toml` (aucun
+    override par package) ; l'étape bloquante `.github/workflows/ci.yml`
+    « Mypy (gate code production) » ajoute `free vpn app/protocol` aux
+    23 sources historiques.
+  - Résorption : 2 364 erreurs mesurées au HEAD `feaeb29` sur la liste
+    bloquante étendue avec `--check-untyped-defs` → 0. Contrôles :
+    `mypy <23 sources> free vpn app/protocol --no-incremental
+    --ignore-missing-imports --follow-imports=silent` = 0 erreur ;
+    `mypy app server observability core free vpn --no-incremental ...` = 0.
+  - Corrections de typage seules : contrats `Any` des mixins
+    (`free/pool/_mixin_base.py`, `vpn/_mixin_base.py`), annotations
+    d'attributs (`free/pool/state_mixin.py`, `quota_state.py`,
+    `vpn/core_mixin.py`, `docker_control_mixin.py`), ré-exports explicites
+    dans `app/protocol/mapping.py`, narrowing des ternaires `isinstance`
+    (gemini, handlers, compaction, `opencode.py`), `str | Path` pour
+    `free.chain_state`, gardes `None` (`shared_state.py`, `server/lifespan.py`,
+    dashboard, `opencode.py`). Aucune règle mypy désactivée, aucun
+    `type: ignore` ajouté.
+  - Preuves : `ruff check . --no-cache` = « All checks passed! » ;
+    `scripts/ci_contracts.py` 519/519 ; `config_audit --strict` 0/0 ;
+    `platform_audit --strict` 0 violation ; `quality_gate.py --with-soak`
+    9/9 PASS ; suite complète `pytest -p no:homeassistant -q -m "not docker"`
+    exit 0 ; `git diff --check` exit 0.
 - [ ] T031 [P3] [US8] Couverture par module sur les critiques
   (`vpn/manager.py`, handlers protocole, `free/pool`) en plus du global
   60 % ; traiter les 67 « pending » (implémenter ou supprimer). **Preuve** :

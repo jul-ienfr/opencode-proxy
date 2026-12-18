@@ -240,7 +240,7 @@ class EgressStore:
 
     def upsert_source(self, source: dict[str, Any]) -> dict[str, Any]:
         now = self._now()
-        payload = {
+        payload: dict[str, Any] = {
             "id": str(source.get("id") or "").strip(),
             "type": str(source.get("type") or "").strip(),
             "url": str(source.get("url") or "").strip(),
@@ -704,7 +704,7 @@ class EgressStore:
             "SELECT * FROM egress_options WHERE provider=? AND status=? "
             "AND expires_at > ? AND reset_at <= ? ORDER BY score DESC, last_checked_at DESC"
         )
-        values: list[Any] = (policy.provider, OptionStatus.USABLE, ts, ts)
+        values: tuple[Any, ...] = (policy.provider, OptionStatus.USABLE, ts, ts)
         if limit:
             sql += " LIMIT ?"
             values = (*values, max(1, int(limit)))

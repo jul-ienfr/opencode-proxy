@@ -204,14 +204,14 @@ def residual_paths(system) -> list[str]:
     Accepte une chaîne ou une liste de blocs (forme Responses). Renvoie la
     liste des traces residuelles : vide = prompt propre.
     """
+    texts: list[str]
     if isinstance(system, str):
         texts = [system]
     elif isinstance(system, list):
-        texts = [
-            part.get("text")
-            for part in system
-            if isinstance(part, dict) and isinstance(part.get("text"), str)
-        ]
+        texts = []
+        for part in system:
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                texts.append(str(part["text"]))
     else:
         texts = []
     found: set[str] = set()

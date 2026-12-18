@@ -72,7 +72,8 @@ def parse_retry_after(
         return 0.0
     if not isinstance(payload, dict):
         return 0.0
-    error = payload.get("error") if isinstance(payload.get("error"), dict) else payload
+    _raw_error = payload.get("error")
+    error = _raw_error if isinstance(_raw_error, dict) else payload
     for key in ("reset_at", "reset", "retry_after", "retryAfter"):
         value = error.get(key)
         if value is None:
@@ -130,7 +131,8 @@ def normalize_observation_payload(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
         return {}
     allowed = ("type", "message", "reset_at", "retry_after")
-    error = payload.get("error") if isinstance(payload.get("error"), dict) else payload
+    _raw_error = payload.get("error")
+    error = _raw_error if isinstance(_raw_error, dict) else payload
     return {key: error[key] for key in allowed if key in error}
 
 

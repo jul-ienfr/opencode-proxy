@@ -8,8 +8,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from free.pool._mixin_base import PoolMixinBase
+
 if TYPE_CHECKING:
+    import asyncio as _asyncio
+    from collections import deque as _deque
+    from typing import Any as _Any
+
     from free.pool import Socks5Endpoint
+    from free.quota_ledger import QuotaLedger as _QuotaLedger
     from vpn.manager import VPNManager
 
 import contextlib
@@ -17,12 +24,11 @@ import contextlib
 from free.pool._runtime import get_runtime
 
 
-class PoolStateMixin:
+class PoolStateMixin(PoolMixinBase):
     """État, propriétés et capacité de FreeIPPool"""
 
     def __init__(self, vpn_manager: VPNManager, vpn_manager_2: VPNManager | None = None):
         rt = get_runtime()
-        Any = rt.Any
         BestIpSelector = rt.BestIpSelector
         CanaryConfig = rt.CanaryConfig
         CanaryRouter = rt.CanaryRouter
@@ -72,12 +78,12 @@ class PoolStateMixin:
         # (stream + non-stream, 4 stream handlers) share ONE rotation per
         # station (and ``VPNManager.connect_next`` is itself single-flight
         # on top).
-        self._rotation_tasks: dict[int, asyncio.Task] = {}
+        self._rotation_tasks: dict[int, _asyncio.Task] = {}
         # [2026-11-03 supervisor-dead fallback] Pin escapes in flight. A
         # compose-pinned station whose fresh-IP supervisor died has no
         # rebind owner; the pool drops the dead pin itself (single-flight
         # per station so concurrent 429s do not churn compose).
-        self._pin_escape_tasks: dict[int, asyncio.Task] = {}
+        self._pin_escape_tasks: dict[int, _asyncio.Task] = {}
         # Timing attrs — seeded from the class defaults (= comportement
         # historique), overridden by update_config() (config.yaml
         # `ip_rotation`, hot-reloadable).
@@ -122,7 +128,7 @@ class PoolStateMixin:
         # existant. Rollback : upstream_event_threshold: 999 (= jamais).
         from collections import deque as _deque
 
-        self._upstream_429_log: Any = _deque()
+        self._upstream_429_log: _Any = _deque()
         self._upstream_event_until = 0.0
         self._upstream_event_threshold = 3
         self._upstream_event_window_s = 60.0
@@ -144,7 +150,7 @@ class PoolStateMixin:
         # [plan v10 §3.6 Lot 3] Moteur de rotation latence-adaptive — partagé
         # (singleton), config canonique `ip_rotation.latency_rotation`.
         # Any : import local (module optionnel) + duck-typing à l'usage.
-        self.latency_engine: Any = None
+        self.latency_engine: _Any = None
         try:
             from latency_rotation import get_engine
 
@@ -154,9 +160,9 @@ class PoolStateMixin:
         # [roadmap] Score de qualité mesuré : désactivé par défaut, activable
         # par `stations.quality.enabled` (canary). Le pool garde le legacy
         # tant que le flag est false.
-        self.quality_cfg: Any = None
-        self.quality: Any = None
-        self.selector: Any = None
+        self.quality_cfg: _Any = None
+        self.quality: _Any = None
+        self.selector: _Any = None
         try:
             from free.quality import QualityConfig, get_quality_registry
             from free.selector import StationSelector
@@ -191,46 +197,47 @@ class PoolStateMixin:
         # [reliability P0] Santé par (modèle, station, IP) : distinguer une
         # mauvaise IP (0 succès) d'un quota réellement consommé. Le pool ne
         # change jamais de modèle ; il ne fait que choisir/protéger l'egress.
-        self._model_ip_health: dict[tuple[str, int, str], dict[str, Any]] = {}
+        self._model_ip_health: dict[tuple[str, int, str], dict[str, _Any]] = {}
         # [adaptive-429] Journal provider-level : capte les 429 réels ET les
         # revalidations publiques, indépendamment du couple (modèle, IP).
-        self._egress_outcome_log: deque = deque(maxlen=512)
-        self._model_429_events: dict[str, deque] = {}
+        self._egress_outcome_log: _deque = deque(maxlen=512)
+        self._model_429_events: dict[str, _deque] = {}
         self._model_global_until: dict[str, float] = {}
         # [025 P1.E INV-7] Confirmation en 2 temps d'un retour au calme modèle :
         # un seul 200 ne purge ni le cooldown global ni l'historique 429 ;
         # il faut deux 200 sur deux IP distinctes.
         self._model_global_ok_confirm: dict[str, set[str]] = {}
-        self._model_ip_lock = threading.Lock()
+        self._model_ip_lock: _Any = threading.Lock()
         # [reliability P0] Porte de concurrence par (modèle, station/IP) :
         # évite les rafales de 40 requêtes sur une IP déjà au mur.
-        self._model_slots: dict[tuple[str, int, int], asyncio.Semaphore] = {}
+        self._model_slots: dict[tuple[str, int, int], _asyncio.Semaphore] = {}
         # [012 T026] Distribution des attentes de slot pour l'observabilité.
-        self._slot_wait_ms: deque = deque(maxlen=200)
+        self._slot_wait_ms: _deque = deque(maxlen=200)
         self._slot_timeouts = 0
-        self._slot_rejections = 0
+        self._slot_rejections: int = 0
         # [P1/P3] Couche fiabilité : santé station, lease IP/quota, sélection
         # lexicographique et planification de rotation. Toutes les briques sont
         # instanciées, mais les flags décident de leur application (rollback).
         _rel_cfg = getattr(vpn_manager, "_config", None) or {}
-        _health_cfg = _rel_cfg.get("station_health") if isinstance(_rel_cfg.get("station_health"), dict) else {}
-        _quota_cfg = _rel_cfg.get("ip_quota") if isinstance(_rel_cfg.get("ip_quota"), dict) else {}
-        _rotation_cfg = (
-            _rel_cfg.get("rotation_planner") if isinstance(_rel_cfg.get("rotation_planner"), dict) else {}
-        )
-        self._strict_health = bool(_health_cfg.get("strict", False))
-        self._shadow_selector = bool(_health_cfg.get("shadow", False))
-        self._max_effective_age_s = max(
+        _raw_health = _rel_cfg.get("station_health")
+        _health_cfg = _raw_health if isinstance(_raw_health, dict) else {}
+        _raw_quota = _rel_cfg.get("ip_quota")
+        _quota_cfg = _raw_quota if isinstance(_raw_quota, dict) else {}
+        _raw_rotation = _rel_cfg.get("rotation_planner")
+        _rotation_cfg = _raw_rotation if isinstance(_raw_rotation, dict) else {}
+        self._strict_health: bool = bool(_health_cfg.get("strict", False))
+        self._shadow_selector: bool = bool(_health_cfg.get("shadow", False))
+        self._max_effective_age_s: float = max(
             _MIN_EFFECTIVE_AGE_S,
             float(_health_cfg.get("max_effective_age_s", 60) or 60),
         )
-        self._quota_enabled = bool(_quota_cfg.get("enabled", False))
-        self._rotation_planner_enabled = bool(_rotation_cfg.get("enabled", False))
+        self._quota_enabled: bool = bool(_quota_cfg.get("enabled", False))
+        self._rotation_planner_enabled: bool = bool(_rotation_cfg.get("enabled", False))
         self._repair_owner = str(
             _rel_cfg.get("repair_owner", "manager") or "manager"
         ).strip().lower()
         self._spare_station = int(_rotation_cfg.get("spare_station", 0) or 0)
-        self._spare_promoted = False
+        self._spare_promoted: bool = False
         self._draining_stations: set[int] = set()
         self._station_health = StationHealthRegistry()
         self._quota_profile = QuotaProfile.from_config(_rel_cfg)
@@ -239,8 +246,8 @@ class PoolStateMixin:
         # le quota free est journalier et partagé par les modèles « default ».
         # Le lease ci-dessus reste la couche qualité/latence ; le ledger est la
         # couche autoritaire « cette IP a-t-elle déjà été 429 aujourd'hui ? ».
-        self._ledger: QuotaLedger | None = None
-        self._ledger_enabled = bool(_quota_cfg.get("ledger_enabled", True))
+        self._ledger: _QuotaLedger | None = None
+        self._ledger_enabled: bool = bool(_quota_cfg.get("ledger_enabled", True))
         if self._ledger_enabled:
             try:
                 _ledger_path = str(_quota_cfg.get("ledger_path", "") or "")
@@ -284,7 +291,7 @@ class PoolStateMixin:
         self._repair_policy = RepairPolicy.from_config(_rel_cfg)
         self._canary = CanaryRouter(CanaryConfig.from_config(_rel_cfg))
         self._last_model: str | None = None
-        self._last_repair: dict[str, Any] = {}
+        self._last_repair: dict[str, _Any] = {}
         # [review 18/08 F1a] Late-signal absorption window — SHORT on
         # purpose (20 s, NOT bad_ttl): long enough for the dial queue of a
         # request launched before a rotation (connect timeout 10 s +
@@ -315,12 +322,12 @@ class PoolStateMixin:
         # à priorité égale, donc comportement IDENTIQUE à avant quand tout
         # est en priorité 0 (défaut). Pas de préemption : la priorité
         # n'ordonne que les items EN ATTENTE (2 workers inchangés).
-        self._rotation_queue: asyncio.PriorityQueue = asyncio.PriorityQueue()
+        self._rotation_queue: _asyncio.PriorityQueue = asyncio.PriorityQueue()
         self._rotation_seq = itertools.count()
         self._pending: set[int] = set()
         self._worker_tasks: list = []  # rotation workers, pruned lazily
         # [2026-11-03] Periodic proactive rotation ticker (DRAINING leases).
-        self._proactive_task: asyncio.Task | None = None
+        self._proactive_task: _asyncio.Task | None = None
         self._closing = False  # [audit watchdog 2026-10-30] arrêt déterministe
 
         # [Axe 3.1] Static SOCKS5 proxies (socks5 mode — list of curated
@@ -333,10 +340,10 @@ class PoolStateMixin:
         self._public_https_proxies: list = []
         self._public_worker = None  # WorkerHandle du worker public-egress
         self._public_worker_retired: list = []
-        self._public_signature = ""
+        self._public_signature: str = ""
         self._public_cfg: dict = {}
-        self._public_refresh_task: asyncio.Task | None = None
-        self._public_validator = None  # callback async fourni par opencode
+        self._public_refresh_task = None
+        self._public_validator: _Any = None  # callback async fourni par opencode
         self._socks5_eps: list = []  # parsed Socks5Endpoint/HttpsProxyEndpoint list
         self._socks5_rr = 0  # round-robin cursor (index into _socks5_eps)
         self._https_rr = 0  # round-robin cursor for the HTTPS subset
@@ -354,7 +361,7 @@ class PoolStateMixin:
         # [fiab 2026-11-06] Garde corrélée des timeouts SOCKS5 : N couples
         # (station, IP) distincts dans la fenêtre = événement amont/réseau,
         # pas N proxies morts. Évite de bad-mark toute la flotte.
-        self._socks5_timeout_log: deque = deque(maxlen=64)
+        self._socks5_timeout_log: _deque = deque(maxlen=64)
         self._socks5_timeout_window_s = 60.0
         self._socks5_timeout_threshold = 3
         self._socks5_fallback_enabled = False  # SOCKS5 fallback when no docker station is usable
@@ -362,7 +369,7 @@ class PoolStateMixin:
         # [Axe 3.1] True (default) = round-robin on every request; False =
         # stick to the current proxy while usable (rotation only via
         # bad-mark or the manual rotate endpoint).
-        self._socks5_auto_rotate = True
+        self._socks5_auto_rotate: bool = True
         try:
             from free.warp_rotation import RotationBudgetStore, WarpRotator
 
@@ -387,9 +394,9 @@ class PoolStateMixin:
             self._fallback_policy = FallbackPolicy(FallbackConfig.from_mapping(_fb_cfg))
         except Exception:
             self._fallback_policy = None
-        self._last_fallback_decision: dict[str, Any] = {}
+        self._last_fallback_decision: dict[str, _Any] = {}
         try:
-            self._egress_providers = [
+            self._egress_providers: list[str] = [
                 str(p).strip().lower()
                 for p in (_yaml_get("ip_rotation", "egress_providers", []) or [])
                 if str(p).strip()
@@ -397,12 +404,12 @@ class PoolStateMixin:
         except Exception:
             self._egress_providers = []
         try:
-            self._egress_strategy = str(
+            self._egress_strategy: str = str(
                 _yaml_get("ip_rotation", "egress_strategy", "fallback") or "fallback"
             ).strip().lower()
             if self._egress_strategy not in ("fallback", "balance"):
                 self._egress_strategy = "fallback"
-            self._egress_weights = dict(
+            self._egress_weights: dict[str, _Any] = dict(
                 _yaml_get("ip_rotation", "egress_weights", {}) or {}
             )
         except Exception:
@@ -412,7 +419,7 @@ class PoolStateMixin:
         # [adaptive-429] Poids dynamiques : les 429 récents réduisent la part
         # du provider concerné au profit des providers sains.
         try:
-            self._egress_adaptive = parse_adaptive_config(
+            self._egress_adaptive: _Any = parse_adaptive_config(
                 _yaml_get("ip_rotation", "egress_adaptive", {}) or {}
             )
         except Exception:
@@ -793,10 +800,9 @@ class PoolStateMixin:
             # pour ce doublon fait perdre de la visibilité sur la capacité
             # réelle. On mesure donc les buckets distincts, on les compare au
             # SLO `target_slots`, et les doublons restent exposés comme note.
-            try:
+            _bucket_for_endpoint: _Any = None
+            with contextlib.suppress(Exception):
                 from free.egress_reconcile import bucket_for_endpoint as _bucket_for_endpoint
-            except Exception:
-                _bucket_for_endpoint = None
             usable_blocks: set[str] = set()
             quota_blocks: set[str] = set()
             for ep in eps:
@@ -909,8 +915,8 @@ class PoolStateMixin:
         usable = 0
         transport_usable = 0
         with_quota = 0
-        usable_ips: set[str] = set()
-        quota_ips: set[str] = set()
+        usable_ips = set()
+        quota_ips = set()
         repairing = 0
         parked = 0
         model = getattr(self, "_last_model", None) or ""

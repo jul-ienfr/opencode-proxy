@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import contextlib
 
+from vpn._mixin_base import VpnMixinBase
 from vpn._runtime import get_runtime
 
 
-class EgressProbeMixin:
+class EgressProbeMixin(VpnMixinBase):
     """Sondes egress, fenêtres de pin/contrôle et preuves d'egress (ex-VPNManager)."""
 
     def _get_probe_client(self):

@@ -199,7 +199,7 @@ class StationEgress:
         return ""
 
     @staticmethod
-    def _curl_get(url: str, proxies: dict, timeout: float) -> str:
+    def _curl_get(url: str, proxies: Any, timeout: float) -> str:
         from curl_cffi import requests as curl_requests
 
         return curl_requests.get(

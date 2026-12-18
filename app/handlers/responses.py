@@ -1061,10 +1061,13 @@ async def responses(request: Request):
                     _r6_condensed = None
                 if _r6_condensed:
                     try:
-                        _r6_retry: dict | None = dict(oai_body) if isinstance(oai_body, dict) else {}
-                        if _r6_use_input and isinstance(_r6_retry.get("input"), list):
+                        _r6_src = dict(oai_body) if isinstance(oai_body, dict) else {}
+                        _r6_retry: dict | None
+                        if _r6_use_input and isinstance(_r6_src.get("input"), list):
+                            _r6_retry = _r6_src
                             _r6_retry["input"] = list(_r6_condensed)
-                        elif not _r6_use_input and isinstance(_r6_retry.get("messages"), list):
+                        elif not _r6_use_input and isinstance(_r6_src.get("messages"), list):
+                            _r6_retry = _r6_src
                             _r6_retry["messages"] = list(_r6_condensed)
                         else:
                             _r6_retry = None
@@ -1597,11 +1600,11 @@ async def responses(request: Request):
         yield _ev(_em.in_progress())
         _out: list = []
         _text: list[str] = []
-        _text_id = None
-        _text_idx = None
+        _text_id: str | None = None
+        _text_idx: int | None = None
         _reasoning: list[str] = []
-        _reason_id = None
-        _reason_idx = None
+        _reason_id: str | None = None
+        _reason_idx: int | None = None
         _reason_open = False
         _tools: dict[int, dict] = {}
         # [2026-11-14] Appels retirés (outil absent du client) : si le tour
@@ -1653,7 +1656,8 @@ async def responses(request: Request):
                 _choice = _choices[0]
                 if _choice.get("finish_reason"):
                     _finish = str(_choice["finish_reason"])
-                _delta = _choice.get("delta") if isinstance(_choice.get("delta"), dict) else {}
+                _raw_delta = _choice.get("delta")
+                _delta = _raw_delta if isinstance(_raw_delta, dict) else {}
                 _rc = _delta.get("reasoning_content") or _delta.get("reasoning")
                 if isinstance(_rc, str) and _rc and not _text_id:
                     if not _reason_open:
@@ -1671,10 +1675,11 @@ async def responses(request: Request):
                         )
                         _reason_open = True
                     _reasoning.append(_rc)
-                    yield _ev(_em.reasoning_summary_delta(_rc, _reason_id, _reason_idx))
+                    if _reason_id is not None and _reason_idx is not None:
+                        yield _ev(_em.reasoning_summary_delta(_rc, _reason_id, _reason_idx))
                 _c = _delta.get("content")
                 if isinstance(_c, str) and _c:
-                    if _reason_open and _reason_id:
+                    if _reason_open and _reason_id is not None and _reason_idx is not None:
                         _full_reason = "".join(_reasoning)
                         yield _ev(
                             _em.output_item_done(
@@ -1710,7 +1715,8 @@ async def responses(request: Request):
                         )
                         yield _ev(_em.content_part_added(_text_id, _text_idx, 0))
                     _text.append(_c)
-                    yield _ev(_em.text_delta(_c, _text_id, _text_idx, 0))
+                    if _text_id is not None and _text_idx is not None:
+                        yield _ev(_em.text_delta(_c, _text_id, _text_idx, 0))
                 for _tc in _delta.get("tool_calls") or []:
                     if not isinstance(_tc, dict):
                         continue
@@ -1722,7 +1728,8 @@ async def responses(request: Request):
                     )
                     if _tc.get("id"):
                         _acc["id"] = _tc["id"]
-                    _fn = _tc.get("function") if isinstance(_tc.get("function"), dict) else {}
+                    _raw_fn = _tc.get("function")
+                    _fn = _raw_fn if isinstance(_raw_fn, dict) else {}
                     if _fn.get("name"):
                         _acc["function"]["name"] += str(_fn["name"])
                     if _fn.get("arguments"):
@@ -1730,7 +1737,7 @@ async def responses(request: Request):
             if _failed_msg:
                 yield _ev(_em.failed(message=_failed_msg))
             else:
-                if _reason_open and _reason_id:
+                if _reason_open and _reason_id is not None and _reason_idx is not None:
                     _full_reason = "".join(_reasoning)
                     _ritem = {
                         "id": _reason_id,
@@ -1739,7 +1746,7 @@ async def responses(request: Request):
                     }
                     yield _ev(_em.output_item_done(_ritem, _reason_idx))
                     _out.append(_ritem)
-                if _text_id:
+                if _text_id is not None and _text_idx is not None:
                     _full_text = "".join(_text)
                     _mitem = {
                         "id": _text_id,
@@ -1867,7 +1874,8 @@ async def responses(request: Request):
                             shell_kind=_shell_kind,
                         ):
                             yield _ev(_event)
-                        _rusage = _payload.get("usage") if isinstance(_payload.get("usage"), dict) else {}
+                        _raw_usage = _payload.get("usage")
+                        _rusage = _raw_usage if isinstance(_raw_usage, dict) else {}
                         _det = _rusage.get("input_tokens_details")
                         _cached = int((_det or {}).get("cached_tokens") or 0) if isinstance(_det, dict) else 0
                         _in_t = int(_rusage.get("input_tokens") or 0)

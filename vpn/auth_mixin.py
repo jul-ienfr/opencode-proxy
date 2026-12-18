@@ -9,10 +9,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
+from vpn._mixin_base import VpnMixinBase
 from vpn._runtime import get_runtime
 
 
-class VpnAuthMixin:
+class VpnAuthMixin(VpnMixinBase):
     """Réparation et cooldown AUTH"""
 
     # ── [P2] Réparation auth bornée ─────────────────────────────────

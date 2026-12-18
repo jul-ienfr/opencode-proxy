@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import contextlib
 
+from vpn._mixin_base import VpnMixinBase
 from vpn._runtime import get_runtime
 
 
-class VpnWatchdogDecisionMixin:
+class VpnWatchdogDecisionMixin(VpnMixinBase):
     """Décision watchdog et incidents serveur"""
 
     # ── [graceful-aurora LOT D] Watchdog : grâce + budget ─────────

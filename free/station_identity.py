@@ -310,14 +310,19 @@ def translate_paths(
         # le préfixe nu ``/workspace`` (sinon le segment resterait collé à la
         # racine réelle : ``…\opencode-proxy-one\oc-WARP-10-…/gluetun/...``).
         if fake_s.startswith("/workspace"):
-            out = re.sub(
-                r"/workspace/oc-[A-Za-z0-9._-]+[^\s\"',;}\]]*",
-                lambda _match, _target=target, _sep=sep: _target
-                + re.sub(
+
+            def _rewrite_match(
+                _match: re.Match[str], _target: str = target, _sep: str = sep
+            ) -> str:
+                return _target + re.sub(
                     r"^/workspace/oc-[A-Za-z0-9._-]+",
                     "",
                     _match.group(0),
-                ).replace("/", _sep),
+                ).replace("/", _sep)
+
+            out = re.sub(
+                r"/workspace/oc-[A-Za-z0-9._-]+[^\s\"',;}\]]*",
+                _rewrite_match,
                 out,
             )
         out = re.sub(

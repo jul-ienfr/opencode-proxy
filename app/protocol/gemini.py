@@ -81,7 +81,8 @@ def _chat_tools_to_gemini(tools):
         for tool in tools if isinstance(tools, list) else []:
             if not isinstance(tool, dict):
                 continue
-            fn = tool.get("function") if isinstance(tool.get("function"), dict) else tool
+            raw_fn = tool.get("function")
+            fn = raw_fn if isinstance(raw_fn, dict) else tool
             name = str(fn.get("name") or "").strip()
             if not name:
                 continue
@@ -101,7 +102,7 @@ def _user_parts(msg):
     content = msg.get("content")
     if isinstance(content, str):
         return [{"text": content}] if content else []
-    parts = []
+    parts: list[dict] = []
     for block in content if isinstance(content, list) else []:
         if not isinstance(block, dict):
             continue
@@ -126,14 +127,15 @@ def _user_parts(msg):
 
 
 def _assistant_parts(msg):
-    parts = []
+    parts: list[dict] = []
     text = _text_of_content(msg.get("content"))
     if text:
         parts.append({"text": text})
     for call in msg.get("tool_calls") or []:
         if not isinstance(call, dict):
             continue
-        fn = call.get("function") if isinstance(call.get("function"), dict) else {}
+        raw_fn = call.get("function")
+        fn = raw_fn if isinstance(raw_fn, dict) else {}
         name = str(fn.get("name") or "").strip()
         if not name:
             continue
@@ -161,7 +163,8 @@ def _tool_config(body):
     if choice is None:
         return None
     if isinstance(choice, dict):
-        fn = choice.get("function") if isinstance(choice.get("function"), dict) else {}
+        raw_fn = choice.get("function")
+        fn = raw_fn if isinstance(raw_fn, dict) else {}
         name = str(fn.get("name") or "").strip()
         if name:
             return {
@@ -183,7 +186,8 @@ def chat_to_gemini(chat_body: dict, model_id: str = "") -> dict:
     """Convert an OpenAI Chat body to a Gemini ``generateContent`` body."""
     try:
         body = chat_body if isinstance(chat_body, dict) else {}
-        messages = body.get("messages") if isinstance(body.get("messages"), list) else []
+        raw_messages = body.get("messages")
+        messages = raw_messages if isinstance(raw_messages, list) else []
         system_parts = []
         contents = []
         for msg in messages:
@@ -277,12 +281,15 @@ def gemini_response_to_chat(data: dict, model_id: str = "") -> dict:
     """Convert a Gemini ``generateContent`` reply to an OpenAI Chat reply."""
     try:
         payload = data if isinstance(data, dict) else {}
-        candidates = payload.get("candidates") if isinstance(payload.get("candidates"), list) else []
+        raw_candidates = payload.get("candidates")
+        candidates = raw_candidates if isinstance(raw_candidates, list) else []
         cand = candidates[0] if candidates and isinstance(candidates[0], dict) else {}
-        content = cand.get("content") if isinstance(cand.get("content"), dict) else {}
-        parts = content.get("parts") if isinstance(content.get("parts"), list) else []
+        raw_content = cand.get("content")
+        content = raw_content if isinstance(raw_content, dict) else {}
+        raw_parts = content.get("parts")
+        parts = raw_parts if isinstance(raw_parts, list) else []
         texts = []
-        tool_calls = []
+        tool_calls: list[dict] = []
         for part in parts:
             if not isinstance(part, dict):
                 continue
@@ -331,7 +338,8 @@ def gemini_sse_to_chat_chunk(data: dict, model_id: str = "", chunk_id: str = "")
     """Convert one Gemini stream chunk to a Chat ``chat.completion.chunk``."""
     try:
         payload = data if isinstance(data, dict) else {}
-        candidates = payload.get("candidates") if isinstance(payload.get("candidates"), list) else []
+        raw_candidates = payload.get("candidates")
+        candidates = raw_candidates if isinstance(raw_candidates, list) else []
         usage = payload.get("usageMetadata")
         base = {
             "id": chunk_id or f"chatcmpl_{uuid.uuid4().hex[:20]}",
@@ -344,10 +352,12 @@ def gemini_sse_to_chat_chunk(data: dict, model_id: str = "", chunk_id: str = "")
                 return {**base, "choices": [], "usage": _usage_from_gemini(usage)}
             return None
         cand = candidates[0] if isinstance(candidates[0], dict) else {}
-        content = cand.get("content") if isinstance(cand.get("content"), dict) else {}
-        parts = content.get("parts") if isinstance(content.get("parts"), list) else []
+        raw_content = cand.get("content")
+        content = raw_content if isinstance(raw_content, dict) else {}
+        raw_parts = content.get("parts")
+        parts = raw_parts if isinstance(raw_parts, list) else []
         text_parts = []
-        tool_calls = []
+        tool_calls: list[dict] = []
         for part in parts:
             if not isinstance(part, dict):
                 continue

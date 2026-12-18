@@ -1194,8 +1194,9 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
 
             _eng = _get_eng()
             _ss_lat.latency_engine = _eng
-        if isinstance(station, object) and getattr(station, "_station", None) is not None:
-            _sid = int(station._station)
+        _station_id = getattr(station, "_station", None)
+        if _station_id is not None:
+            _sid = int(_station_id)
             _dec = _eng.record_request(_sid, str(free_ip or "direct"), float(elapsed_ms), free_model, resp.status_code)
             _record_station_quality(
                 station,

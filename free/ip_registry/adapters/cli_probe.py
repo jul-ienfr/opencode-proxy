@@ -183,6 +183,9 @@ class CliStationProbe:
                 error=f"{type(exc).__name__}: {exc}"[:200],
             )
 
+        if proc.stdout is None:
+            return ProbeResult(status=0, tested_at=tested_at, error="cli-no-stdout")
+
         # The CLI keeps the session open after a refusal, so read its output
         # as it comes: a limit is visible in ~2 s, a content answer in a few
         # seconds. Kill it as soon as the verdict is known.

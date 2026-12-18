@@ -49,7 +49,7 @@ def note(server_host: str | None) -> None:
             )
 
 
-def snapshot() -> dict[str, float | int]:
+def snapshot() -> dict[str, float | int | None]:
     with _LOCK:
         total = _STATS["free_vpn_requests"]
         with_host = _STATS["with_host"]

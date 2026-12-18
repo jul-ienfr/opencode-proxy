@@ -103,7 +103,10 @@ class IpAllocator:
             if not any(row["hostname"] for row in rows):
                 return candidates
             transport = rows[0]["transport"] or "wireguard"
-            results = await self._preflight.preflight_many(
+            preflight = self._preflight
+            if preflight is None:
+                return candidates
+            results = await preflight.preflight_many(
                 rows,
                 transport,
                 timeout=self._preflight_timeout_s,
