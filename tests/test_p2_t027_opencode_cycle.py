@@ -60,7 +60,7 @@ def _opencode_imports(path: Path) -> list[int]:
         if isinstance(node, ast.Import):
             if any(alias.name == "opencode" or alias.name.startswith("opencode.") for alias in node.names):
                 lines.append(node.lineno)
-        elif isinstance(node, ast.ImportFrom):
+        elif isinstance(node, ast.ImportFrom):  # noqa: SIM102
             if node.module and (node.module == "opencode" or node.module.startswith("opencode.")):
                 lines.append(node.lineno)
     return lines

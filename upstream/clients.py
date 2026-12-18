@@ -28,6 +28,7 @@ Phase 6/observabilité), ``_execute_web_fetch`` (Phase 7 websearch),
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 import time
 from collections.abc import Callable
@@ -145,14 +146,10 @@ class CurlSessionPool:
                 # [P2.3] pool en drainage (swap post-rotation) : fermer la
                 # session au lieu de la restocker — le drain se termine
                 # naturellement au dernier checkin.
-                try:
+                with contextlib.suppress(ValueError):
                     self.slots.remove(slot)
-                except ValueError:
-                    pass
-                try:
+                with contextlib.suppress(Exception):
                     await slot.sess.close()
-                except Exception:
-                    pass
                 self._cond.notify()
                 return
             if slot in self.slots:
@@ -161,38 +158,28 @@ class CurlSessionPool:
                     # Auto-réduction : l'overflow quitte le pool dès sa
                     # restitution (retour au quota M en régime stable).
                     self.slots.remove(slot)
-                    try:
+                    with contextlib.suppress(Exception):
                         await slot.sess.close()
-                    except Exception:
-                        pass
             self._cond.notify()
 
     async def evict(self, slot: CurlSessionSlot) -> None:
         """Ferme une session fautive et la retire du pool."""
         async with self._cond:
-            try:
+            with contextlib.suppress(ValueError):
                 self.slots.remove(slot)
-            except ValueError:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 await slot.sess.close()
-            except Exception:
-                pass
             self._cond.notify()
 
     def discard(self, slot: CurlSessionSlot) -> None:
         """Retire sans fermer (chemin annulation : pas d'await possible)."""
-        try:
+        with contextlib.suppress(ValueError):
             self.slots.remove(slot)
-        except ValueError:
-            pass
 
     async def close_all(self) -> None:
         for slot in list(self.slots):
-            try:
+            with contextlib.suppress(Exception):
                 await slot.sess.close()
-            except Exception:
-                pass
         self.slots.clear()
 
 
@@ -204,10 +191,8 @@ def evict_later(pool: CurlSessionPool, slot: CurlSessionSlot) -> None:
     """Fire-and-forget eviction — utilisable depuis un except CancelledError."""
 
     async def _do():
-        try:
+        with contextlib.suppress(Exception):
             await pool.evict(slot)
-        except Exception:
-            pass
 
     try:
         asyncio.get_running_loop().create_task(_do())
@@ -287,10 +272,8 @@ def swap_pools_for_proxy(
             async def _close_now(p=old_pool):
                 await p.close_all()
 
-            try:
+            with contextlib.suppress(RuntimeError):
                 asyncio.get_running_loop().create_task(_close_now())
-            except RuntimeError:
-                pass
         else:
 
             async def _drain(p=old_pool):
@@ -301,10 +284,8 @@ def swap_pools_for_proxy(
                     await asyncio.sleep(0.5)
                 await p.close_all()
 
-            try:
+            with contextlib.suppress(RuntimeError):
                 asyncio.get_running_loop().create_task(_drain())
-            except RuntimeError:
-                pass
         flushed += 1
     if flushed and debug_fn is not None:
         debug_fn(f"  [curl-pool] {flushed} pool(s) swapped after IP rotation")
@@ -378,14 +359,10 @@ async def aclose_role_client_after(client: httpx.AsyncClient, delay: float) -> N
 
     Fail-soft intégral : un cancel ou une erreur de close ne doit jamais
     remonter (tâche fire-and-forget)."""
-    try:
+    with contextlib.suppress(asyncio.CancelledError):
         await asyncio.sleep(delay)
-    except asyncio.CancelledError:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         await client.aclose()
-    except Exception:
-        pass
 
 
 # Alias historique (opencode._aclose_role_client_after, test_role_clients.py).

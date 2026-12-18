@@ -22,6 +22,7 @@ versions au-delà, plan §10) ; le nouveau code importe ``vpn.manager``.
 La découpe fine stations/compose/watchdog/geo reste en follow-up.
 """
 
+# ruff: noqa: S607 — commandes CLI (docker/tasklist) résolues via le PATH de l'hôte
 import asyncio
 import json
 import logging
@@ -48,6 +49,7 @@ if TYPE_CHECKING:  # annotation seule — pas d'import runtime (déjà injecté 
 # cooldown global 120s après 3 AUTH_FAILED consécutifs.
 # [audit-2026-10-24 Phase4] noms historiques ré-exportés pour compat
 # (tests + appelants patchent vpn.manager._auth_gate).
+import contextlib
 import random as random
 import shutil as shutil
 from typing import Any as Any
@@ -206,10 +208,8 @@ def configure_docker_autostart(enabled: bool | None = None, cooldown_s: float | 
     if enabled is not None:
         _DOCKER_AUTOSTART_ENABLED = bool(enabled)
     if cooldown_s is not None:
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             _DOCKER_AUTOSTART_COOLDOWN_S = min(3600.0, max(60.0, float(cooldown_s)))
-        except (TypeError, ValueError):
-            pass
 
 
 def is_daemon_unreachable_error(exc: BaseException | None) -> bool:
@@ -242,10 +242,8 @@ def docker_daemon_status() -> dict:
 def _note_daemon_reachable(ok: bool) -> None:
     global _DOCKER_DAEMON_REACHABLE, _DOCKER_DAEMON_CHECKED_AT
     _DOCKER_DAEMON_REACHABLE = bool(ok)
-    try:
+    with contextlib.suppress(Exception):
         _DOCKER_DAEMON_CHECKED_AT = time.monotonic()
-    except Exception:
-        pass
 
 
 def _docker_desktop_process_running() -> bool:
@@ -279,7 +277,7 @@ def _disable_docker_desktop_ui_on_startup() -> None:
     """
     if sys.platform != "win32":
         return
-    try:
+    with contextlib.suppress(Exception):
         path = os.path.join(os.path.expandvars(r"%APPDATA%"), "Docker", "settings-store.json")
         if not os.path.exists(path):
             return
@@ -296,8 +294,6 @@ def _disable_docker_desktop_ui_on_startup() -> None:
             json.dump(data, handle, indent=2)
             handle.write("\n")
         os.replace(tmp, path)
-    except Exception:
-        pass
 
 
 def _start_docker_desktop(exe: str | None) -> bool:
@@ -308,9 +304,9 @@ def _start_docker_desktop(exe: str | None) -> bool:
     when Desktop is not already running (otherwise it just pops the window).
     """
     _disable_docker_desktop_ui_on_startup()
-    try:
+    with contextlib.suppress(Exception):
         r = subprocess.run(
-            ["docker", "desktop", "start", "--detach"],
+            ["docker", "desktop", "start", "--detach"],  # noqa: S607
             capture_output=True,
             text=True,
             timeout=30,
@@ -318,14 +314,12 @@ def _start_docker_desktop(exe: str | None) -> bool:
         )
         if r.returncode == 0:
             return True
-    except Exception:
-        pass
     if _docker_desktop_process_running():
         return True
     if not exe:
         return False
     try:
-        subprocess.Popen(
+        subprocess.Popen(  # noqa: S603
             [exe],
             creationflags=CREATE_NO_WINDOW,
             stdout=subprocess.DEVNULL,
@@ -392,7 +386,7 @@ async def ensure_docker_running(timeout: int = 60) -> bool:
     """
     global _DOCKER_LAST_LAUNCH_AT
     # Quick probe: is daemon already reachable?
-    try:
+    with contextlib.suppress(Exception):
         r = await asyncio.to_thread(
             subprocess.run,
             ["docker", "ps"],
@@ -404,8 +398,6 @@ async def ensure_docker_running(timeout: int = 60) -> bool:
         if r.returncode == 0:
             _note_daemon_reachable(True)
             return True
-    except Exception:
-        pass
     if sys.platform != "win32":
         _note_daemon_reachable(False)
         return False
@@ -419,7 +411,7 @@ async def ensure_docker_running(timeout: int = 60) -> bool:
         # Already tried once this process — don't loop forever, just wait a bit
         for _ in range(timeout // 2):
             await asyncio.sleep(2)
-            try:
+            with contextlib.suppress(Exception):
                 r = await asyncio.to_thread(
                     subprocess.run,
                     ["docker", "ps"],
@@ -431,8 +423,6 @@ async def ensure_docker_running(timeout: int = 60) -> bool:
                 if r.returncode == 0:
                     _note_daemon_reachable(True)
                     return True
-            except Exception:
-                pass
         _note_daemon_reachable(False)
         return False
     # Common install paths
@@ -454,7 +444,7 @@ async def ensure_docker_running(timeout: int = 60) -> bool:
             ):
                 exe = p
                 break
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     # CLI first (silent engine start); GUI only as a last resort, and never
     # while Desktop already runs (a second GUI launch pops its dashboard).
@@ -463,20 +453,16 @@ async def ensure_docker_running(timeout: int = 60) -> bool:
         logging.getLogger("vpn_manager").warning(
             "[docker] failed to launch Desktop %s", exe or "Docker Desktop"
         )
-        try:
+        with contextlib.suppress(Exception):
             _DOCKER_LAST_LAUNCH_AT = time.monotonic()
-        except Exception:
-            pass
         _note_daemon_reachable(False)
         return False
-    try:
+    with contextlib.suppress(Exception):
         _DOCKER_LAST_LAUNCH_AT = time.monotonic()
-    except Exception:
-        pass
     # Wait for daemon to become reachable
     for _ in range(timeout // 2):
         await asyncio.sleep(2)
-        try:
+        with contextlib.suppress(Exception):
             r = await asyncio.to_thread(
                 subprocess.run,
                 ["docker", "ps"],
@@ -489,8 +475,6 @@ async def ensure_docker_running(timeout: int = 60) -> bool:
                 logging.getLogger("vpn_manager").info("[docker] daemon reachable after Desktop launch")
                 _note_daemon_reachable(True)
                 return True
-        except Exception:
-            pass
     logging.getLogger("vpn_manager").warning("[docker] daemon still not reachable after %ds", timeout)
     _note_daemon_reachable(False)
     return False
@@ -718,7 +702,7 @@ def _build_identity_pool(profiles, diversity: bool, max_profiles: int) -> list[d
     keep_base = any(p.get("user_agent") or p.get("extra_headers") for p in base)
     pool = list(base) if keep_base else []
     seen = {(p["impersonate"], p["user_agent"], _headers_key(p["extra_headers"])) for p in pool}
-    for _client, ua in _OFFICIAL_UA_BY_CLIENT.items():
+    for ua in _OFFICIAL_UA_BY_CLIENT.values():
         profile = {"impersonate": "chrome131", "user_agent": ua, "extra_headers": {}}
         key = (profile["impersonate"], profile["user_agent"], _headers_key(profile["extra_headers"]))
         if key in seen:
@@ -1053,7 +1037,7 @@ def _parse_server_issue_detail(text: str) -> tuple:
     healed = (i_init >= 0) and (i_init > i_fail)
     age_s: float | None = None
     init_ok_at: str | None = None
-    try:
+    with contextlib.suppress(Exception):
         lines = (text or "").splitlines()
         # âge du reset : timestamp de la DERNIÈRE ligne contenant le marqueur
         for ln in reversed(lines):
@@ -1077,8 +1061,6 @@ def _parse_server_issue_detail(text: str) -> tuple:
                 if m:
                     init_ok_at = m.group(1) + "Z"
                 break
-    except Exception:
-        pass
     if live and age_s is None:
         age_s = 0.0
     return (live, age_s, healed, init_ok_at)
@@ -1295,8 +1277,8 @@ def _docker_cli(args: list[str], timeout: int = 30, env: dict | None = None) -> 
     docker CLI, same contract as the manager's helper.
     """
     try:
-        return subprocess.run(
-            ["docker", *args],
+        return subprocess.run(  # noqa: S603
+            ["docker", *args],  # noqa: S607
             capture_output=True,
             text=True,
             timeout=timeout,

@@ -8,6 +8,7 @@ Aucune I/O réseau ; le vault et l'affinité sont testables hors ligne.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -105,10 +106,8 @@ def load_or_create_secret(path: str | Path | None = None) -> bytes:
             return load_or_create_secret(target)
         with os.fdopen(fd, "w", encoding="ascii") as handle:
             handle.write(data.hex())
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(target, 0o600)
-        except OSError:
-            pass
         return data
     except (OSError, ValueError) as exc:
         if isinstance(exc, IdentitySecretError):
@@ -123,10 +122,7 @@ def _hmac_hex(secret: bytes, purpose: str, label: str, length: int) -> str:
 
 def _utc_date(now: datetime | None = None) -> str:
     value = now or datetime.now(UTC)
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=UTC)
-    else:
-        value = value.astimezone(UTC)
+    value = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
     return value.strftime("%a %b %d %Y")
 
 
@@ -385,8 +381,8 @@ def ensure_workspace_alias(
             except OSError:
                 return False
         base.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(link), str(real)],
+        proc = subprocess.run(  # noqa: S603
+            ["cmd", "/c", "mklink", "/J", str(link), str(real)],  # noqa: S607
             capture_output=True,
             text=True,
             timeout=10,
@@ -620,12 +616,10 @@ class StationIdentity:
                 out["Host"] = host
             out["Accept-Encoding"] = "gzip, deflate, br, zstd"
         if style == "official":
-            try:
+            with contextlib.suppress(Exception):
                 from free.impersonation import apply_spec
 
                 out = apply_spec(out, session, version)
-            except Exception:
-                pass
         return out
 
     def snapshot(self) -> dict[str, str]:
@@ -666,7 +660,7 @@ def audit_identity(identity: StationIdentity, prompt: str, forbidden: Iterable[s
     if not identity.env_cwd.startswith(ENV_PREFIX):
         reasons.append("invalid_env_cwd")
     for marker in audit_prompt(prompt, forbidden):
-        reasons.append(f"prompt_leak:{marker}")
+        reasons.append(f"prompt_leak:{marker}")  # noqa: PERF401
     return reasons
 
 
@@ -693,7 +687,7 @@ def audit_station_set(
                 seen[key] = identity.label
         prompt = identity.prompt(base_prompt, now=now)
         for marker in audit_prompt(prompt, forbidden):
-            leaks.append({"label": identity.label, "marker": marker})
+            leaks.append({"label": identity.label, "marker": marker})  # noqa: PERF401
     if duplicates and leaks:
         status = "duplicate_identity+prompt_leak"
     elif duplicates:

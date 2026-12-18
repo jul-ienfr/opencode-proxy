@@ -562,9 +562,7 @@ def _responses_sse_to_chat_deltas(raw_line: str, parsed=None, state: "ResponsesS
             reasoning = ""
             if isinstance(summary, list):
                 for s in summary:
-                    if isinstance(s, dict) and s.get("text"):
-                        reasoning += s.get("text", "")
-                    elif isinstance(s, dict) and s.get("type") == "summary_text":
+                    if isinstance(s, dict) and s.get("text") or isinstance(s, dict) and s.get("type") == "summary_text":
                         reasoning += s.get("text", "")
             if not reasoning and isinstance(item.get("summary"), dict):
                 reasoning = item["summary"].get("text", "")
@@ -586,9 +584,8 @@ def _responses_sse_to_chat_deltas(raw_line: str, parsed=None, state: "ResponsesS
                 _seen_any = False
                 if iid and isinstance(summary, list) and summary:
                     for i, s in enumerate(summary):
-                        if f"{iid}:{i}" not in reasoning_seen:
-                            if isinstance(s, dict):
-                                _unseen += s.get("text", "") or ""
+                        if f"{iid}:{i}" not in reasoning_seen and isinstance(s, dict):
+                            _unseen += s.get("text", "") or ""
                     _seen_any = any(f"{iid}:{i}" in reasoning_seen for i in range(len(summary)))
                     for i in range(len(summary)):
                         reasoning_seen.add(f"{iid}:{i}")

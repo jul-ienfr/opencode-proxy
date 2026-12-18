@@ -8,7 +8,7 @@ import urllib.request
 
 KEY = [
     l.split("=", 1)[1].strip()
-    for l in open("credentials.env", encoding="utf-8-sig").read().splitlines()
+    for l in open("credentials.env", encoding="utf-8-sig").read().splitlines()  # noqa: SIM115
     if l.startswith("VPN_CONTROL_API_KEY=")
 ][0]
 

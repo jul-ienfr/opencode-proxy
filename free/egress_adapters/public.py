@@ -66,9 +66,7 @@ def _free_gate_content_ok(body: str) -> bool:
         return False
     if '"error"' in text and ('event: error' in text or '"type": "error"' in text):
         return False
-    if text.startswith("data: ") and '"error"' in text:
-        return False
-    return True
+    return not (text.startswith("data: ") and '"error"' in text)
 
 
 async def probe_public_candidates(
@@ -187,10 +185,8 @@ async def probe_public_candidates(
                         retry_after = max(0.0, reset_at - time.time())
                 close = getattr(response, "aclose", None)
                 if callable(close):
-                    try:
+                    with contextlib.suppress(Exception):
                         await close()
-                    except Exception:
-                        pass
             except Exception as exc:
                 error = f"free gate: {type(exc).__name__}: {exc}"[:200]
             return url, CandidateProbe(
@@ -231,7 +227,7 @@ async def probe_public_candidates(
     for task in done:
         try:
             result = task.result()
-        except BaseException:
+        except BaseException:  # noqa: S112
             continue
         if isinstance(result, tuple) and len(result) == 2:
             mapped[str(result[0])] = result[1]
@@ -358,7 +354,7 @@ class PublicEgressAdapter:
                         },
                     }
                 )
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
 
     async def refresh(
@@ -410,10 +406,8 @@ class PublicEgressAdapter:
             rows = parse_payload(source, text)
             for row in rows:
                 row["source_id"] = source.id
-            try:
+            with contextlib.suppress(Exception):
                 store.record_source_candidates(source.id, len(rows))
-            except Exception:
-                pass
             self._candidates = [
                 candidate
                 for candidate in self._candidates
@@ -421,10 +415,8 @@ class PublicEgressAdapter:
             ]
             self._candidates.extend(rows)
             self._source_last[source.id] = now
-            try:
+            with contextlib.suppress(Exception):
                 store.mark_source_run(source.id)
-            except Exception:
-                pass
         candidates = list(self._candidates)
         limit = max(
             1,
@@ -442,17 +434,13 @@ class PublicEgressAdapter:
             if len(window) < limit:
                 window.extend(candidates[: limit - len(window)])
             self._cursor = (start + limit) % len(candidates)
-            try:
+            with contextlib.suppress(Exception):
                 store.set_meta("public_cursor", str(self._cursor))
-            except Exception:
-                pass
             candidates = window
         else:
             self._cursor = 0
-            try:
+            with contextlib.suppress(Exception):
                 store.set_meta("public_cursor", "0")
-            except Exception:
-                pass
         # [013] Revalidation des options actuellement `usable` : le curseur
         # de découverte peut mettre 20 h à revenir dessus, alors que leur TTL
         # n'est que de 12 h. On les re-teste à chaque cycle, en plus du lot
@@ -733,13 +721,9 @@ class PublicEgressAdapter:
                 result.promoted += 1
                 source_id = str(candidate.get("source_id") or "")
                 if source_id and source_id != "revalidate":
-                    try:
+                    with contextlib.suppress(Exception):
                         store.record_source_promotion(source_id)
-                    except Exception:
-                        pass
-            elif applied.status == OptionStatus.QUOTA:
-                result.quarantined += 1
-            elif applied.status == OptionStatus.AUTH:
+            elif applied.status == OptionStatus.QUOTA or applied.status == OptionStatus.AUTH:
                 result.quarantined += 1
             else:
                 result.dead += 1

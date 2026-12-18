@@ -7,6 +7,7 @@ détection AUTH_FAILED, cooldown et gate auth.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 from vpn._runtime import get_runtime
 
@@ -42,52 +43,42 @@ class VpnAuthMixin:
         self._egress_dead_since = None
         self._watchdog_last_action = f"egress-parked:{cause}"
         self._error = f"egress parked: {cause}"
-        try:
+        with contextlib.suppress(Exception):
             self._set_status(VPNState.ERROR)
-        except Exception:
-            pass
         self._mark_pool_parked(cause, _park_s)
         logger.error("[vpn] s%s egress PARKED %.0fs — cause=%s", self._station, _park_s, cause)
 
     def _note_pool_health(self, ok: bool, cause: str | None = None) -> None:
         rt = get_runtime()
         shared_state = rt.shared_state
-        try:
+        with contextlib.suppress(Exception):
             _pool = getattr(shared_state, "free_ip_pool", None)
             if _pool is not None and hasattr(_pool, "note_station_probe"):
                 _pool.note_station_probe(self, bool(ok), cause=cause)
-        except Exception:
-            pass
 
     def _mark_pool_repairing(self, cause: str) -> None:
         rt = get_runtime()
         shared_state = rt.shared_state
-        try:
+        with contextlib.suppress(Exception):
             _pool = getattr(shared_state, "free_ip_pool", None)
             if _pool is not None and hasattr(_pool, "mark_station_repairing"):
                 _pool.mark_station_repairing(self, cause=cause)
-        except Exception:
-            pass
 
     def _mark_pool_parked(self, cause: str, seconds: float) -> None:
         rt = get_runtime()
         shared_state = rt.shared_state
-        try:
+        with contextlib.suppress(Exception):
             _pool = getattr(shared_state, "free_ip_pool", None)
             if _pool is not None and hasattr(_pool, "mark_station_parked"):
                 _pool.mark_station_parked(self, cause=cause, seconds=seconds)
-        except Exception:
-            pass
 
     def _mark_pool_repaired(self) -> None:
         rt = get_runtime()
         shared_state = rt.shared_state
-        try:
+        with contextlib.suppress(Exception):
             _pool = getattr(shared_state, "free_ip_pool", None)
             if _pool is not None and hasattr(_pool, "mark_station_repaired"):
                 _pool.mark_station_repaired(self)
-        except Exception:
-            pass
 
     def _record_last_good(self, now: float | None = None) -> None:
         """Mémorise le dernier egress réellement sain (pays/host/IP)."""
@@ -100,14 +91,10 @@ class VpnAuthMixin:
             self._last_good_host = str(host) if host else self._last_good_host
             self._last_good_ip = str(ip) if ip else self._last_good_ip
             self._last_good_at = ts
-        try:
+        with contextlib.suppress(Exception):
             self._repair_state.mark_last_good(country=country, host=host, ip=ip, now=ts)
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             self.save_state()
-        except Exception:
-            pass
 
     def _auth_transport(self) -> str:
         """Transport key used to scope the AUTH guard.
@@ -137,7 +124,7 @@ class VpnAuthMixin:
         rt = get_runtime()
         _STATION_AUTH_GUARD = rt._STATION_AUTH_GUARD
 
-        try:
+        with contextlib.suppress(Exception):
             policy = self._repair_policy
             pause = min(60.0, max(5.0, float(policy.auth_global_pause_s)))
             _STATION_AUTH_GUARD.window_s = max(
@@ -148,8 +135,6 @@ class VpnAuthMixin:
             )
             _STATION_AUTH_GUARD.pause_s = pause
             _STATION_AUTH_GUARD.max_pause_s = max(pause, min(60.0, pause * 2.0))
-        except Exception:
-            pass
 
     def _auth_global_pause_remaining(self) -> float:
         rt = get_runtime()
@@ -193,10 +178,8 @@ class VpnAuthMixin:
         self._watchdog_last_action = f"parked:{cause}"
         self._error = f"station parked: {cause}"
         self._mark_pool_parked(cause, float(self._repair_policy.park_s))
-        try:
+        with contextlib.suppress(Exception):
             self._set_status(VPNState.ERROR)
-        except Exception:
-            pass
         logger.error(
             "[vpn] s%s PARKED %.0fs — cause=%s (action requise)",
             self._station,
@@ -223,10 +206,8 @@ class VpnAuthMixin:
                 raise RuntimeError(
                     f"compose stop failed: {result.stderr.strip() or result.stdout.strip()}"
                 )
-            try:
+            with contextlib.suppress(Exception):
                 self._set_status(VPNState.DISCONNECTED)
-            except Exception:
-                pass
         finally:
             self._docker_op_end()
 
@@ -415,28 +396,20 @@ class VpnAuthMixin:
         self._auth_grace_until = 0.0
         self._repair_state.note_success(now)
         self._record_last_good(now)
-        try:
+        with contextlib.suppress(Exception):
             self._auth_fail_times.clear()
             self._auth_failed_window.clear()
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             _STATION_AUTH_GUARD.clear()
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             self._note_effective_ok()
             self._set_status(VPNState.CONNECTED)
-        except Exception:
-            pass
         self._mark_pool_repaired()
         self._note_pool_health(True, cause="auth-repaired")
         self._watchdog_last_action = "auth-repaired"
         logger.warning("[vpn] s%s auth repair SUCCESS — restored", self._station)
-        try:
+        with contextlib.suppress(Exception):
             self.save_state()
-        except Exception:
-            pass
 
     async def _check_auth_failed(self, started_at: str = "", text: str | None = None) -> bool:
         """Scan container logs for AUTH_FAILED (OpenVPN auth rejection).
@@ -511,7 +484,7 @@ class VpnAuthMixin:
             self._note_pool_health(False, cause="auth")
             # [P2] Garde auth globale : 2+ stations dans la fenêtre → une
             # seule probe autorisée, pause 5 min puis 15 min.
-            try:
+            with contextlib.suppress(Exception):
                 if _STATION_AUTH_GUARD.note_failure(
                     self._station, self._now_fn(), transport=self._auth_transport()
                 ):
@@ -525,8 +498,6 @@ class VpnAuthMixin:
                         self._auth_transport(),
                         self._station,
                     )
-            except Exception:
-                pass
             # [plan 18/08 §3c] auto-mode counter: sliding 30-min window of
             # LIVE rejections (threshold in config: auto_ov_fail_threshold).
             # Monotonic timestamps; pruned lazily by _auto_flip_decision.
@@ -534,10 +505,8 @@ class VpnAuthMixin:
             # [graceful-aurora LOT C] compteur glissant local + cooldown +
             # changement de serveur (best-effort, jamais de raise ici : un
             # scan de logs ne doit jamais casser son appelant).
-            try:
+            with contextlib.suppress(Exception):
                 self._note_live_auth(text)
-            except Exception:
-                pass
             return True
         return False
 
@@ -555,11 +524,9 @@ class VpnAuthMixin:
             if store is None:
                 return []
             kept = [t for t in store if now - t <= win]
-            try:
+            with contextlib.suppress(Exception):
                 store.clear()
                 store.extend(kept)
-            except Exception:
-                pass
             return kept
         except Exception:
             return []
@@ -598,10 +565,8 @@ class VpnAuthMixin:
         now = self._now_fn()
         store = getattr(self, "_auth_fail_times", None)
         if store is not None:
-            try:
+            with contextlib.suppress(Exception):
                 store.append(now)
-            except Exception:
-                pass
         recent = self._prune_auth_times()
         try:
             thr = int(getattr(self, "_ov_auth_station_threshold", 5))
@@ -627,20 +592,18 @@ class VpnAuthMixin:
         except Exception:
             burst = 0
         if burst >= 3:
-            try:
+            with contextlib.suppress(Exception):
                 base = float(getattr(self, "_ov_auth_backoff_s", 90.0))
                 cap = float(getattr(self, "_ov_auth_backoff_max_s", 600.0))
                 prev = float(getattr(self, "_auth_backoff_delay", 0.0) or 0.0)
                 self._auth_backoff_delay = min(cap, max(base, prev * 2.0 if prev else base))
-            except Exception:
-                pass
         # 3ᵉ AUTH consécutive sur le même host → changement de serveur.
         try:
             host = _extract_current_hostname(text)
         except Exception:
             host = None
         if host:
-            try:
+            with contextlib.suppress(Exception):
                 if host == getattr(self, "_auth_last_host", None):
                     self._auth_consec_count = int(getattr(self, "_auth_consec_count", 1)) + 1
                 else:
@@ -659,8 +622,6 @@ class VpnAuthMixin:
                         host,
                         ttl_min,
                     )
-            except Exception:
-                pass
 
     def _check_auth_cooldown_gate(self) -> None:
         """Lève AuthCoolingDownError si la station est en auth_cooling."""

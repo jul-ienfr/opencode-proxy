@@ -3,6 +3,7 @@ Rich terminal display: token usage table, log panel, keyboard input.
 """
 
 import collections
+import contextlib
 import logging
 import os
 import sys
@@ -105,10 +106,8 @@ def _utc_formatter(fmt: str, datefmt: str) -> logging.Formatter:
     corrélation proxy↔docker exige une conversion manuelle (source d'erreurs,
     cf. incident 07/09). ``converter = time.gmtime`` + suffixe ``Z``."""
     f = logging.Formatter(fmt, datefmt=datefmt)
-    try:
+    with contextlib.suppress(Exception):
         f.converter = time.gmtime  # type: ignore[assignment]
-    except Exception:
-        pass
     return f
 
 
@@ -126,7 +125,7 @@ def _rotate_debug_log():
     global _debug_file, _debug_file_path
     if _debug_file is None or _debug_file_path is None:
         return
-    try:
+    with contextlib.suppress(Exception):
         size = os.path.getsize(_debug_file_path)
         if size <= _DEBUG_MAX_SIZE:
             return
@@ -135,10 +134,8 @@ def _rotate_debug_log():
         # on Windows an open handle makes os.rename fail with WinError 32.
         # FileHandler re-opens baseFilename lazily on the next emit.
         for _fh in _extra_handlers:
-            try:
+            with contextlib.suppress(Exception):
                 _fh.close()
-            except Exception:
-                pass
         keep = max(1, int(_DEBUG_ROTATE_KEEP))
         oldest = f"{_debug_file_path}.{keep}"
         if os.path.exists(oldest):
@@ -150,11 +147,9 @@ def _rotate_debug_log():
             if os.path.exists(src):
                 os.rename(src, f"{_debug_file_path}.{i + 1}")
         os.rename(_debug_file_path, _debug_file_path + ".1")
-        _debug_file = open(_debug_file_path, "a", encoding="utf-8")
+        _debug_file = open(_debug_file_path, "a", encoding="utf-8")  # noqa: SIM115
         global _debug_write_counter
         _debug_write_counter = 0
-    except Exception:
-        pass
 
 
 def set_debug_log_file(path: str):
@@ -162,7 +157,7 @@ def set_debug_log_file(path: str):
     global _debug_file, _debug_file_path, _debug_write_counter
     _debug_file_path = path
     try:
-        _debug_file = open(path, "a", encoding="utf-8")
+        _debug_file = open(path, "a", encoding="utf-8")  # noqa: SIM115
         _debug_write_counter = 0
         _rotate_debug_log()  # Rotate if needed at startup
     except Exception:
@@ -193,11 +188,9 @@ def attach_module_logger(name: str, level: int = logging.INFO):
     except Exception:
         _target = None
     for _h in list(logger.handlers):
-        try:
+        with contextlib.suppress(Exception):
             if _target is not None and os.path.abspath(getattr(_h, "baseFilename", "") or "") == _target:
                 return _h
-        except Exception:
-            pass
     fh = logging.FileHandler(_debug_file_path, encoding="utf-8")
     # Same bracketed-timestamp style as debug()/log() writes to debug.log,
     # e.g. "[2026-08-17 18:54:50Z] [vpn_manager] [vpn-watchdog] ...". Keeping
@@ -244,7 +237,7 @@ def debug(msg: str):
     log(f"[DEBUG] {msg}")
     # Write to debug.log file (buffered: flush every N writes to reduce syscall overhead)
     if _debug_file is not None:
-        try:
+        with contextlib.suppress(Exception):
             global _debug_write_counter
             with _debug_lock:
                 _rotate_debug_log()  # Auto-rotate if file is too large
@@ -254,8 +247,6 @@ def debug(msg: str):
                 if _debug_write_counter >= _DEBUG_FLUSH_INTERVAL:
                     _debug_file.flush()
                     _debug_write_counter = 0
-        except Exception:
-            pass
 
 
 def debug_kv(msg: str, req_id: str | None = None, **kv):
@@ -265,7 +256,7 @@ def debug_kv(msg: str, req_id: str | None = None, **kv):
     f-strings ; le nouveau code corrélé passe ``req_id=`` en premier pour
     ``grep req_id=… debug.log*``.
     """
-    try:
+    with contextlib.suppress(Exception):
         parts = [str(msg)]
         if req_id:
             parts.append(f"req_id={req_id}")
@@ -275,8 +266,6 @@ def debug_kv(msg: str, req_id: str | None = None, **kv):
             except Exception:
                 parts.append(f"{k}=?")
         debug(" ".join(parts))
-    except Exception:
-        pass
 
 
 def _logger_writes_debug_file(logger_name: str) -> bool:
@@ -287,14 +276,12 @@ def _logger_writes_debug_file(logger_name: str) -> bool:
     debug.log (I/O ×2, rétention ÷2, hot-reload opencode.py:12733+)."""
     if not _debug_file_path:
         return False
-    try:
+    with contextlib.suppress(Exception):
         target = os.path.abspath(_debug_file_path)
         for h in logging.getLogger(logger_name).handlers:
             base = getattr(h, "baseFilename", None)
             if base and os.path.abspath(base) == target:
                 return True
-    except Exception:
-        pass
     return False
 
 
@@ -317,7 +304,7 @@ class RichLogHandler(logging.Handler):
             and record.levelno <= logging.DEBUG
             and not _logger_writes_debug_file(record.name)
         ):
-            try:
+            with contextlib.suppress(Exception):
                 global _debug_write_counter
                 with _debug_lock:
                     _rotate_debug_log()  # Auto-rotate if file is too large
@@ -327,8 +314,6 @@ class RichLogHandler(logging.Handler):
                     if _debug_write_counter >= _DEBUG_FLUSH_INTERVAL:
                         _debug_file.flush()
                         _debug_write_counter = 0
-            except Exception:
-                pass
 
 
 def build_display(routes, token_usage, token_lock):
@@ -427,7 +412,7 @@ def start_input_thread():
 
             while not _stop_event.is_set():
                 if msvcrt.kbhit():
-                    try:
+                    with contextlib.suppress(Exception):
                         ch = msvcrt.getch()
                         if ch in (b"\xe0", b"\x00"):
                             ch2 = msvcrt.getch()
@@ -455,8 +440,6 @@ def start_input_thread():
                             _log_scroll = max(0, len(log_lines) - LOG_VISIBLE)
                         elif ch == "g":
                             _log_scroll = 0
-                    except Exception:
-                        pass
                 else:
                     time.sleep(0.05)
         else:

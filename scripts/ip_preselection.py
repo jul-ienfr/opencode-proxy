@@ -14,6 +14,7 @@ Usage :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sqlite3
 import statistics
@@ -55,14 +56,12 @@ def _get_json(url: str, timeout: int = 20, attempts: int = 3):
 
 
 def _countries() -> list[str]:
-    try:
+    with contextlib.suppress(Exception):
         cfg = yaml.safe_load(CONFIG.read_text(encoding="utf-8")) or {}
         raw = str((cfg.get("ip_rotation") or {}).get("server_countries") or "")
         out = [c.strip() for c in raw.split(",") if c.strip()]
         if out:
             return out
-    except Exception:
-        pass
     return ["Germany", "Netherlands", "France", "Sweden", "Switzerland"]
 
 

@@ -8,6 +8,8 @@ depuis leurs sous-modules pour l'ancien chemin ``free.engine.*``.
 
 from __future__ import annotations
 
+import contextlib
+
 # ruff: noqa: F821, F841  # noms de la façade injectés par le proxy runtime
 from free._engine_runtime import get_runtime
 from free.engine_stream import _open_free_stream as _open_free_stream
@@ -127,19 +129,15 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
     non-stream mesuré en réel le 14/09/2026 (A27). Les 14 sites de dépouillement
     utilisent donc ``_`` pour ce créneau.
     """
-    try:
+    with contextlib.suppress(Exception):
         _mark_requested_model(model_id)
-    except Exception:
-        pass
     # [audit 2026-10-30] summary_paid_bypass (opt-in): a detected client
     # compaction request skips the free leg entirely so strict_free cannot
     # refuse it; the caller falls back to paid as configured.
-    try:
+    with contextlib.suppress(Exception):
         if _summary_paid_bypass_enabled(body):
             _debug(f"  [compaction] summary_paid_bypass → paid leg for {model_id!r}")
             return None
-    except Exception:
-        pass
 
     # [Compaction summary-lean] Sur trafic compactage détecté uniquement :
     # sorties d'outils tronquées (l'amont free digère mal les résumés de
@@ -159,18 +157,16 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                 _mc = get_server_compaction("summary_lean_max_chars", 2000)
             except Exception:
                 _mc = 2000
-            try:
+            with contextlib.suppress(Exception):
                 from app.compaction.lean import lean_summary_body as _lean_fn
 
                 body, _cut = _lean_fn(body, max_chars=_mc)
                 if _cut:
                     _debug(f"  [compaction] summary-lean: {_cut} chars d'outputs d'outils tronqués")
-            except Exception:
-                pass
             # [Compaction official-cap] même gate : sortie plafonnée comme
             # l'officiel (min(outputLimit,4096)) — borne les générations
             # runaway qui font thrasher les clients en attente.
-            try:
+            with contextlib.suppress(Exception):
                 from app.compaction.summarizer import cap_summary_max_tokens as _cap_fn
                 from app.compaction.summarizer import should_clamp_summary as _should_cap_fn
 
@@ -182,16 +178,12 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                     body, _capped = _cap_fn(body, _cc)
                     if _capped:
                         _debug("  [compaction] summary max_tokens clampé (cap officiel)")
-            except Exception:
-                pass
 
     free_model = _resolve_free_model(model_id)
     if not free_model:
         return None  # No free equivalent, proceed with paid
-    try:
+    with contextlib.suppress(Exception):
         _current_free_attempted.set(True)
-    except Exception:
-        pass
 
     # [strict_free 2026-10-24 no-block] Si TOUTE la chaîne (primaire +
     # candidats même endpoint) est trial-morte sur toutes les stations :
@@ -239,10 +231,8 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                         f"  [free] req_id={req_id} toujours épuisé après attente — "
                         f"refus honnête, Retry-After={_ra or '?'}s"
                     )
-                    try:
+                    with contextlib.suppress(Exception):
                         _fallback_ctx_push(req_id, free_model, 429)
-                    except Exception:
-                        pass
                     raise FreeQuotaExhausted(
                         _free_bucket_retry_after(free_model, _ra),
                         status=429,
@@ -250,7 +240,7 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                     )
     except FreeQuotaExhausted:
         raise
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 
     free_endpoint = _cfg_settings._free_endpoint_for(free_model)
@@ -285,10 +275,8 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
     _debug(f"  [free] req_id={req_id} trying free model {free_model!r} instead of {model_id!r}")
     # [PLAN-corrections-429 G4] branche le hook pool→opencode avec le modèle
     # courant en closure (la pool appelle cb(station) sans connaître le modèle).
-    try:
+    with contextlib.suppress(Exception):
         _register_failover_exhausted_cb(lambda: free_model)
-    except Exception:
-        pass
 
     if _free_proxy_mode() == "direct":
         # Mode direct : aucune station ne porte la requête. Sortir sur l'IP
@@ -367,15 +355,13 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
             "instance": _fi_snap,
         }
     )
-    try:
+    with contextlib.suppress(Exception):
         if _fi_snap:
             _debug(
                 f"  [free-identity] ip={free_ip} wire={_fi_snap.get('version')}/{_fi_snap.get('client')} "
                 f"carrier={free_profile.get('impersonate')} proj={str(_fi_snap.get('project'))[:12]}... "
                 f"ses={str(_fi_snap.get('ses'))[:12]}..."
             )
-    except Exception:
-        pass
     # Session par conversation quand le corps porte un chaînage (parité request.ts),
     # scopée à l'IP d'egress (vault).
     free_headers = _official_free_headers(free_endpoint or "", _body_conversation_key(body), free_ip or None)
@@ -549,15 +535,13 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                             free_ip = winner.current_ip
                         elif winner and getattr(winner, "pid", None):
                             free_ip = winner.pid
-                        try:
+                        with contextlib.suppress(Exception):
                             if winner is not None and getattr(
                                 _free_ip_pool, "socks5_mode", False
                             ):
                                 _free_ip_pool.pin_socks5_conversation(
                                     _free_affinity_key(free_body), winner
                                 )
-                        except Exception:
-                            pass
                         # set headers for outer shared handling (resp_headers stays None for hedge)
                         _hedge_done = True
                         _debug(
@@ -840,7 +824,7 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                     resp = None
                     # [reliability P0] 429 sur plusieurs IP = limite modèle
                     # globale : arrêter d'essayer les stations restantes.
-                    try:
+                    with contextlib.suppress(Exception):
                         if (
                             _free_ip_pool is not None
                             and hasattr(_free_ip_pool, "model_global_remaining")
@@ -848,14 +832,10 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                             and not _cross_provider
                         ):
                             break
-                    except Exception:
-                        pass
-                    try:
+                    with contextlib.suppress(Exception):
                         _dly = _free_retry_delay_seconds(_free_used)
                         if _dly > 0:
                             await asyncio.sleep(_dly)
-                    except Exception:
-                        pass
                     continue
                 # V4 100% : 403/400 DataPolicyError → retry station fraîche sans pause_key (body déjà corrigé)
                 if _is_retriable_datapolicy(resp) and _free_used < free_max:
@@ -908,12 +888,10 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                     _last_body = _b400
                     _last_tunnel_exc = None
                     resp = None
-                    try:
+                    with contextlib.suppress(Exception):
                         _dly = _free_retry_delay_seconds(_free_used)
                         if _dly > 0:
                             await asyncio.sleep(_dly)
-                    except Exception:
-                        pass
                     continue
                 # [PLAN_CORRECTION_FAUX_429 Lot B1] 5xx transitoire (502/503/504…)
                 # → retry station fraîche tant que le budget dure (miroir du
@@ -948,12 +926,10 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                     _last_body = _b5
                     _last_tunnel_exc = None
                     resp = None
-                    try:
+                    with contextlib.suppress(Exception):
                         _dly = _free_retry_delay_seconds(_free_used)
                         if _dly > 0:
                             await asyncio.sleep(_dly)
-                    except Exception:
-                        pass
                     continue
                 break  # 200, final-429 or other status → shared handling below
             except _EmptyAfterToolDropError:
@@ -988,12 +964,10 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                         f"  FREE via station {attempt._station} tunnel FAILED ({e}) → "
                         f"retry station fraîche (essai {_free_used + 1}/{free_max})"
                     )
-                    try:
+                    with contextlib.suppress(Exception):
                         _dly = _free_retry_delay_seconds(_free_used)
                         if _dly > 0:
                             await asyncio.sleep(_dly)
-                    except Exception:
-                        pass
                     continue
                 # station-first budget spent, or direct mode → legacy fallback
                 # (reachable in direct proxy_mode only)
@@ -1039,7 +1013,7 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                     )
                     # [docker-autostart 2026-10-07] daemon down connu →
                     # message actionnable au lieu du curl brut.
-                    try:
+                    with contextlib.suppress(Exception):
                         from vpn.manager import docker_daemon_status as _dd_status
 
                         if _dd_status().get("reachable") is False:
@@ -1047,12 +1021,8 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                                 "Docker daemon unreachable (Docker Desktop arrêté ?) — "
                                 "relance automatique en cours, réessayez dans ~1 min"
                             )
-                    except Exception:
-                        pass
-                    try:
+                    with contextlib.suppress(Exception):
                         _fallback_ctx_push(req_id, free_model, 503)
-                    except Exception:
-                        pass
                     raise FreeRefusal(status=503, body=_tun_msg, retry_after="")
                 return None
             # [PC-16] fail-closed optionnel : jamais de sortie hors tunnel.
@@ -1194,13 +1164,11 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
 
     tokens_in = tokens_out = 0
     if resp.status_code == 200:
-        try:
+        with contextlib.suppress(Exception):
             data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
             usage = data.get("usage", {})
             tokens_in = usage.get("prompt_tokens", 0) or usage.get("input_tokens", 0)
             tokens_out = usage.get("completion_tokens", 0) or usage.get("output_tokens", 0)
-        except Exception:
-            pass
 
     _log_free_model_usage(
         model_id,
@@ -1239,7 +1207,7 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
             )
             # [v10 §12.1.3] alerte proactive SSE : une lente avant le seuil
             if _dec.get("action") == "warn":
-                try:
+                with contextlib.suppress(Exception):
                     from dashboard.events import get_event_manager as _gem
 
                     _gem().publish(
@@ -1252,8 +1220,6 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
                             "consecutive_slow": 1,
                         },
                     )
-                except Exception:
-                    pass
             if _dec.get("action") in ("soft", "hard"):
                 for _sup in getattr(_ss_lat, "station_supervisors", None) or []:
                     if _sup.station == _sid:
@@ -1340,11 +1306,9 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
     except Exception:
         _dbg_body, _dbg_resp = "", ""
     # [LOT0-400] wire complet du 400 non-stream (dump disque + structure log).
-    try:
+    with contextlib.suppress(Exception):
         if resp.status_code == 400 and "free_body" in locals():
             _persist_free_400_wire(req_id, free_model, "free-nonstream", free_body, 400)
-    except Exception:
-        pass
     # [GUI strict_free] Activer les modèles gratuits = ON + mode épuisement
     # strict/refuser → TOUT échec free non-429 refuse, ZÉRO jambe paid, même
     # avec des clés payantes valides. Seul le fallback-payant autorise paid.
@@ -1372,14 +1336,10 @@ async def _try_free_model_first(body, headers, protocol, model_id, forced_pool=N
             f"paid "
             f"leg)"
         )
-        try:
+        with contextlib.suppress(Exception):
             _fallback_ctx_push(req_id, free_model, resp.status_code)
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             _log_fallback(req_id, "free→refuse", free_model, resp.status_code, model_id)
-        except Exception:
-            pass
         _set_free_cooldown(free_model, 60, station)
         raise FreeRefusal(status=resp.status_code, body=_ref_body, retry_after=_ref_ra)
     _debug(

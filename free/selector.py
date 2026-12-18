@@ -11,6 +11,7 @@ passe les stations déjà filtrées par `_station_usable`.
 
 from __future__ import annotations
 
+import contextlib
 import random
 import time
 from collections.abc import Callable
@@ -37,15 +38,13 @@ class StationSelector:
         return bool(self.cfg.enabled)
 
     def _stats(self, station: Any) -> tuple[int, int, float | None, float | None]:
-        try:
+        with contextlib.suppress(Exception):
             if self._stats_provider is not None:
                 return self._stats_provider(station)
             per = getattr(station, "_quality_stats", None)
             if callable(per):
                 used, limit, load = per()
                 return int(used), int(limit), load, None
-        except Exception:
-            pass
         try:
             used = int(getattr(station, "_requests_this_ip", 0) or 0)
         except Exception:
@@ -145,18 +144,16 @@ class StationSelector:
         # [P1 29/10] Si des stations n'ont AUCUN échantillon tok/s, les tirer
         # au hasard parmi elles (pas seulement ranked[1]) : sinon elles
         # restent froides à vie et le fallback est inconnu.
-        try:
+        with contextlib.suppress(Exception):
             if len(ranked) > 1 and (self._rng() * 100.0) < self.cfg.exploration_pct:
                 _now = time.monotonic()
                 _cold = [st for st in ranked[1:] if self._is_cold(st, _now)]
                 _pool = _cold or ranked[1:]
                 return _pool[min(len(_pool) - 1, int(self._rng() * len(_pool)))]
-        except Exception:
-            pass
         # Si les deux meilleurs sont dans le bruit, choisir la moins chargée
         # pour conserver la répartition de quota.
         if len(ranked) >= 2:
-            try:
+            with contextlib.suppress(Exception):
                 s0 = self.score(ranked[0])
                 s1 = self.score(ranked[1])
                 if abs(s0 - s1) < 0.03:
@@ -168,8 +165,6 @@ class StationSelector:
                             return 0
 
                     return min((ranked[0], ranked[1]), key=_used)
-            except Exception:
-                pass
         return ranked[0]
 
     def should_rotate(self, station: Any) -> bool:
@@ -182,10 +177,8 @@ class StationSelector:
         except Exception:
             return False
         if not below:
-            try:
+            with contextlib.suppress(Exception):
                 station._quality_low_count = 0
-            except Exception:
-                pass
             return False
         try:
             n = int(getattr(station, "_quality_low_count", 0) or 0) + 1

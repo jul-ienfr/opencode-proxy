@@ -8,6 +8,7 @@ NordVPN AUTH rate safe while stations search in parallel.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import time
 from collections.abc import Callable, Iterable
@@ -42,7 +43,7 @@ class CatalogClaims:
         self._conn.execute("PRAGMA busy_timeout=30000")
         self._conn.executescript(CLAIMS_SCHEMA)
         self._conn.commit()
-        try:
+        with contextlib.suppress(Exception):
             cols = {
                 str(row[1])
                 for row in self._conn.execute("PRAGMA table_info(claims)")
@@ -53,14 +54,10 @@ class CatalogClaims:
                         "ALTER TABLE claims ADD COLUMN fail_count "
                         "INTEGER NOT NULL DEFAULT 0"
                     )
-        except Exception:
-            pass
 
     def close(self) -> None:
-        try:
+        with contextlib.suppress(Exception):
             self._conn.close()
-        except Exception:
-            pass
 
     def seed(self, candidates: Iterable[dict], *, prune: bool = False) -> int:
         rows = []
@@ -252,7 +249,7 @@ class CatalogClaims:
                   q.load ASC,
                   q.hostname ASC
                 LIMIT 1
-                """,
+                """,  # noqa: S608
                 (ts, ts, *ip_params, *ip_params, ts, ts, ts, ts),
             ).fetchone()
         except sqlite3.OperationalError:
@@ -304,19 +301,17 @@ class CatalogClaims:
               COALESCE(cl.fail_count, 0),
               c.hostname
             LIMIT 1
-            """,
+            """,  # noqa: S608
             (ts, ts, ts, ts, *ip_params),
         ).fetchone()
         return (str(row[0]), str(row[1])) if row is not None else None
 
     def _mark_qualification_claimed(self, hostname: str, ts: float) -> None:
-        try:
+        with contextlib.suppress(sqlite3.OperationalError):
             self._conn.execute(
                 "UPDATE qualification_candidates SET status='claimed', updated_at=? WHERE hostname=?",
                 (ts, str(hostname)),
             )
-        except sqlite3.OperationalError:
-            pass
 
     def renew(
         self,

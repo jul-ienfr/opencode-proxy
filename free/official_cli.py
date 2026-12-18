@@ -70,10 +70,7 @@ def run(prompt: str, model: str, proxy_port: int, *, timeout_s: float = 120.0,
     if binary is None:
         return 127, "official-cli: binaire introuvable"
     if home is None:
-        if station is not None:
-            candidate = ROOT / "logs" / f"oc-cli-s{int(station)}"
-        else:
-            candidate = ROOT / "logs" / "oc-cli-home"
+        candidate = ROOT / "logs" / f"oc-cli-s{int(station)}" if station is not None else ROOT / "logs" / "oc-cli-home"
         home = candidate if candidate.is_dir() else ROOT / "logs" / "oc-cli-home"
     home = Path(home)
     home.mkdir(parents=True, exist_ok=True)

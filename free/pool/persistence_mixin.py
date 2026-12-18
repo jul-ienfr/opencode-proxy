@@ -28,7 +28,7 @@ class PoolPersistenceMixin:
         for st in list(getattr(self, "_stations", []) or []):
             try:
                 sid = int(getattr(st, "_station", 0) or 0)
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
             if sid > 0:
                 sids.add(sid)
@@ -65,7 +65,7 @@ class PoolPersistenceMixin:
                         "bad_remaining": max(0.0, rem),
                         "bad_cause": per.get("bad_cause"),
                     }
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
             health_raw = self._station_health.export_state() if hasattr(self, "_station_health") else {}
             health = (
@@ -126,7 +126,7 @@ class PoolPersistenceMixin:
                             st.get("bad_remaining"),
                             st.get("bad_cause"),
                         )
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
             if hasattr(self, "_station_health"):
                 health_raw = raw.get("health")

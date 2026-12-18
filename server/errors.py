@@ -21,6 +21,7 @@ nouveaux imports est ``server.errors``.
 
 from __future__ import annotations
 
+import contextlib
 import email.utils
 
 from fastapi.responses import JSONResponse
@@ -148,10 +149,8 @@ def free_refusal_response(
     _fb_body = getattr(exc, "body", "") or ""
     if status == 429 and is_free_quota_failure(status, _fb_body):
         if on_429 is not None:
-            try:
+            with contextlib.suppress(Exception):
                 on_429(reason)
-            except Exception:
-                pass
         if _ra_out:
             _msg = f"Free quota exhausted on all VPN stations. Retry after {_ra_out}s."
         else:

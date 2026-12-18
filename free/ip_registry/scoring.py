@@ -80,10 +80,7 @@ def score_record(
         latency_score = 1.0 - min(1.0, max(0.0, record.latency_ms) / w.latency_budget_ms)
 
     age_h = _age_hours(record.last_tested_at or record.last_ok_at, now)
-    if age_h is None or w.freshness_ttl_h <= 0:
-        freshness = 0.5
-    else:
-        freshness = math.exp(-age_h / w.freshness_ttl_h)
+    freshness = 0.5 if age_h is None or w.freshness_ttl_h <= 0 else math.exp(-age_h / w.freshness_ttl_h)
 
     raw = 100.0 * (
         w.availability * availability

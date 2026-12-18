@@ -5,6 +5,8 @@ Chemin de l'état, sauvegarde synchrone/asynchrone/débouncée et restauration l
 
 from __future__ import annotations
 
+import contextlib
+
 from vpn._runtime import get_runtime
 
 
@@ -100,11 +102,9 @@ class VpnStateMixin:
         rt = get_runtime()
         asyncio = rt.asyncio
         time = rt.time
-        try:
+        with contextlib.suppress(Exception):
             await asyncio.to_thread(self._save_state_sync)
             self._save_state_last = time.monotonic()
-        except Exception:
-            pass
 
     async def _save_state_debounced(self, delay: float):
         rt = get_runtime()

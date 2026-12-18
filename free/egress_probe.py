@@ -81,7 +81,7 @@ def _curl_cli(proxy: str, ipv6: bool, timeout_s: float) -> str | None:
     cmd.extend(["--socks5-hostname", proxy])
     cmd.append(url)
     try:
-        proc = subprocess.run(
+        proc = subprocess.run(  # noqa: S603
             cmd,
             capture_output=True,
             text=True,

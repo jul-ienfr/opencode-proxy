@@ -203,7 +203,7 @@ class RegistryRepository:
         written = 0
         for kind, key in (("ip", "ip"), ("host", "hostname")):
             rows = self._conn.execute(
-                f"SELECT {key} AS key, transport, "
+                f"SELECT {key} AS key, transport, "  # noqa: S608
                 "SUM(CASE WHEN status=200 THEN 1 ELSE 0 END) ok, "
                 "COUNT(*) n, "
                 "AVG(CASE WHEN status=200 THEN latency_ms END) lat, "

@@ -23,6 +23,7 @@ Notes :
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import random
@@ -127,8 +128,8 @@ def fetch_upstream_models(
                 )
         url = models_endpoint_for(api_base_openai)
         # --max-time 3s + connect 2s : échec rapide si upstream lent
-        result = subprocess.run(
-            ["curl", "-s", "--max-time", str(int(timeout)), "--connect-timeout", "2", url],
+        result = subprocess.run(  # noqa: S603
+            ["curl", "-s", "--max-time", str(int(timeout)), "--connect-timeout", "2", url],  # noqa: S607
             capture_output=True,
             text=True,
             timeout=timeout + 2,
@@ -156,10 +157,8 @@ def fetch_upstream_models(
             # [P4 correctesse] les modèles découverts doivent être visibles
             # immédiatement : sans clear du LRU, get_model_config sert encore
             # les défauts OpenAI stale pour un id absent au moment du 1er appel.
-            try:
+            with contextlib.suppress(Exception):
                 cache_clear_fn()
-            except Exception:
-                pass
         log.info("[config] upstream models: fetched %d, added %d new", len(data_models), added)
         return added
     except Exception as e:
@@ -190,7 +189,7 @@ def start_background_fetch(
 
     # Lancement non-bloquant en arrière-plan (daemon thread) — ne retarde pas l'import
     def _background():
-        try:
+        with contextlib.suppress(Exception):
             time.sleep(0.5)
             fetch_upstream_models(
                 models,
@@ -202,8 +201,6 @@ def start_background_fetch(
                 log=log,
                 purged_ids_fn=purged_ids_fn,
             )
-        except Exception:
-            pass
 
     try:
         _t = threading.Thread(target=_background, daemon=True, name="upstream-models-fetch")
@@ -235,22 +232,18 @@ def is_free_model(m: dict) -> bool:
         return False
     pricing = m.get("pricing")
     if isinstance(pricing, dict):
-        try:
+        with contextlib.suppress(Exception):
             inp = pricing.get("input", None)
             out = pricing.get("output", None)
             if inp is not None and out is not None and float(inp) == 0 and float(out) == 0:
                 return True
-        except Exception:
-            pass
     for k in ("is_free", "free"):
         if m.get(k) is True:
             return True
     caps = m.get("capabilities")
     if isinstance(caps, dict) and caps.get("free") is True:
         return True
-    if mid.endswith("-free"):
-        return True
-    return False
+    return bool(mid.endswith("-free"))
 
 
 # Alias historique (config.settings._is_free_model — ré-export hôte conservé).
@@ -337,7 +330,7 @@ def fetch_models_index_sync(
             except ImportError:
                 import urllib.request as _urlreq
 
-                req = _urlreq.Request(url, headers={"User-Agent": "opencode-proxy/live-models"})
+                req = _urlreq.Request(url, headers={"User-Agent": "opencode-proxy/live-models"})  # noqa: S310
                 with _urlreq.urlopen(req, timeout=timeout) as resp:  # noqa: S310
                     data = json.loads(resp.read().decode("utf-8"))
             ids = model_ids_from_payload(data)
@@ -377,8 +370,8 @@ def fetch_free_models_sync(
                     # Fallback to curl subprocess (Windows may lack curl but try)
                     import json as _json
 
-                    r = subprocess.run(
-                        ["curl", "-s", "--max-time", str(int(timeout)), url],
+                    r = subprocess.run(  # noqa: S603
+                        ["curl", "-s", "--max-time", str(int(timeout)), url],  # noqa: S607
                         capture_output=True,
                         text=True,
                         timeout=timeout + 5,
@@ -432,7 +425,7 @@ def fetch_free_models_sync(
                     if not success:
                         log.debug("[free-discovery] fetch failed %s attempt %d: %s", url, attempt + 1, e)
                     break
-                delay = (1.5**attempt) + random.uniform(-0.1, 0.1)
+                delay = (1.5**attempt) + random.uniform(-0.1, 0.1)  # noqa: S311
                 # jitter ±10% already via random; clamp min 0
                 if delay < 0:
                     delay = 0
@@ -640,16 +633,12 @@ def apply_discovered_free_models(
             added,
             source,
         )
-        try:
+        with contextlib.suppress(Exception):
             cache_clear_fn()
-        except Exception:
-            pass
     finally:
         if lock is not None:
-            try:
+            with contextlib.suppress(RuntimeError):
                 lock.release()
-            except RuntimeError:
-                pass
     return added, new_pool
 
 
@@ -768,10 +757,8 @@ def probe_cfg(raw: Any) -> dict:
             xs = default
         out: set = set()
         for x in xs:
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 out.add(int(x))
-            except (TypeError, ValueError):
-                pass
         return out
 
     markers_raw = raw.get("dead_markers")
@@ -996,7 +983,7 @@ def probe_free_models(
     else:
         with ThreadPoolExecutor(max_workers=min(conc, len(to_probe))) as ex:
             for m, r in ex.map(_one, to_probe):
-                results[m] = r
+                results[m] = r  # noqa: PERF403
     control_row = results.get(control_id) if control_id else None
     _statuses = [r.get("status") for r in results.values() if isinstance(r, dict) and r.get("status") is not None]
     _all_429 = bool(_statuses) and all(int(s) == 429 for s in _statuses)

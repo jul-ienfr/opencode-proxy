@@ -23,6 +23,8 @@ valoir exactement une des valeurs observees.
 
 from __future__ import annotations
 
+import contextlib
+
 __all__ = ["DEFAULT_TARGETS", "MIN_SAMPLES", "evaluate", "series_from_health"]
 
 #: Cibles du plan (V6.3.4) : p50 < 4 s, p95 < 12 s sur prompt court.
@@ -48,7 +50,7 @@ def _as_series(entries) -> list[dict]:
                 p50 = float(value[1])
                 p95 = float(value[2])
             rows.append({"key": str(key), "n": n, "p50_ms": p50, "p95_ms": p95})
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     return rows
 
@@ -66,13 +68,11 @@ def evaluate(entries, targets: dict | None = None, targets_by_model: dict | None
     Un modèle absent de la table retombe sur ``targets``.
     """
     tgt = dict(DEFAULT_TARGETS)
-    try:
+    with contextlib.suppress(Exception):
         if isinstance(targets, dict):
             for name in ("p50_ms", "p95_ms"):
                 if name in targets:
                     tgt[name] = float(targets[name])
-    except Exception:
-        pass
 
     per_model: dict[str, dict] = {}
     try:
@@ -134,11 +134,9 @@ def evaluate(entries, targets: dict | None = None, targets_by_model: dict | None
 def series_from_health(payload: dict) -> dict:
     """Extrait les séries ``leg_ms:*`` d'un payload `/health` (pur)."""
     out = {}
-    try:
+    with contextlib.suppress(Exception):
         source = (payload or {}).get("latency_by_leg") or {}
         for key, value in source.items():
             if str(key).startswith("leg_ms:"):
-                out[key] = value
-    except Exception:
-        pass
+                out[key] = value  # noqa: PERF403
     return out

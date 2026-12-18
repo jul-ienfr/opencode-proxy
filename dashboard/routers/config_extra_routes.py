@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from typing import Any
 
@@ -103,23 +104,19 @@ def register_config_extra_routes(
             else:
                 debug(f"  [config] web_search invalid target_model {target_model!r}")
         if "max_results" in body:
-            try:
+            with contextlib.suppress(Exception):
                 yaml_set(
                     "web_search",
                     "max_results",
                     max(1, min(10, int(body["max_results"]))),
                 )
-            except Exception:
-                pass
         if "timeout" in body:
-            try:
+            with contextlib.suppress(Exception):
                 yaml_set(
                     "web_search",
                     "timeout",
                     max(5, min(30, int(body["timeout"]))),
                 )
-            except Exception:
-                pass
         if "enabled" in body:
             yaml_set("web_search", "enabled", _to_bool(body["enabled"]))
         if "via_vpn" in body:
@@ -154,41 +151,33 @@ def register_config_extra_routes(
                 if target_model is None or target_model in models:
                     yaml_set("web_fetch", "target_model", target_model)
             if "max_bytes" in web_fetch:
-                try:
+                with contextlib.suppress(Exception):
                     yaml_set(
                         "web_fetch",
                         "max_bytes",
                         max(2000, min(50000, int(web_fetch["max_bytes"]))),
                     )
-                except Exception:
-                    pass
             if "web_fetch_max_bytes" in body:
-                try:
+                with contextlib.suppress(Exception):
                     yaml_set(
                         "web_fetch",
                         "max_bytes",
                         max(2000, min(50000, int(body["web_fetch_max_bytes"]))),
                     )
-                except Exception:
-                    pass
             if "timeout" in web_fetch and web_fetch is not body:
-                try:
+                with contextlib.suppress(Exception):
                     yaml_set(
                         "web_fetch",
                         "timeout",
                         max(5, min(30, int(web_fetch["timeout"]))),
                     )
-                except Exception:
-                    pass
             if "web_fetch_timeout" in body:
-                try:
+                with contextlib.suppress(Exception):
                     yaml_set(
                         "web_fetch",
                         "timeout",
                         max(5, min(30, int(body["web_fetch_timeout"]))),
                     )
-                except Exception:
-                    pass
             if "enabled" in web_fetch and web_fetch is not body:
                 yaml_set(
                     "web_fetch",
@@ -260,23 +249,19 @@ def register_config_extra_routes(
         ):
             yaml_set("web_fetch", "target_model", body["target_model"])
         if "max_bytes" in body:
-            try:
+            with contextlib.suppress(Exception):
                 yaml_set(
                     "web_fetch",
                     "max_bytes",
                     max(2000, min(50000, int(body["max_bytes"]))),
                 )
-            except Exception:
-                pass
         if "timeout" in body:
-            try:
+            with contextlib.suppress(Exception):
                 yaml_set(
                     "web_fetch",
                     "timeout",
                     max(5, min(30, int(body["timeout"]))),
                 )
-            except Exception:
-                pass
         if "enabled" in body:
             yaml_set("web_fetch", "enabled", _to_bool(body["enabled"]))
         if "via_vpn" in body:
@@ -333,10 +318,8 @@ def register_config_extra_routes(
         if "routing" in body:
             save_env({"API_KEY_ROUTING": body["routing"]})
             if set_api_key_routing is not None:
-                try:
+                with contextlib.suppress(Exception):
                     set_api_key_routing(str(body["routing"]))
-                except Exception:
-                    pass
         return {"status": "ok", "message": "API keys saved."}
 
 

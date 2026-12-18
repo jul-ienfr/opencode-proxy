@@ -101,7 +101,7 @@ def fake_root_for(ip: str) -> str:
 def _tmp_root_for(ip: str) -> str:
     """Dossier temporaire factice, dérivé de l'IP (jamais le vrai ``%TEMP%``)."""
     digest = hashlib.sha256(f"free-tmp|{ip or 'direct'}".encode()).hexdigest()
-    return f"{ENV_PREFIX}{digest[:12]}/tmp/opencode"
+    return f"{ENV_PREFIX}{digest[:12]}/tmp/opencode"  # noqa: S108
 
 
 def date_for(ip: str, now: datetime | None = None) -> str:
@@ -111,10 +111,7 @@ def date_for(ip: str, now: datetime | None = None) -> str:
     ``free.station_identity``) : ``Sat Nov 28 2026``.
     """
     base = now or datetime.now(UTC)
-    if base.tzinfo is None:
-        base = base.replace(tzinfo=UTC)
-    else:
-        base = base.astimezone(UTC)
+    base = base.replace(tzinfo=UTC) if base.tzinfo is None else base.astimezone(UTC)
     offset = _DATE_JITTER_DAYS[_seed_for(ip) % len(_DATE_JITTER_DAYS)]
     return (base + timedelta(days=offset)).strftime("%a %b %d %Y")
 

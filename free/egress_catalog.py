@@ -365,9 +365,7 @@ def is_selectable(
         return False
     if not (option.egress_ip or option.block):
         return False
-    if claimed_blocks and option.block and option.block in claimed_blocks:
-        return False
-    return True
+    return not (claimed_blocks and option.block and option.block in claimed_blocks)
 
 
 def score_option(option: EgressOption, now: float, policy: ProviderPolicy) -> float:

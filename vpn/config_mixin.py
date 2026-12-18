@@ -5,6 +5,8 @@ get_config, update_config à chaud, update_health_policy, pays d'hôte et get_st
 
 from __future__ import annotations
 
+import contextlib
+
 from vpn._runtime import get_runtime
 
 
@@ -191,12 +193,10 @@ class VpnConfigMixin:
             self._quota_per_ip = max(1, int(updates["quota_per_ip"]))
             # [audit 2026-10-30] A per-station override must survive a global
             # quota_per_ip hot-reload (the constructor merge was not replayed).
-            try:
+            with contextlib.suppress(Exception):
                 _ps = (self._config.get("per_station") or {}).get(str(self._station)) or {}
                 if isinstance(_ps, dict) and "quota_per_ip" in _ps:
                     self._quota_per_ip = max(1, int(_ps["quota_per_ip"]))
-            except Exception:
-                pass
         if "switch_delay" in updates:
             self._switch_delay = max(0.0, float(updates["switch_delay"]))
         if "server_countries" in updates:
@@ -341,7 +341,7 @@ class VpnConfigMixin:
             self._ov_auth_cascade_enabled = bool(updates["ov_auth_cascade_enabled"])
         # [P2] hot-reload de la politique de réparation auth.
         if "station_repair" in updates or "station_repair_enabled" in updates:
-            try:
+            with contextlib.suppress(Exception):
                 self._repair_policy = RepairPolicy.from_config(self._config)
                 self._station_repair_enabled = bool(self._repair_policy.enabled)
                 self._configure_auth_guard()
@@ -349,8 +349,6 @@ class VpnConfigMixin:
                     _task = getattr(self, "_auth_repair_task", None)
                     if _task is not None and not _task.done():
                         _task.cancel()
-            except Exception:
-                pass
         if "stack_age_guard_s" in updates:
             self._stack_age_guard_s = _clamp_cfg_number(updates, "stack_age_guard_s", 600.0, 60.0, 3600.0)
         if "wg_canary_poll_interval_s" in updates:
@@ -383,15 +381,11 @@ class VpnConfigMixin:
         # one AUTH_FAILED can trigger the automatic WireGuard fallback without
         # a proxy restart. The operator wants zero manual intervention.
         if "auto_ov_fail_threshold" in updates:
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 self._auto_ov_fail_threshold = max(1, int(updates["auto_ov_fail_threshold"]))
-            except (TypeError, ValueError):
-                pass
         if "auto_flip_cooldown_min" in updates:
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 self._auto_flip_cooldown_min = max(0, int(updates["auto_flip_cooldown_min"]))
-            except (TypeError, ValueError):
-                pass
         # [phase 1] interrupteur choix des serveurs (GUI + hot-reload).
         if "server_pick_mode" in updates:
             _spm = str(updates.get("server_pick_mode") or "proxy").strip().lower()
@@ -430,34 +424,28 @@ class VpnConfigMixin:
             ("server_list_refresh_interval_s", 0.0, 604800.0, 21600.0, "_server_list_refresh_interval_s"),
         ):
             if _k in updates:
-                try:
+                with contextlib.suppress(Exception):
                     setattr(self, _attr, _clamp_cfg_number(updates, _k, _dflt, _lo, _hi))
-                except Exception:
-                    pass
         # Rollbacks ≥999 (désactivé) pour les seuils LOT C/E.
         if "ov_auth_station_threshold" in updates:
-            try:
+            with contextlib.suppress(Exception):
                 _r = float(updates.get("ov_auth_station_threshold", 5.0))
                 self._ov_auth_station_threshold = (
                     10**9 if _r >= 999 else int(_clamp_cfg_number(updates, "ov_auth_station_threshold", 5.0, 2.0, 20.0))
                 )
-            except Exception:
-                pass
         for _k, _lo, _hi, _dflt, _attr in (
             ("watchdog_egress_grace_ticks", 2.0, 20.0, 6.0, "_watchdog_egress_grace_ticks"),
             ("watchdog_max_restarts_per_hour", 1.0, 10.0, 3.0, "_watchdog_max_restarts_per_hour"),
         ):
             if _k in updates:
-                try:
+                with contextlib.suppress(Exception):
                     setattr(self, _attr, int(_clamp_cfg_number(updates, _k, _dflt, _lo, _hi)))
-                except Exception:
-                    pass
         for _k, _attr in (
             ("pin_widen_resets", "_pin_widen_resets"),
             ("pin_widen_auths", "_pin_widen_auths"),
         ):
             if _k in updates:
-                try:
+                with contextlib.suppress(Exception):
                     _r = float(updates.get(_k, 6.0 if "resets" in _k else 8.0))
                     setattr(
                         self,
@@ -466,8 +454,6 @@ class VpnConfigMixin:
                         if _r >= 999
                         else int(_clamp_cfg_number(updates, _k, 8.0 if "auths" in _k else 6.0, 1.0, 100.0)),
                     )
-                except Exception:
-                    pass
         # [audit 2026-10-30] Appliquer réellement les overrides per_station du
         # watchdog : l'ancien code les fusionnait dans `_config` sans toucher
         # les attributs live (seul `_config` changeait). Les clés globales ont

@@ -648,7 +648,7 @@ class EgressStore:
         else:
             order = "ORDER BY status, last_checked_at DESC, id DESC"
         sql = (
-            "SELECT * FROM egress_options "
+            "SELECT * FROM egress_options "  # noqa: S608
             f"{where} {order} LIMIT ? OFFSET ?"
         )
         with self._lock:

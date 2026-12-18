@@ -18,7 +18,7 @@ SENTINELS: frozenset[str] = frozenset(
         "unknown",
         "none",
         "null",
-        "0.0.0.0",
+        "0.0.0.0",  # noqa: S104
         "255.255.255.255",
         "1.2.3.4",
         "127.0.0.1",
@@ -41,9 +41,7 @@ def is_global_ip(value: str) -> bool:
         return False
     if addr.is_multicast or addr.is_private or addr.is_reserved:
         return False
-    if not addr.is_global:
-        return False
-    return True
+    return addr.is_global
 
 
 @dataclass(frozen=True)

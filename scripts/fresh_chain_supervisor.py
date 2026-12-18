@@ -12,6 +12,7 @@ Usage:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -180,22 +181,18 @@ def _total_429() -> int:
 
 
 def _write_allocator_state(state: dict) -> None:
-    try:
+    with contextlib.suppress(Exception):
         from free.chain_state import save_json_state
 
         save_json_state(ALLOCATOR_STATE, state)
-    except Exception:
-        pass
 
 
 def log(msg: str) -> None:
     line = f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {msg}"
     print(line, flush=True)
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with open(LOG, "a", encoding="utf-8") as handle:
             handle.write(line + "\n")
-    except Exception:
-        pass
 
 
 def event(kind: str, **fields: object) -> None:
@@ -207,17 +204,15 @@ def event(kind: str, **fields: object) -> None:
         "event": str(kind),
     }
     payload.update(fields)
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with open(EVENTS_LOG, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(payload, separators=(",", ":")) + "\n")
-    except Exception:
-        pass
 
 
 def _pid_alive(pid: int, cmdline_contains: str = "") -> bool:
     if pid <= 0:
         return False
-    try:
+    with contextlib.suppress(Exception):
         import psutil
 
         proc = psutil.Process(pid)
@@ -225,8 +220,6 @@ def _pid_alive(pid: int, cmdline_contains: str = "") -> bool:
             cmdline = " ".join(proc.cmdline()).replace("\\", "/")
             return cmdline_contains.replace("\\", "/") in cmdline
         return proc.is_running()
-    except Exception:
-        pass
     try:
         if os.name == "nt":
             out = subprocess.run(
@@ -247,13 +240,11 @@ def _acquire_supervisor_lock() -> bool:
     """One supervisor per machine — lancer-gui.bat and lancer-proxy.bat both
     spawn one, and two supervisors race the same stations/config.yaml."""
     if LOCK.exists():
-        try:
+        with contextlib.suppress(Exception):
             data = json.loads(LOCK.read_text(encoding="utf-8"))
             pid = int(data.get("pid") or 0)
             if pid and _pid_alive(pid, "fresh_chain_supervisor"):
                 return False
-        except Exception:
-            pass
     try:
         LOCK.write_text(json.dumps({"pid": os.getpid(), "ts": time.time()}), encoding="utf-8")
         return True
@@ -262,12 +253,10 @@ def _acquire_supervisor_lock() -> bool:
 
 
 def _release_supervisor_lock() -> None:
-    try:
+    with contextlib.suppress(Exception):
         data = json.loads(LOCK.read_text(encoding="utf-8"))
         if int(data.get("pid") or 0) == os.getpid():
             LOCK.unlink()
-    except Exception:
-        pass
 
 
 TRANSPORTS = ("auto", "wireguard", "openvpn-udp", "openvpn-tcp")
@@ -489,7 +478,7 @@ def _start_chain(
 ) -> None:
     _kill_station_chains(station)
     log_path = ROOT / "logs" / f"fresh_chain_{station}.log"
-    handle = open(log_path, "ab")
+    handle = open(log_path, "ab")  # noqa: SIM115
     command = [
         sys.executable,
         "-X",
@@ -662,7 +651,7 @@ def _probe_health_async(stations: list[int]) -> None:
                         f"{PROXY_API}/api/vpn/station/{int(sid)}/probe",
                         timeout=60,
                     )
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
         finally:
             _HEALTH_PROBE_INFLIGHT = False
@@ -793,12 +782,10 @@ def _load_auth_stopped() -> set[int]:
 
 
 def _save_auth_stopped(stopped: set[int]) -> None:
-    try:
+    with contextlib.suppress(OSError):
         AUTH_STOPPED_PATH.write_text(
             json.dumps(sorted(stopped)), encoding="utf-8"
         )
-    except OSError:
-        pass
 
 
 def _load_auth_pause() -> float:
@@ -810,12 +797,10 @@ def _load_auth_pause() -> float:
 
 
 def _save_auth_pause(until: float) -> None:
-    try:
+    with contextlib.suppress(OSError):
         AUTH_PAUSE_PATH.write_text(
             json.dumps({"until": float(until)}), encoding="utf-8"
         )
-    except OSError:
-        pass
 
 
 def _auth_gate(
@@ -1021,15 +1006,13 @@ def _docker_action(action: str, container: str) -> bool:
         return False
     # [6/6] Marqueur d'op propre : le manager (process séparé) reconnaît
     # nos restarts comme les siens au lieu de crier « HORS proxy ».
-    try:
+    with contextlib.suppress(Exception):
         _name = str(container)
         _sid = _name.rsplit("-", 1)[-1]
         _station_n = int(_sid) if _sid.isdigit() else 1
         _marker = ROOT / "logs" / f"own_docker_ops_{_station_n}.marker"
         _marker.parent.mkdir(parents=True, exist_ok=True)
         _marker.write_text("", encoding="utf-8")
-    except Exception:
-        pass
     try:
         proc = subprocess.run(
             ["docker", action, container],
@@ -1087,7 +1070,7 @@ def _remove_extra_stations() -> None:
                 creationflags=_NO_WINDOW,
             )
             log(f"removed extra station container {name} (max {MAX_STATIONS})")
-        except Exception:
+        except Exception:  # noqa: S112
             continue
 
 
@@ -1269,9 +1252,7 @@ def _needs_chain(station: dict) -> bool:
             return False
         # An egress/deadline park is exactly what an IP rotation can fix; the
         # manager will not touch the station until the park expires.
-        if "egress" in cause_text or "deadline" in cause_text:
-            return True
-        return False
+        return bool("egress" in cause_text or "deadline" in cause_text)
     if hstate in ("repairing", "probing"):
         # A hard tunnel error is not a transition: when the allocator owns
         # repairs, no amount of grace makes it recover, so rebind immediately
@@ -1300,11 +1281,9 @@ def _needs_chain(station: dict) -> bool:
     if not str(station.get("current_ip") or "").strip():
         return True
     station_usable = station.get("station_usable", station.get("model_usable"))
-    if station_usable and _station_has_model_proof(station):
-        return False
     # The caller separately excludes quota waits and gives a confirmed network
     # failure its in-place restart before launching a chain.
-    return True
+    return not (station_usable and _station_has_model_proof(station))
 
 
 def _station_recovered(station: dict) -> bool:
@@ -1407,7 +1386,7 @@ def _best_resume_station(
     if not stopped:
         return None
     warm_hosts: set[str] = set()
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with sqlite3.connect(
             ROOT / "logs" / "registry.db", timeout=5.0
         ) as conn:
@@ -1417,8 +1396,6 @@ def _best_resume_station(
             ):
                 if host:
                     warm_hosts.add(str(host))
-    except Exception:
-        pass
     for sid in sorted(stopped):
         station = stations.get(sid, {})
         vpn = (
@@ -1488,7 +1465,7 @@ def _refresh_warm_pool(
         )
         # [022 T002] Une station qui a un 200 réel entre dans la réserve
         # client. Les probes ne la consommeront plus.
-        try:
+        with contextlib.suppress(Exception):
             from free.client_reserve import add as _reserve_add
 
             _reserve_add(
@@ -1496,20 +1473,16 @@ def _refresh_warm_pool(
                 host,
                 int(station.get("station") or 0) or None,
             )
-        except Exception:
-            pass
     # [022 T021] La table ne doit pas accumuler une entrée par IP vue dans
     # l'heure : on garde les IPs des stations utilisables et les preuves
     # récentes, le reste est du bruit de métrique.
-    try:
+    with contextlib.suppress(Exception):
         from free.client_reserve import prune_stale as _reserve_prune
 
         _reserve_prune(
             {row[0] for row in rows},
             max_age_s=float(os.getenv("RESERVE_STALE_S", "") or 900),
         )
-    except Exception:
-        pass
     try:
         with sqlite3.connect(
             ROOT / "logs" / "registry.db", timeout=5.0
@@ -1585,7 +1558,7 @@ def _refresh_warm_pool(
         log(f"warm pool refresh unavailable: {type(exc).__name__}: {exc}")
 
     # [022 T011] Alerte de réserve basse, loggée au changement seulement.
-    try:
+    with contextlib.suppress(Exception):
         from free.client_reserve import count as _reserve_count
 
         global _LAST_RESERVE_COUNT
@@ -1611,8 +1584,6 @@ def _refresh_warm_pool(
                 )
             else:
                 log(f"client_reserve={_rc}")
-    except Exception:
-        pass
 
 
 def _sweep_state_age_s() -> float | None:
@@ -2137,7 +2108,7 @@ def _kill_station_chains(station: int) -> None:
                 continue
             process.kill()
             log(f"station {station} orphan chain {process.pid} killed")
-        except Exception:  # noqa: BLE001 - a process may exit during iteration
+        except Exception:  # noqa: BLE001, S112
             continue
 
 
@@ -2166,10 +2137,8 @@ def _stop_chain(
     log(f"station {station} chain stopped ({reason})")
     event("chain_stopped", station=station, pid=pid)
     if _lock_state(station, transport)[1] == pid:
-        try:
+        with contextlib.suppress(OSError):
             path.unlink()
-        except OSError:
-            pass
     return True
 
 
@@ -2197,12 +2166,10 @@ def _persist_pin(station: int, winner: dict) -> None:
 def _env_value(key: str) -> str:
     """Read one key from the repo ``.env`` (empty when absent)."""
 
-    try:
+    with contextlib.suppress(Exception):
         for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
             if line.strip().startswith(key + "="):
                 return line.split("=", 1)[1].strip().strip('"').strip("'")
-    except Exception:
-        pass
     return ""
 
 
@@ -2365,10 +2332,8 @@ def _supervise() -> None:
                 log(f"heartbeat: mode={mode}")
             if now_heartbeat - last_health_probe >= 300.0:
                 last_health_probe = now_heartbeat
-                try:
+                with contextlib.suppress(Exception):
                     _probe_health_async([int(s) for s in _scope()])
-                except Exception:
-                    pass
             try:
                 maint_interval = float(
                     yaml_get("ip_registry", "maintenance_interval_s", 21600)
@@ -2644,7 +2609,7 @@ def _supervise() -> None:
             # non-serving container, which killed stations that were already
             # connected. Per-station AUTH backoff is enough; never stop a
             # container from the supervisor on a global timer.
-            if False and now < auth_global_until:
+            if False:
                 for sid in scope:
                     if sid in auth_stopped:
                         continue
@@ -2841,10 +2806,8 @@ def _supervise() -> None:
                 log(f"repair queue read failed: {type(exc).__name__}: {exc}")
             for sid in scope:
                 if sid not in broken and _station_recovered(stations.get(sid, {})):
-                    try:
+                    with contextlib.suppress(Exception):
                         repair_queue.complete(sid)
-                    except Exception:
-                        pass
             for sid in list(observe_logged):
                 if sid not in broken:
                     observe_logged.pop(sid, None)
@@ -2920,7 +2883,7 @@ def _supervise() -> None:
                 alive = bool(pid and _pid_alive(pid, "fresh_chain.py"))
                 # [P0 2026-11-14] Do not kill a chain because of a global
                 # AUTH timer: the per-station backoff below already paces it.
-                if False and alive and now < auth_global_until:
+                if False:
                     log(
                         f"station {sid} chain stopped (global AUTH pause)"
                     )
@@ -3382,10 +3345,8 @@ def _supervise() -> None:
                 # recreate instead of waiting out the reset.
                 path, _pid = _lock_state(sid, transport)
                 if path.exists():
-                    try:
+                    with contextlib.suppress(OSError):
                         path.unlink()
-                    except OSError:
-                        pass
                 _start_chain(
                     sid,
                     rebind_limit,
@@ -3440,7 +3401,7 @@ def _reconcile_open_runs(audit, stations: dict[int, dict], running_sids: set[int
                 audit.finish_run(old["run_id"], "superseded")
                 audit.interrupt_attempts(old["run_id"])
                 closed += 1
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         run = station_runs[-1]
         if sid in running_sids:
@@ -3462,7 +3423,7 @@ def _reconcile_open_runs(audit, stations: dict[int, dict], running_sids: set[int
                 audit.finish_run(run["run_id"], "interrupted")
             audit.interrupt_attempts(run["run_id"])
             closed += 1
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     return closed
 
@@ -3489,7 +3450,7 @@ def main() -> None:
             )
         except Exception as exc:
             log(f"registry maintenance failed (continuing): {exc}")
-        try:
+        with contextlib.suppress(Exception):
             from free.scan_audit import ScanAudit
 
             audit = ScanAudit()
@@ -3514,8 +3475,6 @@ def main() -> None:
                     f"scan audit: {stale} stale run(s) closed, "
                     f"{reconciled} open run(s) reconciled"
                 )
-        except Exception:
-            pass
         _supervise()
     finally:
         _release_supervisor_lock()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 
 from free.qualification import readmodel
@@ -119,10 +120,8 @@ def test_summary_and_queue_are_read_only(tmp_path):
         assert slo_payload["availability_1h_pct"] == 99.0
         assert slo_payload["six_of_six"] is False
     finally:
-        try:
+        with contextlib.suppress(Exception):
             store.close()
-        except Exception:
-            pass
 
 
 def test_transport_health_aggregates_attempts(tmp_path):

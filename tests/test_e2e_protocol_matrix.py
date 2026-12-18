@@ -41,7 +41,7 @@ unique et ``tests/fixtures/protocol_corpus/`` n'existe pas dans le dÃ©pÃ´t.
 from __future__ import annotations
 
 import json
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 import pytest
@@ -626,10 +626,8 @@ def _sse_events(text: str) -> list[tuple[str, dict]]:
             if raw == "[DONE]":
                 events.append(("__done__", {}))
             else:
-                try:
+                with suppress(json.JSONDecodeError):
                     events.append((name or "", json.loads(raw)))
-                except json.JSONDecodeError:
-                    pass
             name = None
     return events
 

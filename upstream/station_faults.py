@@ -32,6 +32,8 @@ divergent — le défaut que cette session a corrigé trois fois.
 
 from __future__ import annotations
 
+import contextlib
+
 __all__ = [
     "STATION_FAULTS",
     "attributable_fault",
@@ -107,13 +109,11 @@ def cooldown_seconds(fault: str | None) -> float:
 
 def note_station_fault(station_id, fault: str) -> None:
     """Compte les pannes par station et par cause (fail-soft, borné)."""
-    try:
+    with contextlib.suppress(Exception):
         key = f"{station_id if station_id is not None else '?'}:{fault}"
         if key not in _STATS and len(_STATS) >= _STATS_MAX_KEYS:
             return
         _STATS[key] = int(_STATS.get(key, 0)) + 1
-    except Exception:
-        pass
 
 
 def station_fault_stats() -> dict:
@@ -125,7 +125,5 @@ def station_fault_stats() -> dict:
 
 
 def reset_station_fault_stats() -> None:
-    try:
+    with contextlib.suppress(Exception):
         _STATS.clear()
-    except Exception:
-        pass

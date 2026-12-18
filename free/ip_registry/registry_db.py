@@ -124,7 +124,7 @@ def release_station(
                 (ts, str(reason), int(station), ip),
             )
             conn.execute(
-                "UPDATE egress_ips SET state=" + _released_state_sql(ts) + ", last_seen_at=? WHERE ip=?",
+                "UPDATE egress_ips SET state=" + _released_state_sql(ts) + ", last_seen_at=? WHERE ip=?",  # noqa: S608
                 (ts, ip),
             )
         conn.commit()
@@ -262,7 +262,7 @@ def reconcile(*, now: float | None = None, db_path: str | Path | None = None) ->
                 (ts, int(row["station"]), str(row["ip"])),
             )
             conn.execute(
-                "UPDATE egress_ips SET state=" + _released_state_sql(ts) + ", last_seen_at=? WHERE ip=?",
+                "UPDATE egress_ips SET state=" + _released_state_sql(ts) + ", last_seen_at=? WHERE ip=?",  # noqa: S608
                 (ts, str(row["ip"])),
             )
             released_leases += 1
@@ -278,7 +278,7 @@ def reconcile(*, now: float | None = None, db_path: str | Path | None = None) ->
         )
         revived_ips = int(revived.rowcount or 0)
         orphan = conn.execute(
-            "UPDATE egress_ips SET state=" + _released_state_sql(ts) + ", "
+            "UPDATE egress_ips SET state=" + _released_state_sql(ts) + ", "  # noqa: S608
             "last_seen_at=? WHERE state='assigned' AND ip NOT IN "
             "(SELECT ip FROM leases WHERE status='active')",
             (ts,),

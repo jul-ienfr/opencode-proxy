@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import time
 from collections.abc import Callable
@@ -30,14 +31,12 @@ def register_vpn_state_routes(
         )
         username_saved = ""
         if exists:
-            try:
+            with contextlib.suppress(Exception):  # noqa: SIM117
                 with open(credentials_path, encoding="utf-8") as handle:
                     for line in handle:
                         if line.startswith("OPENVPN_USER="):
                             username_saved = line.split("=", 1)[1].strip()
                             break
-            except Exception:
-                pass
         return {
             "exists": exists,
             "username_preview": (

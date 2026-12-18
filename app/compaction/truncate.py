@@ -18,6 +18,8 @@ Règles (fidélité client officiel + garde-fous proxy) :
 
 from __future__ import annotations
 
+import contextlib
+
 
 def _role_of(msg) -> str:
     if isinstance(msg, dict):
@@ -393,13 +395,11 @@ def _checkpoint_text(summary_text: str, recent_text: str = "") -> str:
 
 def _pending_user_start(messages) -> int | None:
     """Index of the latest real user message (the pending request)."""
-    try:
+    with contextlib.suppress(Exception):
         for idx in range(len(messages) - 1, -1, -1):
             msg = messages[idx]
             if _role_of(msg) == "user" and not _is_tool_result(msg):
                 return idx
-    except Exception:
-        pass
     return None
 
 

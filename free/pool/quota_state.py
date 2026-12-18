@@ -11,11 +11,12 @@ patchs restent actifs. ``ModelSlotTimeout`` vit ici et est ré-exporté.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import threading
 import time
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 from free.quota_ledger import QuotaLedger, bucket_for, is_free_usage_error
@@ -147,10 +148,8 @@ class QuotaStateMixin:
         raw = self._ledger_ip(station, ip)
         if not raw or raw == "unknown":
             return
-        try:
+        with suppress(Exception):
             ledger.note_request(raw, model)
-        except Exception:
-            pass
 
     def _ledger_note_result(
         self,
@@ -185,7 +184,7 @@ class QuotaStateMixin:
             return None
         err = str(error_type or "")
         if not err and body:
-            try:
+            with contextlib.suppress(Exception):
                 from core.errors import free_quota_scope
 
                 scope = free_quota_scope(status, body)
@@ -195,8 +194,6 @@ class QuotaStateMixin:
                     err = "RateLimitError"
                 elif scope == "transient":
                     err = "Transient429"
-            except Exception:
-                pass
         ra = retry_after
         if ra is None and body:
             try:
@@ -217,10 +214,8 @@ class QuotaStateMixin:
         except Exception:
             reset_at = None
         if int(status or 0) == 429 and getattr(station, "managed", False):
-            try:
+            with suppress(Exception):
                 self._request_warp_rotation(station, "quota")
-            except Exception:
-                pass
         return reset_at
 
     def quota_bucket_snapshot(self, limit: int = 80) -> list[dict[str, Any]]:
@@ -276,14 +271,12 @@ class QuotaStateMixin:
             # [011] En mode mixte (auto_egress/vpn), les endpoints SOCKS5 WARP
             # sont aussi des buckets. Les ignorer faisait dire « tous les
             # buckets épuisés » alors que WARP avait encore du quota.
-            try:
+            with suppress(Exception):
                 stations.extend(
                     ep
                     for ep in self._socks5_enabled_eps()
                     if self._socks5_usable(ep, exclude_approaching=False)
                 )
-            except Exception:
-                pass
         except Exception:
             return False
         if not stations:
@@ -458,7 +451,7 @@ class QuotaStateMixin:
                     # live), alors même que la preuve client venait d'être
                     # renouvelée. On ne touche pas un marqueur posé pour une
                     # IP précédente (le 200 porte sur l'IP résolue ici).
-                    try:
+                    with contextlib.suppress(Exception):
                         _eff_ip = str(
                             ip or getattr(station, "current_ip", "") or ""
                         ).strip()
@@ -479,38 +472,30 @@ class QuotaStateMixin:
                             _per["bad_cause"] = None
                             _per["degraded_override"] = False
                             self._dirty_state = True
-                    except Exception:
-                        pass
                     # [fleet-guard 2026-11-03] A real client 200 is the
                     # strongest egress proof there is. It must clear a
                     # ``tunnel_down`` set by a synthetic probe that timed out
                     # because the tunnel was busy generating. Without this,
                     # a burst of concurrent requests made the watchdog kill
                     # the only healthy station and rotate away a live IP.
-                    try:
+                    with contextlib.suppress(Exception):
                         station._egress_state = "tunnel_up_full"
                         station._last_effective_ok_at = now
                         station._egress_failures = 0
                         station._egress_dead_since = None
-                    except Exception:
-                        pass
-                    try:
+                    with suppress(Exception):
                         self.clear_egress_park(station)
-                    except Exception:
-                        pass
                     self._note_health_probe(station, True)
                     # [024 option 2] La preuve 200 la plus récente prime sur un
                     # `spent` antérieur : lever la barrière dure T317 pour que
                     # l'IP prouvée redevienne sélectionnable tout de suite.
                     self._clear_ip_state_quota_on_success(station, ip)
-                    try:
+                    with suppress(Exception):
                         self._quota.note_success(mid, station, ip=str(ip or ""), now=now)
-                    except Exception:
-                        pass
                     # [025 P1.E INV-7] Confirmation en 2 temps : un seul 200
                     # ne purge NI le cooldown global NI l'historique 429 du
                     # modèle. Il faut deux 200 sur deux IP distinctes.
-                    try:
+                    with contextlib.suppress(Exception):
                         _ok_ip = str(ip or getattr(station, "current_ip", "") or "unknown")
                         _confirm = getattr(self, "_model_global_ok_confirm", None)
                         if not isinstance(_confirm, dict):
@@ -522,19 +507,15 @@ class QuotaStateMixin:
                             self._model_global_until.pop(mid, None)
                             self._model_429_events.pop(mid, None)
                             _confirm.pop(mid, None)
-                    except Exception:
-                        pass
                     return
                 if code != 429:
                     return
                 # [025 P1.E INV-7] Un nouveau 429 réarme la confirmation en
                 # 2 temps : les 200 précédents ne comptent plus.
-                try:
+                with contextlib.suppress(Exception):
                     _confirm = getattr(self, "_model_global_ok_confirm", None)
                     if isinstance(_confirm, dict):
                         _confirm.pop(mid, None)
-                except Exception:
-                    pass
                 st["n429"] = int(st.get("n429") or 0) + 1
                 st["consecutive_429"] = int(st.get("consecutive_429") or 0) + 1
                 st["last_429_at"] = now
@@ -568,12 +549,10 @@ class QuotaStateMixin:
                 # (``time.time`` en prod) pour rester cohérente avec le
                 # ``reset_at`` qu'il a rendu.
                 _wall_now = time.time()
-                try:
+                with contextlib.suppress(Exception):
                     _led = self._get_ledger()
                     if _led is not None:
                         _wall_now = float(_led._now())
-                except Exception:
-                    pass
                 _reset_mono: float | None = None
                 if _provider_reset_at is not None:
                     try:
@@ -610,7 +589,7 @@ class QuotaStateMixin:
                         float(st.get("blocked_until") or 0.0), _reset_mono
                     )
                 self._note_health_probe(station, False, cause="429")
-                try:
+                with suppress(Exception):
                     self._quota.note_429(
                         mid,
                         station,
@@ -618,8 +597,6 @@ class QuotaStateMixin:
                         now=now,
                         reset_at_monotonic=_reset_mono,
                     )
-                except Exception:
-                    pass
                 # Détection modèle global : 429 sur plusieurs IP distinctes
                 # dans une fenêtre courte. Une IP neuve ne réglera rien.
                 try:
@@ -654,11 +631,9 @@ class QuotaStateMixin:
                     # the 429s may all come from exhausted IPs (the fresh-IP
                     # chain probes many of them), and a global cooldown would
                     # block the one station that can still serve.
-                    try:
+                    with contextlib.suppress(Exception):
                         if getattr(self, "_stations", None) and not self.all_usable_buckets_exhausted(mid):
                             return
-                    except Exception:
-                        pass
                     self._model_global_until[mid] = now + max(1.0, cooldown)
         except Exception:
             return
@@ -689,7 +664,7 @@ class QuotaStateMixin:
             # vs bucket jamais prouvé/inconnu (`unproven`/`unknown` : la
             # durée pool historique reste l'autorité, sinon `unproven`
             # libérerait tout).
-            try:
+            with contextlib.suppress(Exception):
                 _ledger = self._get_ledger()
                 if _ledger is not None and getattr(self, "_ledger_enabled", False) and model:
                     try:
@@ -700,8 +675,6 @@ class QuotaStateMixin:
                         _v = _ledger.verdict(_raw, model)
                         if _v.get("evidence") in ("cooling-expired-retest", "recent-200"):
                             return 0.0
-            except Exception:
-                pass
             return rem
         except Exception:
             return 0.0
@@ -738,18 +711,14 @@ class QuotaStateMixin:
         # A tunnel-up station outside the reserve still needs a bounded
         # recovery probe; a 200 proves allocation quality without admitting
         # traffic while the reserve gate remains in _station_usable().
-        try:
+        with contextlib.suppress(Exception):
             if int(getattr(station, "_station", 0) or 0) > 0 and _ip and not _reserve_allows(_ip):
                 return True, "quota=reserve"
-        except Exception:
-            pass
 
-        try:
+        with contextlib.suppress(Exception):
             if self.model_blocked(_mid, station, ip=_ip or None):
                 return True, "model-blocked"
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             _ok, _why = self.model_usable(_mid, station)
             if not _ok and _why not in ("station-unusable",):
                 return True, str(_why or "model-unusable")
@@ -759,8 +728,6 @@ class QuotaStateMixin:
                 _reason = self._non_routable_reason(station, _mid)
                 if _reason:
                     return True, str(_reason)
-        except Exception:
-            pass
         return False, "not-due"
 
     def model_blocked(self, model: str, station, *, ip: str | None = None) -> bool:
@@ -780,46 +747,36 @@ class QuotaStateMixin:
         (La sélection reste autoritaire ; ceci ne fait que déclencher
         une sonde.)
         """
-        try:
+        with contextlib.suppress(Exception):
             if self.model_ip_bad(model, station, ip=ip):
                 return True
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             if getattr(self, "_quota_enabled", False):
                 _src = getattr(self, "_quota", None)
                 if _src is not None:
                     _ok, _why = _src.model_usable(model, station, ip=ip)
                     if not _ok and _why in ("quota-blocked", "bad-ip", "exhausted"):
                         return True
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             _lok, _lwhy = self._ledger_usable(model, station, ip=ip)
             if not _lok and _lwhy == "daily-bucket-exhausted":
                 return True
-        except Exception:
-            pass
         # Bad-mark par station encore actif : porte de `_station_usable`
         # (sauf override dégradé). Sans ceci, une station bad-markée pour
         # une cause que le lease/ledger ne voient pas n'est jamais re-sondée.
-        try:
+        with contextlib.suppress(Exception):
             _per = self._per_station(station)
             _bu = float(_per.get("bad_until") or 0.0)
             if _bu and _bu > time.monotonic() and not _per.get("degraded_override"):
                 return True
-        except Exception:
-            pass
         # IP spent/burned : porte dure de `_station_usable` (jusqu'à
         # minuit UTC pour le quota). La re-sonde tranche : un 200 lève le
         # spent (note_model_ip), un 429 le confirme — dans les deux cas
         # l'IP re-testée est la seule juge, jamais une autre.
-        try:
+        with contextlib.suppress(Exception):
             _ip = str(ip or getattr(station, "current_ip", "") or "").strip()
             if _ip and _ip in self._spent_egress_ips():
                 return True
-        except Exception:
-            pass
         return False
 
     def note_model_global_cooldown(self, model: str, seconds: float) -> None:
@@ -841,15 +798,13 @@ class QuotaStateMixin:
             return
         if sec <= 0:
             return
-        try:
+        with contextlib.suppress(Exception):
             until = getattr(self, "_model_global_until", None)
             if not isinstance(until, dict):
                 until = {}
                 self._model_global_until = until
             now = time.monotonic()
             until[mid] = max(float(until.get(mid, 0.0) or 0.0), now + sec)
-        except Exception:
-            pass
 
     def model_global_remaining(self, model: str) -> float:
         """Secondes de backoff modèle global restantes (0 si aucun)."""
@@ -860,10 +815,8 @@ class QuotaStateMixin:
             return 0.0
         now = time.monotonic()
         if until <= now:
-            try:
+            with suppress(Exception):
                 (getattr(self, "_model_global_until", {}) or {}).pop(mid, None)
-            except Exception:
-                pass
             return 0.0
         return max(0.0, until - now)
 
@@ -982,10 +935,8 @@ class QuotaStateMixin:
                 timeout = 20.0
             await asyncio.wait_for(sem.acquire(), timeout=max(0.1, timeout))
             _waited = time.monotonic() - _t0
-            try:
+            with suppress(Exception):
                 self._slot_wait_ms.append(round(_waited * 1000.0, 1))
-            except Exception:
-                pass
             if _waited >= 2.0:
                 logger.info(
                     "[free-ip] model slot wait %.1fs model=%s station=%s",
@@ -996,11 +947,9 @@ class QuotaStateMixin:
             return sem
         except TimeoutError:
             _waited = time.monotonic() - _t0
-            try:
+            with contextlib.suppress(Exception):
                 self._slot_timeouts += 1
                 self._slot_wait_ms.append(round(_waited * 1000.0, 1))
-            except Exception:
-                pass
             try:
                 fail_closed = bool(
                     _yaml_get("ip_rotation", "model_slot_fail_closed", True)
@@ -1008,12 +957,10 @@ class QuotaStateMixin:
             except Exception:
                 fail_closed = True
             if fail_closed:
-                try:
+                with suppress(Exception):
                     self._slot_rejections = int(
                         getattr(self, "_slot_rejections", 0) or 0
                     ) + 1
-                except Exception:
-                    pass
                 try:
                     retry_after = float(
                         _yaml_get("ip_rotation", "model_slot_retry_after_s", 2) or 2
@@ -1042,10 +989,8 @@ class QuotaStateMixin:
     def release_model_slot(self, token) -> None:
         if token is None:
             return
-        try:
+        with suppress(Exception):
             token.release()
-        except Exception:
-            pass
 
     def slot_wait_stats(self) -> dict[str, Any]:
         """Distribution des attentes de slot (T026)."""

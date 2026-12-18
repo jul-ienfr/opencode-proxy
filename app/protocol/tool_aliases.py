@@ -261,9 +261,7 @@ def build_tool_alias_map(tools) -> dict:
         schema = _tool_schema(by_name.get(name))
         if family == "shell":
             args[name] = _primary_arg(schema, _SHELL_ARGS)
-        elif family == "read":
-            args[name] = _primary_arg(schema, _READ_ARGS)
-        elif family in ("write", "edit"):
+        elif family == "read" or family in ("write", "edit"):
             args[name] = _primary_arg(schema, _READ_ARGS)
         elif family in ("glob", "grep"):
             args[name] = _primary_arg(schema, ("pattern", "regex", "query", "glob"))
@@ -773,10 +771,9 @@ def _remap_args(
             ):
                 out.pop(source, None)
 
-        if "caseSensitive" in out and "-i" in props:
-            if not _truthy(out.pop("caseSensitive")):
-                out["-i"] = True
-        if "literal" in out and "literal" not in props:
+        if "caseSensitive" in out and "-i" in props and not _truthy(out.pop("caseSensitive")):
+            out["-i"] = True
+        if "literal" in out and "literal" not in props:  # noqa: SIM102
             if _truthy(out.pop("literal")) and isinstance(out.get("pattern"), str):
                 out["pattern"] = re.escape(out["pattern"])
 
@@ -946,11 +943,7 @@ def adapt_tool_call(
                 for source in _READ_ARGS:
                     obj.pop(source, None)
                 obj[key] = path
-    elif family == "grep":
-        obj = _remap_args(family, target_family or family, target, obj, aliases)
-    elif family == "glob":
-        obj = _remap_args(family, target_family or family, target, obj, aliases)
-    elif family in ("question", "webfetch", "websearch", "todo", "skill", "subagent"):
+    elif family in ("grep", "glob", "question", "webfetch", "websearch", "todo", "skill", "subagent"):
         obj = _remap_args(family, target_family or family, target, obj, aliases)
 
     if obj == before:

@@ -124,7 +124,7 @@ def test_direct_incompatible_via_warning_headers_and_state(monkeypatch):
         assert getattr(req_inner.state, "_geo_direct_ip", None) == "82.12.34.56"
         ctx = opencode._current_geo.get()
         assert ctx and ctx["via_vpn"] is True
-        assert "France" == ctx["direct_country"]
+        assert ctx["direct_country"] == "France"
         # headers via middleware auto path: calling _geo_headers should now produce warning because context via true
         h = opencode._geo_headers(route, pinned=True, current_country="United States")
         assert h.get("X-Geo-Warning") == "direct incompatible — tunneled"

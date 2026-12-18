@@ -12,6 +12,7 @@ exclues du regroupement car elles noient les vrais messages.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -74,7 +75,7 @@ def open_shared(path: str):
     if os.name == "nt":
         import msvcrt  # noqa: F401
 
-        handle = open(path, encoding="utf-8", errors="replace")
+        handle = open(path, encoding="utf-8", errors="replace")  # noqa: SIM115
         return handle
     return open(path, encoding="utf-8", errors="replace")
 
@@ -155,16 +156,12 @@ def scan_db(path: str) -> dict:
         tables = [r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'")]
         out["tables"] = tables
         for t in tables:
-            try:
+            with contextlib.suppress(sqlite3.Error):
                 out.setdefault("rowcounts", {})[t] = cur.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
-            except sqlite3.Error:
-                pass
         cols = {}
         for t in tables:
-            try:
+            with contextlib.suppress(sqlite3.Error):
                 cols[t] = [r[1] for r in cur.execute(f'PRAGMA table_info("{t}")')]
-            except sqlite3.Error:
-                pass
         out["columns"] = cols
         out["page_count"] = cur.execute("PRAGMA page_count").fetchone()[0]
         out["page_size"] = cur.execute("PRAGMA page_size").fetchone()[0]

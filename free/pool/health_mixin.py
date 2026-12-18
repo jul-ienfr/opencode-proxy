@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from vpn.manager import VPNManager
 
+import contextlib
+
 from free.pool._runtime import get_runtime
 
 
@@ -18,7 +20,7 @@ class PoolHealthMixin:
     """Santé des stations, seuils et planning proactif de rotation"""
 
     def _note_health_probe(self, station, ok: bool, *, cause: str | None = None) -> None:
-        try:
+        with contextlib.suppress(Exception):
             self._station_health.observe(
                 self._station_id(station),
                 bool(ok),
@@ -29,28 +31,22 @@ class PoolHealthMixin:
                 item = self._station_health.get(self._station_id(station))
                 if item is not None:
                     item.last_error = cause
-        except Exception:
-            pass
 
     def note_station_probe(self, station, ok: bool, *, cause: str | None = None) -> None:
         """Point d'entrée watchdog : alimente la machine à états santé."""
         self._note_health_probe(station, ok, cause=cause)
 
     def mark_station_repairing(self, station, *, cause: str | None = None) -> None:
-        try:
+        with contextlib.suppress(Exception):
             item = self._station_health.get(self._station_id(station))
             if item is not None:
                 item.begin_repair(cause=cause)
-        except Exception:
-            pass
 
     def mark_station_repaired(self, station) -> None:
-        try:
+        with contextlib.suppress(Exception):
             item = self._station_health.get(self._station_id(station))
             if item is not None:
                 item.repair_succeeded()
-        except Exception:
-            pass
 
     def mark_station_ok(
         self,
@@ -69,18 +65,14 @@ class PoolHealthMixin:
         """
         rt = get_runtime()
         time = rt.time
-        try:
+        with contextlib.suppress(Exception):
             per = self._per_station(station)
             per["bad_until"] = 0.0
             per["bad_cause"] = None
             per["degraded_override"] = False
-        except Exception:
-            pass
         if model:
-            try:
+            with contextlib.suppress(Exception):
                 self._quota.note_result(model, station, 200, ip=ip)
-            except Exception:
-                pass
         try:
             good_needed = int(getattr(self._repair_policy, "good_probes", 2) or 2)
         except Exception:
@@ -90,43 +82,33 @@ class PoolHealthMixin:
         # L'ancien ordre (probes puis repair_succeeded) laissait la station
         # collée en `probing` avec `good_probes=0`, donc exclue du routage
         # alors que son tunnel venait de répondre 200.
-        try:
+        with contextlib.suppress(Exception):
             station._last_effective_ok_at = time.monotonic()
-        except Exception:
-            pass
         self.clear_egress_park(station)
         self.mark_station_repaired(station)
         for _ in range(max(1, good_needed)):
             self.note_station_probe(station, True, cause=cause)
-        try:
+        with contextlib.suppress(Exception):
             self._dirty_state = True
             self.save_pool_state()
-        except Exception:
-            pass
 
     def clear_egress_park(self, station) -> None:
-        try:
+        with contextlib.suppress(Exception):
             item = self._station_health.get(self._station_id(station))
             if item is not None:
                 item.clear_egress_park()
-        except Exception:
-            pass
 
     def mark_station_parked(self, station, *, cause: str | None = None, seconds: float = 1800.0) -> None:
-        try:
+        with contextlib.suppress(Exception):
             item = self._station_health.get(self._station_id(station))
             if item is not None:
                 item.park(seconds=seconds, cause=cause)
-        except Exception:
-            pass
 
     def _note_model_request(self, model: str | None, station) -> None:
         if not model or station is None:
             return
-        try:
+        with contextlib.suppress(Exception):
             self._quota.note_request(model, station)
-        except Exception:
-            pass
         self._ledger_note_request(model, station)
 
     def _rotation_threshold(self, station: VPNManager, model: str | None = None) -> int:
@@ -159,12 +141,10 @@ class PoolHealthMixin:
         _yaml_get = rt._yaml_get
         time = rt.time
         if getattr(self, "_quota_enabled", False):
-            try:
+            with contextlib.suppress(Exception):
                 return max(1, int(self._quota.profile.rotation_at_used(model)))
-            except Exception:
-                pass
         base = station._quota_per_ip
-        try:
+        with contextlib.suppress(Exception):
             _mid = str(model or "").strip().lower()
             _profile = _yaml_get("ip_rotation", "quota_per_ip_by_model", {}) or {}
             if _mid and isinstance(_profile, dict):
@@ -173,10 +153,8 @@ class PoolHealthMixin:
                     _cap = int(_raw)
                     if _cap > 0:
                         base = min(base, _cap)
-        except Exception:
-            pass
         _qp = getattr(self, "_quality_preselection", None) or {}
-        try:
+        with contextlib.suppress(Exception):
             if _qp.get("enabled") and getattr(self, "quality", None) is not None:
                 _host = str(getattr(station, "_current_host", "") or "")
                 _q = self.quality.host_quality(_host) if _host else None
@@ -203,8 +181,6 @@ class PoolHealthMixin:
                         base = min(base, int(_qp.get("tier_c_quota", base)))
                     elif _tps < _fast:
                         base = min(base, int(_qp.get("tier_b_quota", base)))
-        except Exception:
-            pass
         return max(1, base - 10 - self._rotation_stagger * max(0, station._station - 1))
 
     def _plan_duplicate_rotation(self, model: str | None) -> bool:
@@ -214,7 +190,7 @@ class PoolHealthMixin:
         groups = self._duplicate_ip_groups()
         if not groups:
             return False
-        for _ip, stations in groups.items():
+        for stations in groups.values():
             candidates = [
                 st for st in stations if self._station_id(st) not in getattr(self, "_draining_stations", set())
             ]
@@ -327,7 +303,7 @@ class PoolHealthMixin:
                     self._plan_proactive_rotation(model)
             except asyncio.CancelledError:
                 return
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
 
     def _plan_proactive_rotation(self, model: str | None, station=None) -> None:
@@ -420,7 +396,7 @@ class PoolHealthMixin:
             return False
         # Un spare qui partage l'IP d'une station active n'apporte aucun quota
         # neuf : il n'est pas « chaud » au sens quota.
-        try:
+        with contextlib.suppress(Exception):
             spare_ip = str(getattr(st, "current_ip", "") or "")
             if spare_ip and spare_ip != "unknown":
                 for other in self._stations:
@@ -428,8 +404,6 @@ class PoolHealthMixin:
                         continue
                     if str(getattr(other, "current_ip", "") or "") == spare_ip:
                         return False
-        except Exception:
-            pass
         if model:
             ok, _ = self.model_usable(model, st)
             return ok
@@ -456,7 +430,7 @@ class PoolHealthMixin:
             return
         if getattr(self, "_draining_stations", None):
             return
-        try:
+        with contextlib.suppress(Exception):
             for st in self._stations:
                 if self._is_spare(st):
                     continue
@@ -465,5 +439,3 @@ class PoolHealthMixin:
                 ):
                     self._spare_promoted = False
                     return
-        except Exception:
-            pass

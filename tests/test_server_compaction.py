@@ -281,7 +281,7 @@ def test_overflow_true_on_400_with_marker(body):
     ],
 )
 def test_overflow_false_cases(status, body):
-    expected = True if isinstance(body, bytes) else False
+    expected = bool(isinstance(body, bytes))
     assert is_overflow(status, body) is expected
 
 

@@ -530,7 +530,7 @@ def _responses_to_chat_response(resp: dict, model: str, name_map: dict | None = 
         if item.get("type") == "message" and item.get("role") == "assistant":
             for blk in item.get("content", []) or []:
                 if isinstance(blk, dict) and blk.get("type") == "output_text":
-                    texts.append(blk.get("text", ""))
+                    texts.append(blk.get("text", ""))  # noqa: PERF401
         elif item.get("type") == "reasoning":
             for s in item.get("summary", []) or []:
                 if isinstance(s, dict):
@@ -606,7 +606,7 @@ def _responses_to_anthropic_response(resp: dict, model: str, name_map: dict | No
         elif item.get("type") == "message":
             for blk in item.get("content", []) or []:
                 if isinstance(blk, dict) and blk.get("type") == "output_text" and blk.get("text"):
-                    blocks.append({"type": "text", "text": blk.get("text", "")})
+                    blocks.append({"type": "text", "text": blk.get("text", "")})  # noqa: PERF401
         elif item.get("type") == "function_call":
             _fc_name = restore_tool_name(item.get("name", ""), name_map)
             if not isinstance(_fc_name, str) or not _fc_name.strip():

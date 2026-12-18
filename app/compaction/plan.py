@@ -22,6 +22,8 @@ Aucun import projet : ``route_fn``, ``model_config_fn``, ``resolve_free_fn``,
 
 from __future__ import annotations
 
+import contextlib
+
 
 def summarizer_plan(
     model_id,
@@ -59,14 +61,12 @@ def summarizer_plan(
             if isinstance(_r, dict) and _r.get("model"):
                 m = _r["model"]
                 if callable(model_config_fn):
-                    try:
+                    with contextlib.suppress(Exception):
                         _c = model_config_fn(m)
                         ep = _c.get("endpoint", ep)
                         proto = _c.get("protocol", proto)
                         if "api" in _c:
                             ap = _c.get("api", ap)
-                    except Exception:
-                        pass
 
         _is_free = False
         if callable(is_free_fn):

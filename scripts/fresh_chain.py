@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import atexit
+import contextlib
 import json
 import os
 import sqlite3
@@ -33,6 +34,7 @@ import requests
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
 from config.settings import yaml_get  # noqa: E402
 from free.chain_repair import acquire_lock as _acquire_lock  # noqa: E402
 from free.chain_repair import exhausted_egress as _exhausted_egress  # noqa: E402
@@ -127,7 +129,7 @@ def _log_rotation_journal(record: dict, *, path=None) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
-    except Exception:
+    except Exception:  # noqa: S110
         pass  # fail-soft : le journal ne doit jamais arrêter la chaîne (T036)
 
 
@@ -254,10 +256,8 @@ def _merge_manifests(payloads: list[dict]) -> dict | None:
             ts = float(payload.get("timestamp") or 0.0)
         except (TypeError, ValueError):
             ts = 0.0
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             version = max(version, int(payload.get("version") or 0))
-        except (TypeError, ValueError):
-            pass
         timestamp = max(timestamp, ts)
         for item in payload.get("servers") or []:
             if not isinstance(item, dict):
@@ -314,24 +314,20 @@ def load_runtime_manifest(*, refresh: bool = True) -> dict | None:
     if cached is not None:
         payloads.append(cached)
     if EMBEDDED.exists():
-        try:
+        with contextlib.suppress(Exception):
             embedded = json.loads(EMBEDDED.read_text(encoding="utf-8"))
             if isinstance(embedded, dict) and embedded.get("servers"):
                 payloads.append(embedded)
-        except Exception:
-            pass
     for name in CONTAINERS:
         payload = _container_json(name, "/gluetun/servers/nordvpn.json")
         if payload and payload.get("servers"):
             payloads.append(payload)
     merged = _merge_manifests(payloads)
     if merged is not None:
-        try:
+        with contextlib.suppress(Exception):
             tmp = GLUETUN_MANIFEST_CACHE.with_suffix(".tmp")
             tmp.write_text(json.dumps(merged), encoding="utf-8")
             os.replace(tmp, GLUETUN_MANIFEST_CACHE)
-        except Exception:
-            pass
     return merged
 
 
@@ -373,7 +369,7 @@ def _station_volume_name(station: int) -> str:
     """Named volume that holds ``/gluetun`` for this station."""
 
     container = "opencode-vpn" if int(station) == 1 else f"opencode-vpn-{int(station)}"
-    try:
+    with contextlib.suppress(Exception):
         proc = subprocess.run(
             [
                 "docker",
@@ -390,8 +386,6 @@ def _station_volume_name(station: int) -> str:
         name = (proc.stdout or "").strip()
         if int(getattr(proc, "returncode", 1)) == 0 and name:
             return name
-    except Exception:
-        pass
     suffix = "" if int(station) == 1 else str(int(station))
     return f"opencode-proxy-one_gluetun{suffix}"
 
@@ -449,10 +443,8 @@ def sync_manifest_to_station(station: int, payload: dict | None) -> bool:
         log(f"manifest sync station {station} failed: {type(exc).__name__}: {exc}")
         return False
     finally:
-        try:
+        with contextlib.suppress(Exception):
             tmp.unlink()
-        except Exception:
-            pass
 
 
 def read_station_manifest(station: int) -> dict | None:
@@ -537,7 +529,7 @@ def _ensure_registry_schema(path: Path) -> None:
     one-off tools from silently falling back to the legacy JSON layout.
     """
 
-    try:
+    with contextlib.suppress(Exception):
         conn = sqlite3.connect(path, timeout=10.0)
         try:
             has = conn.execute(
@@ -554,8 +546,6 @@ def _ensure_registry_schema(path: Path) -> None:
             apply_schema(conn)
         finally:
             conn.close()
-    except Exception:
-        pass
 
 
 def _verified_spares(
@@ -643,7 +633,7 @@ def _record_verified_spare(
         )
     except Exception:
         ttl = 21600.0
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with sqlite3.connect(path) as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO catalog_sources("
@@ -676,8 +666,6 @@ def _record_verified_spare(
                     ts + max(300.0, ttl),
                 ),
             )
-    except Exception:
-        pass
 
 
 def _active_hosts(exclude_station: int | None = None) -> set[str]:
@@ -1428,12 +1416,10 @@ def _clean_station_container(station: int) -> None:
         return
     names = out.decode("utf-8", "ignore").splitlines()
     # [6/6] Marqueur d'op propre pour le détecteur externe du manager.
-    try:
+    with contextlib.suppress(Exception):
         _marker = ROOT / "logs" / f"own_docker_ops_{int(station)}.marker"
         _marker.parent.mkdir(parents=True, exist_ok=True)
         _marker.write_text("", encoding="utf-8")
-    except Exception:
-        pass
     for name in stale_station_containers(names, station):
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60, creationflags=_NO_WINDOW)
 
@@ -1632,9 +1618,7 @@ def _should_restore_previous(
         return False
     if ip in exhausted:
         return False
-    if current_host and current_host == host:
-        return False
-    return True
+    return not (current_host and current_host == host)
 
 
 def _exhausted_ips_from_buckets(buckets, now: float | None = None) -> set[str]:
@@ -1669,12 +1653,10 @@ def _probe_excluded_ips(api_base: str) -> set[str]:
     """
 
     excluded = _ledger_exhausted_ips(api_base) | _reserved_client_ips()
-    try:
+    with contextlib.suppress(Exception):
         from free.client_reserve import probe_blocked_ips
 
         excluded |= probe_blocked_ips()
-    except Exception:
-        pass
     return excluded
 
 
@@ -1689,12 +1671,10 @@ def _reserve_winner(ip: str, host: str, station: int) -> None:
     name = str(host or "").strip()
     if not target or not name:
         return
-    try:
+    with contextlib.suppress(Exception):
         from free.client_reserve import add
 
         add(target, name, int(station) or None)
-    except Exception:
-        pass
 
 
 def _ledger_exhausted_ips(api_base: str) -> set[str]:
@@ -1707,7 +1687,7 @@ def _ledger_exhausted_ips(api_base: str) -> set[str]:
     if not buckets:
         # Local fallback: registry.db is the quota source now. Keep the old
         # JSON path for a one-time migration window.
-        try:
+        with contextlib.suppress(Exception):
             conn = sqlite3.connect(
                 str(ROOT / "logs" / "registry.db"), timeout=10.0
             )
@@ -1720,8 +1700,6 @@ def _ledger_exhausted_ips(api_base: str) -> set[str]:
             finally:
                 conn.close()
             return {str(row[0]) for row in rows if row[0]}
-        except Exception:
-            pass
         try:
             raw = json.loads(
                 (ROOT / "logs" / "quota_ledger.json").read_text(encoding="utf-8")
@@ -1755,10 +1733,8 @@ def mark(
         body["transport"] = transport
     if status == 429:
         body["retry_after"] = retry_after
-    try:
+    with contextlib.suppress(Exception):
         requests.post(api_base + "/api/free/quota/mark", json=body, timeout=60)
-    except Exception:
-        pass
 
 
 _REGISTRY_TRANSPORTS = frozenset({"wireguard", "openvpn-udp", "openvpn-tcp"})
@@ -1916,7 +1892,7 @@ def _record_registry_429(
     path = ROOT / "logs" / "registry.db"
     now = time.time()
     reset_at = now + max(60.0, float(retry_after or 0.0))
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with sqlite3.connect(path, timeout=10.0) as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO catalog_sources("
@@ -1961,8 +1937,6 @@ def _record_registry_429(
                 (str(host or ""), str(ip), float(retry_after or 0.0), reset_at, now),
             )
             conn.commit()
-    except Exception:
-        pass
 
 
 def _should_mark_ledger_429(result) -> bool:
@@ -2010,7 +1984,7 @@ def _post_quota_mark(
     target = str(ip or "").strip()
     if not target:
         return
-    try:
+    with contextlib.suppress(Exception):
         token = (os.getenv("DASHBOARD_TOKEN") or "").strip()
         if not token:
             try:
@@ -2039,8 +2013,6 @@ def _post_quota_mark(
             headers={"X-Dashboard-Token": token} if token else {},
             timeout=5,
         )
-    except Exception:
-        pass
 
 
 async def _probe_with_fallbacks(probe, station: int, primary: str, fallbacks: list[str]):
@@ -2248,10 +2220,8 @@ async def _run_claims(
         nonlocal run_closed
         if audit is not None and not run_closed:
             run_closed = True
-            try:
+            with contextlib.suppress(Exception):
                 audit.finish_run(run_id, outcome, winner_host=host, winner_ip=ip)
-            except Exception:
-                pass
 
     try:
         # [2026-11-03 stale-winner] A new run invalidates the previous winner:
@@ -2851,7 +2821,7 @@ async def _run_claims(
                     openvpn_protocol=openvpn_protocol,
                     dns_mode=(dns_mode if dns_mode != "dot" else None),
                 )
-                if not bind.ok and "crashed" in str(bind.error or ""):
+                if not bind.ok and "crashed" in str(bind.error or ""):  # noqa: SIM102
                     # A sweep bypasses the fork's switch route, so nothing
                     # restarts a crashed VPN loop. Stop/start it in place and
                     # retry the same hostname before giving up on it.

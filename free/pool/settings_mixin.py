@@ -6,6 +6,8 @@ hedge et état des rotations en cours.
 
 from __future__ import annotations
 
+import contextlib
+
 from free.pool._runtime import get_runtime
 
 
@@ -210,7 +212,7 @@ class PoolSettingsMixin:
         if "latency_rotation" in cfg:
             eng = getattr(self, "latency_engine", None)
             if eng is not None:
-                try:
+                with contextlib.suppress(Exception):
                     # [audit 2026-10-30] A partial GUI toggle ({"enabled": x})
                     # used to reset every threshold to EngineConfig defaults.
                     # Merge over the current config before rebuilding.
@@ -220,8 +222,6 @@ class PoolSettingsMixin:
                     if isinstance(cfg.get("latency_rotation"), dict):
                         _base.update(cfg["latency_rotation"])
                     eng.update_config(_base)
-                except Exception:
-                    pass
         # [Axe 3.1] Auto-rotate OFF = stick to the current proxy while
         # usable (rotation only via bad-mark or the rotate endpoint).
         if "socks5_auto_rotate" in cfg:
@@ -260,10 +260,8 @@ class PoolSettingsMixin:
                 self._free_parallel_hedge_max = 1
         # flat keys (dashboard sends free_parallel_routing plat)
         if "free_parallel_enabled" in cfg:
-            try:
+            with contextlib.suppress(Exception):
                 self._free_parallel_enabled = bool(cfg["free_parallel_enabled"])
-            except Exception:
-                pass
         if "free_parallel_routing" in cfg:
             r = str(cfg["free_parallel_routing"] or "round-robin").lower()
             if r in ("round-robin", "failover"):
@@ -273,10 +271,8 @@ class PoolSettingsMixin:
             if m in ("load-balance", "strict", "hedge"):
                 self._free_parallel_mode = m
         if "free_parallel_hedge_delay_ms" in cfg:
-            try:
+            with contextlib.suppress(Exception):
                 self._free_parallel_hedge_delay_ms = max(0, min(2000, int(cfg["free_parallel_hedge_delay_ms"])))
-            except Exception:
-                pass
         # [P1/P3/P4] Hot-reload des blocs de fiabilité. Le body du dashboard
         # peut être partiel : on le fusionne sur la config connue du manager.
         if any(
@@ -290,7 +286,7 @@ class PoolSettingsMixin:
                 "quota_per_ip_by_model",
             )
         ):
-            try:
+            with contextlib.suppress(Exception):
                 _rel_cfg = dict(getattr(self._vpn, "_config", {}) or {})
                 _rel_cfg.update(cfg)
                 _health_cfg = (
@@ -321,10 +317,8 @@ class PoolSettingsMixin:
                 self._rotation_planner.enabled = self._rotation_planner_enabled
                 self._repair_policy = RepairPolicy.from_config(_rel_cfg)
                 self._canary = CanaryRouter(CanaryConfig.from_config(_rel_cfg))
-            except Exception:
-                pass
         # [roadmap] Recharge le flag qualité (canary / rollback à chaud).
-        try:
+        with contextlib.suppress(Exception):
             from free.quality import QualityConfig, get_quality_registry
             from free.selector import StationSelector
 
@@ -335,8 +329,6 @@ class PoolSettingsMixin:
                 self.selector = StationSelector(self.quality, self.quality_cfg, stats_provider=self._quality_stats)
             else:
                 self.selector = None
-        except Exception:
-            pass
 
     def note_hedge_winner(self, winner, primary=None) -> None:
         """Record hedge winner — compta winner-only (loser not counted).
@@ -364,10 +356,8 @@ class PoolSettingsMixin:
             self._note_model_request(getattr(self, "_last_model", None), winner)
             self._note_health_probe(winner, True)
             self._dirty_state = True
-            try:
+            with contextlib.suppress(Exception):
                 winner.note_free_request()
-            except Exception:
-                pass
             ip = getattr(winner, "current_ip", None) or getattr(winner, "pid", "unknown") or "unknown"
             if ip not in per["ip_stats"]:
                 per["ip_stats"][ip] = {
@@ -385,7 +375,7 @@ class PoolSettingsMixin:
             if getattr(winner, "pid", None) and isinstance(winner, Socks5Endpoint):
                 self._socks5_current = winner
             # hedge observability
-            try:
+            with contextlib.suppress(Exception):
                 self._hedge_wins["total"] += 1
                 if primary is not None and winner is primary:
                     self._hedge_wins["primary"] += 1
@@ -393,8 +383,6 @@ class PoolSettingsMixin:
                     self._hedge_wins["hedge"] += 1
                 else:
                     self._hedge_wins["primary"] += 1
-            except Exception:
-                pass
         except Exception as e:
             logger.debug("[free-ip] note_hedge_winner failed: %s", e)
 
@@ -414,10 +402,8 @@ class PoolSettingsMixin:
             per["request_count"] += 1
             self._note_model_request(getattr(self, "_last_model", None), loser)
             self._dirty_state = True
-            try:
+            with contextlib.suppress(Exception):
                 loser.note_free_request()
-            except Exception:
-                pass
             ip = getattr(loser, "current_ip", None) or getattr(loser, "pid", "unknown") or "unknown"
             if ip not in per["ip_stats"]:
                 per["ip_stats"][ip] = {

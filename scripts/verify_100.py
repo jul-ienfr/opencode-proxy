@@ -17,6 +17,7 @@ Refs: opencode.py:1716/1737/2202/2276, vpn_manager.py:1061/1412/1417/1765/1790/3
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import pathlib
 import re
@@ -139,7 +140,7 @@ def check_4_healthy_invariant():
             return fail(
                 "4/15 FAIL: invariant healthy != sum(connected) -- free_ip_pool.py:1755 / dashboard/api.py:2844"
             )
-    except Exception:
+    except Exception:  # noqa: S110
         pass  # already failed in 2 if needed
     return ok("4/15 invariant healthy==sum(connected) (free_ip_pool.py:1755)")
 
@@ -159,7 +160,7 @@ def check_5_routable():
 
 def check_6_ips_distinct():
     out = sh(["curl", "-s", "http://localhost:4000/api/vpn-status"])
-    try:
+    with contextlib.suppress(Exception):
         d = json.loads(out)
         ips = [s.get("current_ip") for s in d.get("stations", []) if s.get("current_ip")]
         if len(ips) == 4 and len(set(ips)) != 4:
@@ -168,8 +169,6 @@ def check_6_ips_distinct():
             return fail(
                 f"6/15 FAIL: healthy 4 mais ips {ips} (manque current_ip) -- vpn_manager.py:1903 tunnel sans réponse"
             )
-    except Exception:
-        pass
     return ok("6/15 current_ip 4 distinctes (vpn_manager.py:1765)")
 
 

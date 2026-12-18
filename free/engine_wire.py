@@ -5,6 +5,8 @@ Corps déplacé verbatim ; globales liées via ``free._engine_runtime``.
 
 from __future__ import annotations
 
+import contextlib
+
 # ruff: noqa: F821, F841  # noms de la façade injectés par le proxy runtime
 from free._engine_runtime import get_runtime
 
@@ -412,7 +414,7 @@ def _free_wire_body(
         # outil, la note système interdit explicitement tout appel.
         wire["tool_choice"] = "auto"
     if need_key:
-        try:
+        with contextlib.suppress(Exception):
             # Parité options() : promptCacheKey = sessionID de la conversation
             # (meilleur hit-rate que la session globale quand le corps porte
             # un chaînage `conversation` ; repli global sinon).
@@ -422,8 +424,6 @@ def _free_wire_body(
                 if isinstance(_conv, str) and _conv
                 else _free_session_id(egress_ip)
             )
-        except Exception:
-            pass
     forced = False
     if need_stream:
         wire["stream"] = True
@@ -487,7 +487,7 @@ def _free_wire_body(
         from app.protocol.mapping import ensure_deepseek_reasoning as _ensure_ds_reasoning  # type: ignore[attr-defined]
 
         _ensure_ds_reasoning(wire.get("messages") or [], str(wire.get("model") or ""))
-    except Exception:
+    except Exception:  # noqa: S110
         pass  # jamais bloquant : un corps sans défaut vaut mieux qu'un 500 local
     # Toute liste d'outils qui part en amont passe par le même filtre, y
     # compris la grille officielle reconstruite pour un summary.

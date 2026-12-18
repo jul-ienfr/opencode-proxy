@@ -6,6 +6,8 @@ updater.
 
 from __future__ import annotations
 
+import contextlib
+
 from vpn._runtime import get_runtime
 
 
@@ -103,10 +105,8 @@ class VpnUpdateMixin:
     def _release_update_lock(self) -> None:
         rt = get_runtime()
         os = rt.os
-        try:
+        with contextlib.suppress(OSError):
             os.remove(self._UPDATE_LOCK_PATH)
-        except OSError:
-            pass
 
     async def apply_update(self, check_opportune: bool = False) -> dict:
         """Apply a pending update: recreate the container with the new image,
@@ -268,12 +268,10 @@ class VpnUpdateMixin:
         in_window = start_h <= time.localtime().tm_hour < end_h
         if not in_window:
             return False
-        if (
+        return bool(
             self._last_free_request_at is None
             or time.monotonic() - self._last_free_request_at >= self._update_idle_minutes * 60
-        ):
-            return True
-        return False
+        )
 
     async def _updater_loop(self) -> None:
         """Background loop: detect available updates and apply them at the

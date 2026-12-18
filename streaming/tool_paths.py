@@ -8,6 +8,7 @@ Ces fonctions sont pures et partagées entre le handler et le middleware SSE.
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import json
 import re
@@ -124,12 +125,10 @@ def heal_tool_arguments(
     """Remappe les racines factices et renomme vers la clé de chemin attendue."""
     text = str(arguments or "")
     if path_map:
-        try:
+        with contextlib.suppress(Exception):
             from free.station_identity import translate_paths
 
             text = translate_paths(text, path_map, json_escape=True)
-        except Exception:
-            pass
     expected = expected_path_key(name)
     if not expected:
         return text

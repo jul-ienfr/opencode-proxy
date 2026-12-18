@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from typing import Any
 
@@ -178,7 +179,7 @@ def register_proxy_backend_routes(
             ipv6=ipv6,
         )
         if result.get("opencode_ok") and pool is not None:
-            try:
+            with contextlib.suppress(Exception):
                 endpoint = next(
                     (
                         ep
@@ -195,8 +196,6 @@ def register_proxy_backend_routes(
                         health.repair_succeeded()
                     pool._station_health.observe(station, True)
                     pool._station_health.observe(station, True)
-            except Exception:
-                pass
         return result
 
     @app.post("/api/vpn/socks5/rotate")

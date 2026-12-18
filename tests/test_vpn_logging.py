@@ -24,6 +24,7 @@ Covered here (offline, temp-file isolated):
   * attach_panel_logger is idempotent (no duplicate handler add)
 """
 
+import contextlib
 import logging
 import re
 
@@ -43,10 +44,8 @@ def vpn_log(tmp_path):
     # Baseline: strip any handler a previous test / the app attached.
     for h in list(logger.handlers):
         logger.removeHandler(h)
-        try:
+        with contextlib.suppress(Exception):
             h.close()
-        except Exception:
-            pass
     old_level = logger.level
     logger.setLevel(logging.NOTSET)
     _disp.set_debug_log_file(str(logfile))
@@ -55,16 +54,12 @@ def vpn_log(tmp_path):
     # FileHandle stays locked on the tmp file (Windows file lock).
     for h in list(logger.handlers):
         logger.removeHandler(h)
-        try:
+        with contextlib.suppress(Exception):
             h.close()
-        except Exception:
-            pass
     logger.setLevel(old_level)
     if _disp._debug_file is not None:
-        try:
+        with contextlib.suppress(Exception):
             _disp._debug_file.close()
-        except Exception:
-            pass
     _disp._debug_file = None
     _disp._debug_file_path = None
     _disp._extra_handlers = []

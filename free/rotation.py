@@ -52,6 +52,7 @@ Historicité — docstring latency_rotation.py :
 from __future__ import annotations
 
 import calendar
+import contextlib
 import logging
 import os
 import time
@@ -651,10 +652,8 @@ class LatencyRotationEngine:
             self._trackers[key] = tr
             # [audit-2026-10-24 Phase2] vraie LRU OrderedDict (était
             # pop(next(iter())) arbitraire). Touche en fin, éviction oldest.
-            try:
+            with contextlib.suppress(Exception):
                 self._trackers.move_to_end(key)  # type: ignore[attr-defined]
-            except Exception:
-                pass
             while len(self._trackers) > 300:  # borne mémoire globale
                 try:
                     self._trackers.popitem(last=False)  # type: ignore[attr-defined, call-arg]
@@ -668,11 +667,9 @@ class LatencyRotationEngine:
             try:
                 self._trackers.move_to_end(key)  # type: ignore[attr-defined]
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     _tr = self._trackers.pop(key)
                     self._trackers[key] = _tr
-                except Exception:
-                    pass
         return tr
 
     # ── cooldowns ─────────────────────────────────────────────────────
@@ -686,10 +683,8 @@ class LatencyRotationEngine:
         else:
             self.total_soft += 1
         _lat_logger.info("[latency] %s cooldown st%s ip=%s %.0fs", kind, sid, ip, dur)
-        try:
+        with contextlib.suppress(Exception):
             self._maybe_persist_engine_state()
-        except Exception:
-            pass
 
     def _engine_state_file(self) -> str:
         try:
@@ -703,7 +698,7 @@ class LatencyRotationEngine:
         # Persist détaillée : cooldowns avec TTL restant + compteurs +
         # soft_history. Débouncée 60s (mark = rare, pas hot path requête).
         # Sauf sous pytest (isolation).
-        try:
+        with contextlib.suppress(Exception):
             if under_test():
                 return
             now = self._now()
@@ -711,8 +706,6 @@ class LatencyRotationEngine:
                 return
             self._last_engine_persist_at = now
             self._save_engine_state()
-        except Exception:
-            pass
 
     def _save_engine_state(self) -> None:
         try:
@@ -749,17 +742,13 @@ class LatencyRotationEngine:
                     rem = float(e.get("remaining", 0))
                     if rem > 0 and kind in (COOLDOWN_SOFT, COOLDOWN_HARD):
                         self._cooldowns[(sid, ip)] = (kind, now + rem)
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
-            try:
+            with contextlib.suppress(Exception):
                 self._soft_history = {(int(s), str(i)) for s, i in (data.get("soft_history") or [])}
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 self.total_soft = int(data.get("total_soft", 0))
                 self.total_hard = int(data.get("total_hard", 0))
-            except Exception:
-                pass
             _lat_logger.info("[latency] engine state restauré (%d cooldowns)", len(self._cooldowns))
         except Exception as e:
             _lat_logger.debug("[latency] load engine state KO: %s", e)
@@ -945,10 +934,8 @@ def get_engine() -> LatencyRotationEngine:
     global _ENGINE
     if _ENGINE is None:
         _ENGINE = LatencyRotationEngine()
-        try:
+        with contextlib.suppress(Exception):
             from config.settings import IP_ROTATION
 
             _ENGINE.update_config(dict(IP_ROTATION.get("latency_rotation") or {}))
-        except Exception:
-            pass
     return _ENGINE

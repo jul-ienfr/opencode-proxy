@@ -10,6 +10,7 @@ freshest snapshot, and the SSE stream must not be flooded.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import threading
@@ -52,10 +53,8 @@ class EventManager:
 
     async def unsubscribe(self, queue):
         with self._lock:
-            try:
+            with contextlib.suppress(ValueError):
                 self._subscribers.remove(queue)
-            except ValueError:
-                pass
             self._vpn_last.pop(queue, None)
             self._vpn_pending.pop(queue, None)
             logger.debug("[sse] subscriber removed, count=%d", len(self._subscribers))
@@ -74,7 +73,7 @@ class EventManager:
                 queue.get_nowait()
                 queue.put_nowait(payload)
                 logger.debug("[sse] slow subscriber: oldest event evicted (event=%s)", event)
-            except Exception:
+            except Exception:  # noqa: S110
                 pass  # closed/destroyed queue
 
     def _deliver(self, queue, payload: str, event: str):

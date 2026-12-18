@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import socket
 import ssl
 import sys
@@ -29,7 +30,7 @@ def test_proxy_mitm_self_signed_is_rejected():
         port = server.getsockname()[1]
 
         def serve() -> None:
-            try:
+            with contextlib.suppress(Exception):
                 conn, _ = server.accept()
                 conn.recv(4096)
                 # Le proxy malveillant accepte le CONNECT puis tente de se faire
@@ -41,20 +42,17 @@ def test_proxy_mitm_self_signed_is_rejected():
                 tls.recv(4096)
                 tls.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
                 tls.close()
-            except Exception:
-                pass
 
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
         proxy = f"http://127.0.0.1:{port}"
         try:
-            with pytest.raises(Exception) as excinfo:
-                with requests.Session(trust_env=False) as session:
-                    session.get(
-                        "https://opencode.ai/",
-                        proxies={"http": proxy, "https": proxy},
-                        timeout=5,
-                    )
+            with pytest.raises(Exception) as excinfo, requests.Session(trust_env=False) as session:
+                session.get(
+                    "https://opencode.ai/",
+                    proxies={"http": proxy, "https": proxy},
+                    timeout=5,
+                )
             message = str(excinfo.value).lower()
             assert "certificate" in message or "ssl" in message, message
         finally:

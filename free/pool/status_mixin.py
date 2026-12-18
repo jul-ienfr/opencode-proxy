@@ -5,6 +5,8 @@ Construction du rapport get_status (stations, quotas, identités, capacité) agr
 
 from __future__ import annotations
 
+import contextlib
+
 from free.pool._runtime import get_runtime
 
 
@@ -306,10 +308,8 @@ class PoolStatusMixin:
         for _s in stations:
             _vpn_s = _s.get("vpn") or {}
             _h = _s.get("health") or {}
-            try:
+            with contextlib.suppress(Exception):
                 _auth_failures_30m += int(_vpn_s.get("auth_fail_30min", 0) or 0)
-            except Exception:
-                pass
             _repair_attempts_n += int(_h.get("repair_attempts", 0) or 0)
             _repair_success_n += int(_h.get("repair_successes", 0) or 0)
             if _h.get("state") == "parked":

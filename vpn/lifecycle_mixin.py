@@ -7,6 +7,7 @@ branchement docker.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 from vpn._runtime import get_runtime
 
@@ -165,19 +166,15 @@ class VpnLifecycleMixin:
         self._desired_connected = False
         self._enabled = False
         self._started = False
-        try:
+        with contextlib.suppress(Exception):
             await self.request_rotation_cancel(cap=2.0)
-        except Exception:
-            pass
 
         async def _cancel_task(task) -> None:
             if task is None or task is asyncio.current_task():
                 return
             task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError, TimeoutError, Exception):
                 await asyncio.wait_for(asyncio.shield(task), timeout=2.0)
-            except (asyncio.CancelledError, TimeoutError, Exception):
-                pass
 
         for _attr in (
             "_startup_connect_task",
@@ -192,10 +189,8 @@ class VpnLifecycleMixin:
         ):
             _task = getattr(self, _attr, None)
             await _cancel_task(_task)
-            try:
+            with contextlib.suppress(Exception):
                 setattr(self, _attr, None)
-            except Exception:
-                pass
         # Écriture synchrone : ne pas recréer une `_save_state_task` après
         # l'annulation de toutes les tâches.
         try:
@@ -451,10 +446,8 @@ class VpnLifecycleMixin:
         self._rotation_cancel_requested = True
         task = getattr(self, "_rotation_task", None)
         if task is not None and not task.done():
-            try:
+            with contextlib.suppress(Exception):  # timeout/RotationFailed/cancel : teardown
                 await asyncio.wait_for(asyncio.shield(task), timeout=cap)
-            except Exception:
-                pass  # timeout/RotationFailed/cancel : on rend la main au teardown
         self._rotation_cancel_requested = False
 
     async def _connect_next_impl(self) -> str:
@@ -889,8 +882,6 @@ class VpnLifecycleMixin:
                 flag = "text" in _inspect.signature(self._check_auth_failed).parameters
             except (TypeError, ValueError):
                 flag = False
-            try:
+            with contextlib.suppress(Exception):
                 self._auth_check_text_flag = bool(flag)
-            except Exception:
-                pass
         return bool(flag)

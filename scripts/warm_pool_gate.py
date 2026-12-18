@@ -8,6 +8,7 @@ cache.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import time
 from pathlib import Path
@@ -126,15 +127,13 @@ def _warm_pool_pick(
                 best = (ip_s, str(hostname or ""), str(tr or ""), str(model or ""))
         if best is None:
             return None
-        try:
+        with contextlib.suppress(Exception):
             _del = sqlite3.connect(path)
             try:
                 _del.execute("DELETE FROM warm_pool WHERE ip = ?", (best[0],))
                 _del.commit()
             finally:
                 _del.close()
-        except Exception:
-            pass
         return best
     except Exception:
         return None

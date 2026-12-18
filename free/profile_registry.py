@@ -25,7 +25,7 @@ STATUS_VERIFIED = "verified"
 STATUS_STALE = "stale"
 STATUS_REJECTED = "rejected"
 
-VERDICT_PASS = "pass"
+VERDICT_PASS = "pass"  # noqa: S105
 VERDICT_QUOTA = "quota"
 VERDICT_REJECT = "reject"
 VERDICT_TRANSIENT = "transient"

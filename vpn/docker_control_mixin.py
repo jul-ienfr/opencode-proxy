@@ -6,6 +6,7 @@ status, IP publique, pin pays) et pin gated.
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 
 from vpn._runtime import get_runtime
@@ -53,10 +54,8 @@ class VpnDockerControlMixin:
         # compose lent ne doit pas faire accuser un changement à tort).
         _mut = _is_mutating_docker_op(args)
         if _mut:
-            try:
+            with contextlib.suppress(Exception):
                 self._last_own_docker_op_at = self._now_fn()
-            except Exception:
-                pass
         try:
             return subprocess.run(
                 ["docker", *args],
@@ -72,20 +71,16 @@ class VpnDockerControlMixin:
             raise RuntimeError("CLI docker introuvable dans le PATH") from _fnf
         finally:
             if _mut:
-                try:
+                with contextlib.suppress(Exception):
                     self._last_own_docker_op_at = self._now_fn()
-                except Exception:
-                    pass
             if loop is not None and op_ev is not None:
                 # Stale-decrement guard: the rotation's teardown bumped the
                 # generation, so this op belongs to a dead rotation — leave
                 # the (new) count untouched. max(0, …) is belt-and-braces.
                 if self._rotation_op_generation == gen:
                     self._rotation_op_count = max(0, self._rotation_op_count - 1)
-                try:
+                with contextlib.suppress(RuntimeError):  # boucle déjà fermée au shutdown
                     loop.call_soon_threadsafe(op_ev.set)
-                except RuntimeError:
-                    pass  # loop already closed at shutdown — nothing to wake
 
     def _read_live_compose_pin(self, station: int) -> tuple[str, str, bool, bool]:
         """Read the supervisor-written pin from `.env` before every compose.
@@ -165,10 +160,8 @@ class VpnDockerControlMixin:
                         _global_sc = _line.split("=", 1)[1].strip().strip('"').strip("'")
                     elif _line.startswith("SERVER_COUNTRIES_STATION"):
                         _k, _, _v = _line.partition("=")
-                        try:
+                        with contextlib.suppress(ValueError, IndexError):
                             _station_sc[int(_k.rsplit("STATION", 1)[1])] = _v.strip().strip('"').strip("'")
-                        except (ValueError, IndexError):
-                            pass
             if _global_sc:
                 env["SERVER_COUNTRIES"] = _global_sc
             for _s in stations or [self._station]:
@@ -223,7 +216,7 @@ class VpnDockerControlMixin:
         # compose : le reconcile de boot lit ce fichier. Sans cette écriture,
         # un flip mémoire pouvait laisser `.env` stale et recréer une boucle
         # de divergence (F-01/G2).
-        try:
+        with contextlib.suppress(Exception):
             from ops.env_store import update_env
 
             _env_path = os.path.join(
@@ -236,8 +229,6 @@ class VpnDockerControlMixin:
                     for s in (stations or [self._station])
                 },
             )
-        except Exception:
-            pass
         return env
 
     async def _await_rotation_ops_drained(self) -> None:
@@ -410,11 +401,9 @@ class VpnDockerControlMixin:
                     self._auto_wg_egress_ticks,
                 )
                 self.arm_egress_watchdog()
-                try:
+                with contextlib.suppress(Exception):
                     if self._watchdog_event is not None:
                         self._watchdog_event.set()
-                except Exception:
-                    pass
             logger.debug(
                 "[vpn] control server %s %s rc=%d: %s",
                 method,
@@ -429,11 +418,9 @@ class VpnDockerControlMixin:
             self._control_last_error = combined.strip()[:200]
             logger.warning("[vpn] control 401 (body) station %s — arm watchdog", self._station)
             self.arm_egress_watchdog()
-            try:
+            with contextlib.suppress(Exception):
                 if self._watchdog_event is not None:
                     self._watchdog_event.set()
-            except Exception:
-                pass
         out = (result.stdout or "").splitlines()
         return [ln.strip() for ln in out if ln.strip()]
 
@@ -530,10 +517,8 @@ class VpnDockerControlMixin:
         _auth_connect_done = rt._auth_connect_done
         if not getattr(self, "_pin_auth_released", False):
             self._pin_auth_released = True
-            try:
+            with contextlib.suppress(Exception):
                 _auth_connect_done()
-            except Exception:
-                pass
 
     async def _control_pin_country_gated(self, country: str, timeout: float = 60.0, catchup: float = 0.0) -> bool:
         """Corps du pin control, appelé SOUS slot de la gate _auth_gate
@@ -609,21 +594,17 @@ class VpnDockerControlMixin:
                 body_low = lines[0].lower()
                 if ("choices" in body_low or "hostnames" in body_low) and hostnames:
                     for h in hostnames:
-                        try:
+                        with contextlib.suppress(Exception):
                             VPNManager._recent_servers.pop(h, None)
-                        except Exception:
-                            pass
                         # Blacklist rejected hostnames so next fetch skips them
                         # [plan 30/08 Lot A2] TTL progressif configuré (plus de 24 h en dur)
-                        try:
+                        with contextlib.suppress(Exception):
                             _now_ts = time.time()
                             self._failed_hosts[h] = {
                                 "failures": 1,
                                 "first_failed_at": _now_ts,
                                 "bad_until": _now_ts + _host_ttl_seconds(1, self._config),
                             }
-                        except Exception:
-                            pass
                     logger.warning(
                         "[vpn] control pin %s rejected (choices/hostnames): %s — blacklisted %d hosts, retrying "
                         "filtered",
@@ -653,7 +634,7 @@ class VpnDockerControlMixin:
                                 sel3 = {"countries": [country]}
                                 payload3 = json.dumps({"provider": {"server_selection": sel3}}, separators=(",", ":"))
                                 lines3 = await self._control_exec("PUT", "/v1/vpn/settings", body=payload3, timeout=10)
-                                if lines3 and lines3[0].strip().lower() not in ("running", ""):
+                                if lines3 and lines3[0].strip().lower() not in ("running", ""):  # noqa: SIM102
                                     if "choices" not in lines3[0].lower() and "hostnames" not in lines3[0].lower():
                                         logger.warning("[vpn] country-only pin rejected: %s", lines3[0][:200])
                                         return False
@@ -668,7 +649,7 @@ class VpnDockerControlMixin:
                             sel3 = {"countries": [country]}
                             payload3 = json.dumps({"provider": {"server_selection": sel3}}, separators=(",", ":"))
                             lines3 = await self._control_exec("PUT", "/v1/vpn/settings", body=payload3, timeout=10)
-                            if lines3 and lines3[0].strip().lower() not in ("running", ""):
+                            if lines3 and lines3[0].strip().lower() not in ("running", ""):  # noqa: SIM102
                                 if "choices" not in lines3[0].lower() and "hostnames" not in lines3[0].lower():
                                     logger.warning("[vpn] country-only pin rejected: %s", lines3[0][:200])
                                     return False
@@ -727,19 +708,15 @@ class VpnDockerControlMixin:
             if not hostnames:
                 return
             chosen = hostnames[0]
-            try:
+            with contextlib.suppress(Exception):
                 self._record_used_server(chosen)
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 _cache = getattr(self, "_nord_loads_cache", None)
                 _entries = (_cache[1].get(country) if _cache else None) or []
                 for _h, _load in _entries:
                     if _h == chosen:
                         self._server_load = float(_load)
                         break
-            except Exception:
-                pass
 
         while time.monotonic() < deadline:
             # Scan BEFORE leaning on the status reply: gluetun can report
@@ -778,15 +755,14 @@ class VpnDockerControlMixin:
                             if await self.get_public_ip() is not None:
                                 await _on_success()
                                 return True  # a real IP through the tunnel
-                        except Exception:
+                        except Exception:  # noqa: S110
                             pass  # probe slipped — keep waiting
                         await asyncio.sleep(self._pin_scan_interval)
                 await _on_success()
                 return True
-            if status is False:
-                if not stopped_warned:
-                    logger.warning("[vpn] control pin %s: VPN reports stopped", country)
-                    stopped_warned = True
+            if status is False and not stopped_warned:
+                logger.warning("[vpn] control pin %s: VPN reports stopped", country)
+                stopped_warned = True
             await asyncio.sleep(self._pin_scan_interval)
         logger.warning("[vpn] control pin %s: not running after %.0fs", country, timeout)
         return False

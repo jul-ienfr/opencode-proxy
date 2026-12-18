@@ -38,7 +38,7 @@ def _aggregate(
         FROM qualification_attempts
         WHERE transport = ?{where}
         ORDER BY finished_at
-        """,
+        """,  # noqa: S608
         params,
     ).fetchall()
     attempts_count = len(rows)

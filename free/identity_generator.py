@@ -160,7 +160,7 @@ def generate_many(
             raise ValueError(f"client inconnu: {c!r}")
     out: list[dict] = []
     for i in range(max(0, int(count or 0))):
-        out.append(
+        out.append(  # noqa: PERF401
             generate_profile(
                 version=versions[i % len(versions)],
                 client=clients[i % len(clients)],

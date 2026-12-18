@@ -12,6 +12,7 @@ Typé pour `mypy --strict` (charte §3.7 sur nouveaux modules).
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import ipaddress
 import logging
@@ -84,12 +85,10 @@ def lan_cidrs() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
     # borne simple : max 32 configs distinctes
     if len(_lan_cidrs_cache) > 32:
         # éviction FIFO de la plus ancienne
-        try:
+        with contextlib.suppress(Exception):
             oldest = next(iter(_lan_cidrs_cache))
             if oldest != key:
                 del _lan_cidrs_cache[oldest]
-        except Exception:
-            pass
     return parsed
 
 

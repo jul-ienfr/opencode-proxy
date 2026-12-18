@@ -32,6 +32,7 @@ not applied to a working station.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as _dt
 import ipaddress
 import json
@@ -139,11 +140,9 @@ def _log(message: str) -> None:
     line = f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {message}"
     with LOCK:
         print(line, flush=True)
-        try:
+        with contextlib.suppress(Exception):  # noqa: SIM117
             with open(LOG_PATH, "a", encoding="utf-8") as f:
                 f.write(line + "\n")
-        except Exception:
-            pass
 
 
 def _load_state() -> dict:
@@ -226,7 +225,7 @@ def _egress(port: int, local_dns: bool) -> str:
                 timeout=5,
                 impersonate="chrome",
             ).text.strip()
-        except Exception:
+        except Exception:  # noqa: S112
             continue
         if _valid_ip(text):
             return text
@@ -302,10 +301,8 @@ def _probe(port: int, ip: str, body: dict, imp: str, fp: dict | None):
             )
             status = resp.status_code
             retry_after = resp.headers.get("retry-after") or ""
-            try:
+            with contextlib.suppress(Exception):
                 resp.close()
-            except Exception:
-                pass
             return status, retry_after, "local" if local_dns else "remote"
         except Exception as exc:
             last_error = f"{type(exc).__name__}: {exc}"
@@ -695,10 +692,7 @@ def main() -> int:
 
     base = args.proxy_url.rstrip("/")
     api_countries, counts = _countries_from_api()
-    if args.countries:
-        countries = [c.strip() for c in args.countries.split(",") if c.strip()]
-    else:
-        countries = api_countries
+    countries = [c.strip() for c in args.countries.split(",") if c.strip()] if args.countries else api_countries
 
     with open(ROOT / "free" / "official_payload.json", encoding="utf-8") as f:
         body = json.load(f)["body"]

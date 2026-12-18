@@ -7,6 +7,7 @@ consumes the full SSE body, so a slow model cannot block the allocator.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import time
@@ -141,10 +142,8 @@ class StationProbe:
                         # A slow first frame is not proof of a dead IP. Keep
                         # the status-only verdict rather than false-negative it.
                         valid, validation = True, f"validate-timeout:{type(exc).__name__}"
-                try:
+                with contextlib.suppress(Exception):
                     resp.close()
-                except Exception:
-                    pass
                 return ProbeResult(
                     status=status,
                     tested_at=tested_at,
@@ -167,7 +166,7 @@ class StationProbe:
         """
 
         content = self._wire_bytes(model, version)
-        headers = self._headers("0.0.0.0", version)
+        headers = self._headers("0.0.0.0", version)  # noqa: S104
         stable = {
             "endpoint": ENDPOINT,
             "version": str(version),
@@ -182,14 +181,12 @@ class StationProbe:
 
     @staticmethod
     def _read_small_body(resp: Any, limit: int = 4096) -> str:
-        try:
+        with contextlib.suppress(Exception):
             text = getattr(resp, "text", "")
             if callable(text):
                 text = text()
             if text:
                 return str(text)[:limit]
-        except Exception:
-            pass
         try:
             raw = getattr(resp, "content", b"") or b""
             if isinstance(raw, bytes):

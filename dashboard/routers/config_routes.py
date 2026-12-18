@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import threading
 import time
@@ -59,10 +60,8 @@ def register_config_routes(
                 local_ips = local_ips_cache[1]
             else:
                 local_ips = local_ips_cache[1] if local_ips_cache else []
-                try:
+                with contextlib.suppress(Exception):
                     asyncio.create_task(asyncio.to_thread(get_local_ips))
-                except Exception:
-                    pass
         except Exception:
             local_ips = []
         manager = _manager()
@@ -72,10 +71,8 @@ def register_config_routes(
             # boot plus long que le délai synchrone de ServerManager.start().
             refresh = getattr(manager, "refresh_state", None)
             if callable(refresh):
-                try:
+                with contextlib.suppress(Exception):
                     refresh()
-                except Exception:
-                    pass
         try:
             port = int(getattr(manager, "port", default_port)) if manager else default_port
         except (TypeError, ValueError):
@@ -194,10 +191,8 @@ def register_config_routes(
         if "routing" in body:
             env_updates["API_KEY_ROUTING"] = body["routing"]
             if set_api_key_routing is not None:
-                try:
+                with contextlib.suppress(Exception):
                     set_api_key_routing(str(body["routing"]))
-                except Exception:
-                    pass
 
         if "lang" in body:
             env_updates["PROXY_LANG"] = body["lang"]

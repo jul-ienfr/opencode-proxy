@@ -8,6 +8,8 @@ de module sont liées à l'appel via ``vpn._runtime`` (patchs de test actifs).
 
 from __future__ import annotations
 
+import contextlib
+
 from vpn._runtime import get_runtime
 
 
@@ -63,10 +65,8 @@ class StackLifecycleMixin:
         except Exception:
             return False
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 await client.aclose()
-            except Exception:
-                pass
 
     async def _wg_canary_alive(self, reason: str) -> bool:
         """True si le chemin WireGuard fait VRAIMENT passer du trafic.
@@ -121,7 +121,7 @@ class StackLifecycleMixin:
             _bringup_failed = True
             logger.warning("[vpn-canary] bring-up échoué: %s", e)
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 await asyncio.to_thread(
                     self._docker_run,
                     [
@@ -134,8 +134,6 @@ class StackLifecycleMixin:
                     ],
                     120,
                 )
-            except Exception:
-                pass
         if _bringup_failed and not ok:
             # [PC-7] échec d'infra, pas preuve d'egress négative : verdict
             # INDÉTERMINÉ — pas de cache FAIL (retry dès le prochain tick),
@@ -307,7 +305,7 @@ class StackLifecycleMixin:
                     continue
                 out.append(ln)
             for key in sorted(station_keys - seen):
-                out.append(f"{key}={mode}")
+                out.append(f"{key}={mode}")  # noqa: PERF401
             tmp = env_path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write("\n".join(out) + "\n")
@@ -376,11 +374,9 @@ class StackLifecycleMixin:
         # targeted manager: leaving the others on a stale effective stack
         # made the next flip recreate a fleet that was already correct.
         for _m in _target_managers:
-            try:
+            with contextlib.suppress(Exception):
                 _m._stack_effective = mode
                 _m._stack_since = self._now_fn()
-            except Exception:
-                pass
         self._stack_since = self._now_fn()
         self._last_flip_blocked_reason = None  # [Bug #4] clear on successful flip
         # [Bug #3] Invalider le cache canari après flip OV→WG réussi — le verdict
@@ -394,7 +390,7 @@ class StackLifecycleMixin:
             self._cascade_reset()
         # [PR2 P2.1] Start cascade timer at APPLICATION, not decision — otherwise
         # the 30-90s compose recreate consumes the budget before step 0.
-        if mode == "openvpn" and previous == "wireguard" and self._cascade_enabled:
+        if mode == "openvpn" and previous == "wireguard" and self._cascade_enabled:  # noqa: SIM102
             if not self._cascade_is_active():
                 self._cascade_start()
         if auto:
@@ -472,7 +468,7 @@ class StackLifecycleMixin:
                 else:
                     out.append(ln)
             for key in sorted(wanted.keys() - seen):
-                out.append(f"{key}={wanted[key]}")
+                out.append(f"{key}={wanted[key]}")  # noqa: PERF401
             tmp = env_path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write("\n".join(out) + "\n")
@@ -570,9 +566,10 @@ class StackLifecycleMixin:
                 elif self._config.get("custom_ovpn_file") and stripped.startswith(per_port_key + "="):
                     out.append(f"{per_port_key}={target_port_str}")
                     seen_port = True
-                elif stripped.startswith("OPENVPN_PROTOCOL=") and not stripped.startswith("OPENVPN_PROTOCOL_STATION"):
-                    out.append(ln)
                 elif (
+                    stripped.startswith("OPENVPN_PROTOCOL=")
+                    and not stripped.startswith("OPENVPN_PROTOCOL_STATION")
+                ) or (
                     self._config.get("custom_ovpn_file")
                     and stripped.startswith("OPENVPN_ENDPOINT_PORT=")
                     and not stripped.startswith("OPENVPN_ENDPOINT_PORT_STATION")
@@ -623,10 +620,8 @@ class StackLifecycleMixin:
             if self._config.get("custom_ovpn_file"):
                 self._ovpn_endpoint_port_effective = target_port_str
                 self._ovpn_endpoint_port = target_port_str
-                try:
+                with contextlib.suppress(ValueError):
                     self._ovpn_port_idx = self._ovpn_ports.index(f"{protocol}:{target_port_str}")
-                except ValueError:
-                    pass
             # [fiab 09/09] flip = recréation = nouvelle connexion = VRAI AUTH :
             # gate avant le compose, slot libéré dès le compose lancé (le
             # wait_healthy qui suit ne fait que poller).
@@ -650,14 +645,12 @@ class StackLifecycleMixin:
             return False
         # Per-station independent: no propagate to siblings (auto hétérogène)
         # Persist selected (global fallback)
-        try:
+        with contextlib.suppress(Exception):
             from config.settings import yaml_set
 
             yaml_set("ip_rotation", "ovpn_protocol", protocol)
             if self._config.get("custom_ovpn_file"):
                 yaml_set("ip_rotation", "ovpn_endpoint_port", target_port_str)
-        except Exception:
-            pass
         if self._config.get("custom_ovpn_file"):
             self._flips.append(
                 {

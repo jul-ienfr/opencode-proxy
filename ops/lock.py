@@ -15,6 +15,7 @@ doit voir le message FATAL figé, contrat ``test_phase0_contracts.py``).
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 from collections.abc import Callable
@@ -33,7 +34,7 @@ def _port_listening(host: str, port: int, timeout: float = 0.4) -> bool | None:
     try:
         import socket
 
-        cible = "127.0.0.1" if host in ("", "0.0.0.0", "::") else host
+        cible = "127.0.0.1" if host in ("", "0.0.0.0", "::") else host  # noqa: S104
         with socket.create_connection((cible, int(port)), timeout=timeout):
             return True
     except Exception:
@@ -65,19 +66,17 @@ def diagnose_holder(lock_path: str, *, host: str | None = None, port: int | None
     except Exception:
         pid = ""
     if not pid:
-        try:
+        with contextlib.suppress(Exception):
             with open(lock_path, encoding="ascii", errors="replace") as handle:
                 contenu = (handle.read() or "").strip()
             if contenu.startswith("pid="):
                 pid = contenu[4:].strip()
-        except Exception:
-            pass
     if pid:
         lignes.append(f"       holder pid: {pid}")
     if host is None or port is None:
         return lignes
     ecoute = _port_listening(host, int(port))
-    cible = f"{'127.0.0.1' if host in ('', '0.0.0.0', '::') else host}:{port}"
+    cible = f"{'127.0.0.1' if host in ('', '0.0.0.0', '::') else host}:{port}"  # noqa: S104
     if ecoute:
         lignes.append(f"       an instance IS serving on {cible} — use it, or restart it cleanly")
     else:
@@ -138,10 +137,8 @@ def acquire_instance_lock(
         for ligne in diagnose_holder(lock_path, host=host, port=port):
             print(ligne, file=sys.stderr, flush=True)
         _log(f"FATAL: another opencode-proxy instance is already running (lock held: {lock_path})")
-        try:
+        with contextlib.suppress(OSError):
             os.close(fd)
-        except OSError:
-            pass
         sys.exit(1)
     try:
         os.ftruncate(fd, 0)

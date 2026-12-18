@@ -1,5 +1,5 @@
 """Teste des hotes NordVPN jusqu'a un vrai 200 par station (preuve officielle)."""
-
+import contextlib
 import json
 import subprocess
 import sys
@@ -8,7 +8,7 @@ import urllib.request
 
 KEY = [
     l.split("=", 1)[1].strip()
-    for l in open("credentials.env", encoding="utf-8-sig").read().splitlines()
+    for l in open("credentials.env", encoding="utf-8-sig").read().splitlines()  # noqa: SIM115
     if l.startswith("VPN_CONTROL_API_KEY=")
 ][0]
 
@@ -25,7 +25,7 @@ def put(port, h):
 
 
 def prove(socks_port):
-    try:
+    with contextlib.suppress(Exception):
         pr = subprocess.run(
             [
                 sys.executable,
@@ -45,12 +45,10 @@ def prove(socks_port):
                 d = json.loads(line)
                 if "status" in d:
                     return d.get("status"), d.get("retry_after")
-    except Exception:
-        pass
     return None, None
 
 
-servers = json.load(open("logs/gluetun_nordvpn.json", encoding="utf-8"))["servers"]
+servers = json.load(open("logs/gluetun_nordvpn.json", encoding="utf-8"))["servers"]  # noqa: SIM115
 cands = []
 seen = set()
 for s in servers:
@@ -94,5 +92,5 @@ for st, c, ctrl, socks in stations:
             break
     if not got:
         print(f"st{st} NO_PROOF after {tried}", flush=True)
-open("logs/proven.json", "w").write(json.dumps(results))
+open("logs/proven.json", "w").write(json.dumps(results))  # noqa: SIM115
 print("PROVEN", json.dumps(results), flush=True)

@@ -3,7 +3,7 @@ Protocol mapping — outils : sanitize des noms, scrubbing d'IDs, modalités de 
 
 Découpe de app.protocol.mapping (T213).
 """
-
+import contextlib
 import hashlib
 import json
 import re
@@ -94,7 +94,7 @@ _HAS_SYNTHETIC_REASONING_KEY = "_has_synthetic_reasoning_items"
 
 def _short_tool_name(name: str) -> str:
     """Raccourci déterministe : `name[:57] + "-" + sha1(name)[:6]` (=64)."""
-    digest = hashlib.sha1(name.encode("utf-8")).hexdigest()[:6]
+    digest = hashlib.sha1(name.encode("utf-8")).hexdigest()[:6]  # noqa: S324
     return f"{name[:57]}-{digest}"
 
 
@@ -132,7 +132,7 @@ def sanitize_tool_names(tools: list) -> tuple[list, dict]:
         if len(clean) <= TOOL_NAME_MAX_LEN:
             cand_of[i] = clean
         else:
-            digest = hashlib.sha1(name.encode("utf-8")).hexdigest()[:6]
+            digest = hashlib.sha1(name.encode("utf-8")).hexdigest()[:6]  # noqa: S324
             cand_of[i] = f"{clean[:57]}-{digest}"
     # Passe 2 : collisions résiduelles, ordre alphabétique trié (indépendant
     # de l'ordre d'arrivée des tools → déterministe inter-requêtes).
@@ -150,7 +150,7 @@ def sanitize_tool_names(tools: list) -> tuple[list, dict]:
             if first_keeps and orig == originals[0]:
                 short = cand
             else:
-                digest = hashlib.sha1(orig.encode("utf-8")).hexdigest()[:6]
+                digest = hashlib.sha1(orig.encode("utf-8")).hexdigest()[:6]  # noqa: S324
                 clean = _TOOL_NAME_RE.sub("_", orig)
                 short = f"{clean[:54]}-{digest}-{n:02d}"
                 while short in used:
@@ -190,7 +190,7 @@ def _register_defensive_short(name: str, name_map: dict) -> str:
     (historique périmé, tool_choice orphelin), enregistré {short: original}
     dans name_map pour le restore-retour. Collisions suffixées."""
     clean = _TOOL_NAME_RE.sub("_", name)
-    digest = hashlib.sha1(name.encode("utf-8")).hexdigest()[:6]
+    digest = hashlib.sha1(name.encode("utf-8")).hexdigest()[:6]  # noqa: S324
     short = f"{clean[:57]}-{digest}"
     n = 2
     while short in name_map and name_map.get(short) != name:
@@ -313,7 +313,7 @@ def model_supports_modality(model: str, modality: str) -> bool:
     explicite + défauts par famille) ; la table locale ne sert que de repli
     si settings est indisponible. Modèle inconnu → texte seul.
     """
-    try:
+    with contextlib.suppress(Exception):
         _caps_fn = getattr(_cfg_settings, "get_model_capabilities", None)
         if callable(_caps_fn):
             caps = _caps_fn(model)
@@ -321,8 +321,6 @@ def model_supports_modality(model: str, modality: str) -> bool:
                 inputs = caps.get("input", [])
                 if isinstance(inputs, (list, tuple, set, frozenset)):
                     return modality in set(inputs)
-    except Exception:
-        pass
     mid = str(model or "").lower()
     for fam, mods in _MODEL_INPUT_MODALITIES.items():
         if fam in mid:

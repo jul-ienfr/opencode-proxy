@@ -27,6 +27,7 @@ server's 5 s busy_timeout — worst case one insert is lost (auto-repairing).
 """
 
 import argparse
+import contextlib
 import os
 import re
 import shutil
@@ -225,10 +226,8 @@ def main() -> None:
     except SystemExit:
         raise
     except Exception as e:
-        try:
+        with contextlib.suppress(Exception):
             rw.execute("ROLLBACK")
-        except Exception:
-            pass
         rw.close()
         raise SystemExit(f"ERROR: migration failed ({type(e).__name__}: {e}) — ROLLED BACK, DB intact") from e
 

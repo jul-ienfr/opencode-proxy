@@ -311,10 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     do_measure = args.measure or not args.rotate
 
     plan_path = Path(args.plan)
-    if plan_path.exists():
-        plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    else:
-        plan = build_plan()
+    plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.exists() else build_plan()
     if args.rotate:
         plan = rotate_plan(plan, base=args.base, only=set(args.rotate_label) or None)
     plan_path.parent.mkdir(parents=True, exist_ok=True)

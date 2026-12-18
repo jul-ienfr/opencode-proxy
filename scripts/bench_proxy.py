@@ -367,9 +367,8 @@ async def _stream_once(
         async with client.stream("POST", url, headers=headers, json=payload) as response:
             status = response.status_code
             async for line in response.aiter_lines():
-                if line.strip():
-                    if ttfb_ms is None:
-                        ttfb_ms = (time.perf_counter() - started) * 1000.0
+                if line.strip() and ttfb_ms is None:
+                    ttfb_ms = (time.perf_counter() - started) * 1000.0
             return {
                 "status": status,
                 "ttfb_ms": ttfb_ms,
@@ -505,9 +504,9 @@ def find_proxy_pid(port: int | None, psutil_mod: Any) -> int | None:
                             and int(getattr(laddr, "port", -1)) == int(port)
                         ):
                             return int(proc.pid)
-                except Exception:  # noqa: BLE001 — process ephemere / acces refuse
+                except Exception:  # noqa: BLE001, S112
                     continue
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001, S110
         pass
     try:
         for proc in psutil_mod.process_iter(["pid", "cmdline"]):

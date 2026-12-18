@@ -10,6 +10,7 @@ comme un bucket neuf et l'utilise automatiquement.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -38,11 +39,9 @@ IMP, FP = oc._get_free_fp_kwargs("2.4.1")
 def log(msg: str) -> None:
     line = f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {msg}"
     print(line, flush=True)
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with open(LOG_PATH, "a", encoding="utf-8") as f:
             f.write(line + "\n")
-    except Exception:
-        pass
 
 
 def pool() -> dict:

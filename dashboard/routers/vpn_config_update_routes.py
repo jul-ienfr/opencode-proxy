@@ -195,9 +195,8 @@ def register_vpn_config_update_routes(
                 content={"error": "; ".join(quality_errors)},
             )
 
-        if "free_parallel" in body:
-            if not isinstance(body["free_parallel"], dict):
-                return {"error": "free_parallel doit être un objet"}
+        if "free_parallel" in body and not isinstance(body["free_parallel"], dict):
+            return {"error": "free_parallel doit être un objet"}
         if "free_parallel_routing" in body:
             if str(body["free_parallel_routing"]).lower() not in (
                 "round-robin",

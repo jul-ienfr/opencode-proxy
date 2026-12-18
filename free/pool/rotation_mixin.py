@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from vpn.manager import VPNManager
 
+import contextlib
+
 from free.pool._runtime import get_runtime
 
 
@@ -164,10 +166,8 @@ class RotationFlowMixin:
         self._public_worker = None
         self._public_worker_retired = []
         for handle in _public_handles:
-            try:
+            with contextlib.suppress(Exception):
                 handle.stop()
-            except Exception:
-                pass
         _proactive = getattr(self, "_proactive_task", None)
         if _proactive is not None and not _proactive.done():
             _proactive.cancel()
@@ -176,20 +176,18 @@ class RotationFlowMixin:
                 task.cancel()
         workers = list(getattr(self, "_worker_tasks", None) or [])
         if workers:
-            try:
+            with contextlib.suppress(Exception):
                 await asyncio.wait_for(
                     asyncio.gather(*workers, return_exceptions=True),
                     timeout=5.0,
                 )
-            except Exception:
-                pass
         self._worker_tasks = []
         try:
             while True:
                 self._rotation_queue.get_nowait()
         except asyncio.QueueEmpty:
             pass
-        except Exception:
+        except Exception:  # noqa: S110
             pass
         # [P1 2026-11-20] T135 — fermer la file de réparation. `RepairQueue`
         # ouvre une connexion SQLite et le pool la met en cache au premier
@@ -198,18 +196,14 @@ class RotationFlowMixin:
         _repair_queue = getattr(self, "_repair_queue_store", None)
         self._repair_queue_store = None
         if _repair_queue is not None:
-            try:
+            with contextlib.suppress(Exception):
                 _repair_queue.close()
-            except Exception:
-                pass
         # [P1 2026-11-20] T129 — vider le ledger au shutdown : sinon le
         # dernier 429 d'une rafale est perdu et l'IP est re-testée au boot.
         _ledger = getattr(self, "_ledger", None)
         if _ledger is not None:
-            try:
+            with contextlib.suppress(Exception):
                 _ledger.flush()
-            except Exception:
-                pass
 
     def _ensure_workers(self) -> None:
         """[Axe 1.1] Prune finished workers and top the pool back up to
@@ -393,7 +387,7 @@ class RotationFlowMixin:
                 getattr(station, "current_ip", "?"),
             )
             return False
-        try:
+        with contextlib.suppress(Exception):
             # [2026-11-05] Single repair owner: when station_repair is off,
             # the allocator/supervisor owns rotation. The pool only marks the
             # station bad and publishes the need; it must never call
@@ -431,8 +425,6 @@ class RotationFlowMixin:
                     if _stalled
                     else ("en pause" if _fresh_chain_supervisor_paused() else "absent"),
                 )
-        except Exception:
-            pass
         try:
             _upstream_active = bool(self._upstream_event_active())
         except Exception:
@@ -539,10 +531,8 @@ class RotationFlowMixin:
         # [PC-9] rotation sans coupure : horodate le début du vol — tant que
         # la station est en connecting avec une IP saine connue, le sélecteur
         # la sert sur son ancienne IP (cut-over sans trou).
-        try:
+        with contextlib.suppress(Exception):
             self._per_station(station)["rotation_started_at"] = time.monotonic()
-        except Exception:
-            pass
         needs_retry = False  # [Axe 1.2] re-queue after finally-pop (dedup)
         _geo_pool_for_retry = getattr(station, "_geo_forced_pool", None)
         try:
@@ -570,10 +560,8 @@ class RotationFlowMixin:
                 if alive:
                     per["post_commit_retry_count"] = 0
                     self._note_health_probe(station, True)
-                    try:
+                    with contextlib.suppress(Exception):
                         station._note_effective_ok()
-                    except Exception:
-                        pass
                 else:
                     per["post_commit_retry_count"] += 1
                     self._note_health_probe(station, False, cause="post-commit-egress")
@@ -610,7 +598,7 @@ class RotationFlowMixin:
             # timeouts → signal "timeout". Tout le reste (docker, bugs) ne
             # nourrit PAS le breaker (local, pas amont). try/except pass,
             # vpn-only (les endpoints SOCKS5 ne passent jamais ici).
-            try:
+            with contextlib.suppress(Exception):
                 _ename = type(e).__name__
                 _emro = [c.__name__ for c in type(e).__mro__]
                 _emsg = str(e) or ""
@@ -631,30 +619,22 @@ class RotationFlowMixin:
                     # disabled, downscale cancel); treating those as upstream
                     # failures froze the whole fleet for 180 s.
                     self._note_upstream_timeout(station)
-            except Exception:
-                pass
         finally:
             self._rotation_tasks.pop(sid, None)
-            try:
+            with contextlib.suppress(Exception):
                 self._draining_stations.discard(int(sid))
                 self._spare_promoted = False
-            except Exception:
-                pass
             if _planner is not None:
-                try:
+                with contextlib.suppress(Exception):
                     _planner.note_finished()
-                except Exception:
-                    pass
             # [plan v10 §14.1.8] le tag géo était posé par _launch_rotation et
             # JAMAIS nettoyé : après UN 429 géo, toutes les rotations futures
             # de la station restaient verrouillées sur ces pays jusqu'au
             # restart process. Le pin a consommé le tag — on le lève ici.
-            try:
+            with contextlib.suppress(Exception):
                 if getattr(station, "_geo_forced_pool", None) is not None:
                     station._geo_forced_pool = None
                     logger.info("[free-ip] st%d _geo_forced_pool cleared after rotation", sid)
-            except Exception:
-                pass
         if needs_retry:
             # [Axe 1.2] Re-queue AFTER the finally-pop: _launch_rotation
             # dedups on _rotation_tasks, which is still registered until
@@ -687,49 +667,39 @@ class RotationFlowMixin:
         # [GUI qualité] Le manager trie ses hostnames candidats avec la qualité
         # mesurée par hostname (callback pool → registre), sans import croisé.
         for _st in self._stations:
-            try:
+            with contextlib.suppress(Exception):
                 _st._host_quality_fn = self._host_quality
-            except Exception:
-                pass
-        try:
+        with contextlib.suppress(Exception):
             _max_sid = max(self._station_ids) if self._station_ids else 0
             _eng = getattr(self, "latency_engine", None)
             if _eng is not None and hasattr(_eng, "prune_stations"):
                 _eng.prune_stations(_max_sid)
-            try:
+            with contextlib.suppress(Exception):
                 from free.quality import get_quality_registry
 
                 get_quality_registry().prune_sids(_max_sid)
-            except Exception:
-                pass
-        except Exception:
-            pass
         for sid in removed:
             self._per.pop(sid, None)
             self._pending.discard(sid)
             self._rotation_tasks.pop(sid, None)
-            try:
+            with contextlib.suppress(Exception):
                 self._station_health.remove(sid)
                 self._quota.prune_station(sid)
                 self._draining_stations.discard(int(sid))
                 if int(sid) == int(getattr(self, "_spare_station", 0) or 0):
                     self._spare_station = 0
                     self._spare_promoted = False
-            except Exception:
-                pass
         # [prancy-unicorn Phase1 P1] prune ghost sids >N in shared_rotation
-        try:
+        with contextlib.suppress(Exception):
             import shared_state as _ss_prune
 
             _sr = getattr(_ss_prune, "shared_rotation", None)
-            if _sr is not None and hasattr(_sr, "prune_stations"):
+            if _sr is not None and hasattr(_sr, "prune_stations"):  # noqa: SIM102
                 # [plan v10 §14.3.12] passer le MAX des sids ACTIFS, pas le
                 # count : un ensemble non contigu {1,3} avec count=2 ferait
                 # prune_stations(2) supprimer l'état de la station 3 active.
                 if self._station_ids:
                     _sr.prune_stations(max(self._station_ids))
-        except Exception:
-            pass
         # [plan 18/08 §2.3] Sweep any stale registrations whose sid is not in
         # the new set (belt-and-braces: an entry can outlive the removed-set
         # computation if a station object was swapped mid-reload) — unknown
@@ -809,21 +779,17 @@ class RotationFlowMixin:
             self._pending.discard(sid)
             self._rotation_tasks.pop(sid, None)
             self._per.pop(sid, None)
-            try:
+            with contextlib.suppress(Exception):
                 self._station_health.remove(sid)
                 self._quota.prune_station(sid)
                 self._draining_stations.discard(int(sid))
                 if int(sid) == int(getattr(self, "_spare_station", 0) or 0):
                     self._spare_station = 0
                     self._spare_promoted = False
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 _eng = getattr(self, "latency_engine", None)
                 if _eng is not None and hasattr(_eng, "prune_stations"):
                     _eng.prune_stations(max(self._station_ids) if self._station_ids else 0)
                 from free.quality import get_quality_registry
 
                 get_quality_registry().prune_sids(max(self._station_ids) if self._station_ids else 0)
-            except Exception:
-                pass

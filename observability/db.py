@@ -25,6 +25,7 @@ Contrats couverts par tests/test_db_offload.py :
   - les corps > 2 Mo sont stubés côté caller (jamais épinglés en queue).
 """
 
+import contextlib
 import json
 import logging
 import sqlite3
@@ -342,7 +343,7 @@ _SCHEMA_TOKEN_COUNTERS_DAILY = """
         requests INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (model, date)
     )
-"""
+"""  # noqa: S105
 
 _TOKEN_COUNTERS_INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_tcd_date ON token_counters_daily(date)",
@@ -358,7 +359,7 @@ _UPSERT_TOKEN_COUNTERS_SQL = """
         tokens_output = tokens_output + excluded.tokens_output,
         tokens_cache = tokens_cache + excluded.tokens_cache,
         requests = requests + 1
-"""
+"""  # noqa: S105
 
 # Meta générique (curseurs d'agrégation, version de schéma backfill).
 _SCHEMA_META = """
@@ -380,10 +381,8 @@ def init_token_counters_schema(conn: sqlite3.Connection) -> None:
     conn.execute(_SCHEMA_TOKEN_COUNTERS_DAILY)
     conn.execute(_SCHEMA_META)
     for stmt in _TOKEN_COUNTERS_INDEXES:
-        try:
+        with contextlib.suppress(Exception):
             conn.execute(stmt)
-        except Exception:
-            pass
     conn.commit()
 
 
@@ -445,15 +444,13 @@ def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
 
 
 def set_meta(conn: sqlite3.Connection, lock, key: str, value: str) -> None:
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with lock:
             conn.execute(
                 "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, value),
             )
             conn.commit()
-    except Exception:
-        pass
 
 
 def backfill_token_counters(conn: sqlite3.Connection, lock, *, chunk_days: int = 30) -> int:
@@ -538,15 +535,11 @@ def init_requests_schema_fast(conn: sqlite3.Connection, *, busy_timeout: int, ca
     for _col, _default in _REQUEST_COLUMN_MIGRATIONS:
         if _col in _existing_cols:
             continue
-        try:
+        with contextlib.suppress(sqlite3.OperationalError):
             conn.execute(f"ALTER TABLE requests ADD COLUMN {_col} TEXT DEFAULT {_default}")
-        except sqlite3.OperationalError:
-            pass
     if "station" not in _existing_cols:
-        try:
+        with contextlib.suppress(sqlite3.OperationalError):
             conn.execute("ALTER TABLE requests ADD COLUMN station INTEGER DEFAULT NULL")
-        except sqlite3.OperationalError:
-            pass
     conn.commit()
 
 
@@ -703,10 +696,8 @@ def flush(conn: sqlite3.Connection, lock, state: BatchState, *, debug_fn) -> Non
             except Exception as e:
                 debug_fn(f"  [db] _db_flush commit FAILED: {type(e).__name__}: {e}")
                 # Try rollback to recover the connection for future operations
-                try:
+                with contextlib.suppress(Exception):
                     conn.rollback()
-                except Exception:
-                    pass
             # Always reset counter to avoid stuck state — even if commit failed,
             # uncommitted rows will be lost but new inserts can proceed normally
             state.pending = 0
@@ -746,10 +737,8 @@ def insert_sync(
                 )
             except Exception as e:
                 debug_fn(f"  [db] _db_insert_sync commit FAILED: {type(e).__name__}: {e}")
-                try:
+                with contextlib.suppress(Exception):
                     conn.rollback()
-                except Exception:
-                    pass
             # Always reset counter to avoid stuck state
             state.pending = 0
             state.last_commit = now
@@ -811,22 +800,18 @@ def execute_batch_sync(
                 conn.execute(_INSERT_REQUESTS_SQL, row)
                 inserted += 1
                 if counter_fn is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         # Layout _INSERT_REQUESTS_SQL : (1) timestamp, (2) model,
                         # (5) tokens_input, (6) tokens_output, (7) tokens_cache.
                         counter_fn(row[2], row[1], row[5], row[6], row[7])
-                    except Exception:
-                        pass
             except Exception as e:
                 debug_fn(f"  [db] batch item skipped ({type(e).__name__}: {e})")
         try:
             conn.commit()
         except Exception as e:
             debug_fn(f"  [db] batch commit FAILED: {type(e).__name__}: {e}")
-            try:
+            with contextlib.suppress(Exception):
                 conn.rollback()
-            except Exception:
-                pass
             return 0
         return inserted
 
@@ -881,12 +866,10 @@ def cleanup_old_bodies(
 
     def _commit_batch() -> None:
         conn.commit()
-        try:
+        with contextlib.suppress(Exception):
             # PASSIVE ne bloque pas les writers ; le journal_size_limit
             # empêche le WAL de repartir à 2,4 Go.
             conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
-        except Exception:
-            pass
 
     try:
         cutoff_delete = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - delete_after_days * 86400))
@@ -970,10 +953,8 @@ def cleanup_old_bodies(
             # queue. Le VACUUM hebdo (hors trafic) reste le seul point lourd.
         return total
     except Exception as e:
-        try:
+        with contextlib.suppress(Exception):
             conn.rollback()
-        except Exception:
-            pass
         debug_fn(f"  [db] cleanup error: {type(e).__name__}: {e}")
         return deleted + deleted2 + cleaned
 
@@ -1137,7 +1118,7 @@ def archive_old_rows(conn: sqlite3.Connection, db_path: str, days: int = ARCHIVE
                 conn.execute(table_ddl)
                 conn.commit()
                 conn.execute(
-                    f"INSERT OR REPLACE INTO arch.requests ({col_list})"
+                    f"INSERT OR REPLACE INTO arch.requests ({col_list})"  # noqa: S608
                     f" SELECT {col_list} FROM main.requests"
                     " WHERE timestamp >= ? AND timestamp < ? AND timestamp < ?",
                     (first_day, upper, cutoff),
@@ -1154,16 +1135,12 @@ def archive_old_rows(conn: sqlite3.Connection, db_path: str, days: int = ARCHIVE
                 moved += int(n or 0)
                 moved_months.append(month)
             finally:
-                try:
+                with contextlib.suppress(sqlite3.Error):
                     conn.execute("DETACH DATABASE arch")
-                except sqlite3.Error:
-                    pass
         except Exception as e:
             _record_maintenance_error(f"archive {month}", e)
-            try:
+            with contextlib.suppress(Exception):
                 conn.rollback()
-            except Exception:
-                pass
             continue
     if moved:
         logger.info("[db] archive: %d lignes → %s (%s)", moved, archive_dir, ",".join(moved_months))
@@ -1201,13 +1178,11 @@ def weekly_maintain(
     import os as _os
 
     path = None
-    try:
+    with contextlib.suppress(Exception):
         for row in conn.execute("PRAGMA database_list"):
             if row[1] == "main" and row[2]:
                 path = row[2]
                 break
-    except Exception:
-        pass
     # [T304/T319 — P0/025 T003] plafond de taille après VACUUM, quand la
     # fonction est présente (garde globals() : un module tronqué ou un
     # monkeypatch de test ne doit jamais lever NameError ici).
@@ -1216,14 +1191,12 @@ def weekly_maintain(
             enforce_size_cap(conn, db_path or (path or ""), max_bytes=configured_size_cap())
         except Exception as e:
             _record_maintenance_error("weekly_maintain enforce_size_cap", e)
-            try:
+            with contextlib.suppress(Exception):
                 # Recharger le fichier pour la taille de retour (repli ci-dessous).
                 for row in conn.execute("PRAGMA database_list"):
                     if row[1] == "main" and row[2]:
                         path = row[2]
                         break
-            except Exception:
-                pass
     return round(_os.path.getsize(path) / 1024 / 1024, 1) if path else 0.0
 
 
@@ -1295,13 +1268,11 @@ def enforce_size_cap(conn, db_path, *, max_bytes, log_fn=None) -> bool:
         size_after = _os.path.getsize(path)
         ok = size_after <= cap
         if log_fn is not None:
-            try:
+            with contextlib.suppress(Exception):
                 log_fn(
                     "[db] enforce_size_cap: %s %d -> %d bytes (cap %d) ok=%s"
                     % (path, size, size_after, cap, ok)
                 )
-            except Exception:
-                pass
         return ok
     except Exception as e:
         _record_maintenance_error("enforce_size_cap", e)
@@ -1343,10 +1314,8 @@ def cleanup_legacy_backups(directory, *, max_bytes, keep=1, log_fn=None) -> int:
                 deleted += 1
                 excess -= size
                 if log_fn is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         log_fn("[db] cleanup_legacy_backups deleted %s (%d bytes)" % (path, size))
-                    except Exception:
-                        pass
             except Exception as e:
                 _record_maintenance_error("cleanup_legacy_backups unlink", e)
         return deleted

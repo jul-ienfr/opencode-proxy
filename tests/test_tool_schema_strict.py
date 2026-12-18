@@ -289,7 +289,7 @@ class TestStrictSubsetGuarantee:
                 problems.append(f"{path}: empty schema {{}}")
             for k in self.FORBIDDEN_KEYS:
                 if k in node:
-                    problems.append(f"{path}: forbidden key {k!r}")
+                    problems.append(f"{path}: forbidden key {k!r}")  # noqa: PERF401
             for k, v in node.items():
                 if k == "properties" and isinstance(v, dict):
                     for pk, pv in v.items():

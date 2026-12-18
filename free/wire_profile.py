@@ -122,10 +122,7 @@ def load_profile(path: str | Path | None = None) -> WireProfile:
         )
         imp = {}
     headers = data.get("headers") or imp.get("headers") or []
-    if isinstance(headers, dict):
-        order = tuple(str(k) for k in headers.keys())
-    else:
-        order = tuple(str(h) for h in headers)
+    order = tuple(str(k) for k in headers) if isinstance(headers, dict) else tuple(str(h) for h in headers)
     if not order:
         _LOG.warning(
             "wire_profile: empty header order for %s; wire_fp will ignore headers",

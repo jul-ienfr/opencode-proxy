@@ -25,6 +25,7 @@ la Phase 9 ; le nouveau code importe ``ops.supervisor``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from dataclasses import dataclass, field
@@ -209,10 +210,8 @@ class StationSupervisor:
 
             tr = _ge().tracker_for(self.station, ip)
             # Réconcilie la vitrine locale sur l'instance moteur (bornée).
-            try:
+            with contextlib.suppress(Exception):
                 self._remember_tracker(ip, tr)
-            except Exception:
-                pass
             return tr
         except Exception as _e:
             logger.warning("[supervisor st%s] engine HS, fallback local (%s)", self.station, _e)
@@ -235,10 +234,8 @@ class StationSupervisor:
         self.half_open_pending = False
         for tr in self.ip_latency.values():
             tr.reset_consecutive_slow()
-        try:
+        with contextlib.suppress(Exception):
             self._engine().on_rotation_done(self.station, new_ip)
-        except Exception:
-            pass
         self.tracker_for(new_ip)  # pré-crée le slot de la nouvelle IP
 
     def should_soft_rotate(self, model: str, thresholds: dict[str, float]) -> bool:
@@ -339,7 +336,7 @@ class StationSupervisor:
                     continue
                 try:
                     latency[str(ip)] = eng.tracker_for(int(s), str(ip)).snapshot().__dict__
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
             if not latency:
                 latency = {
@@ -367,13 +364,11 @@ class StationSupervisor:
 
 def _supervisor_thresholds() -> tuple[int, float]:
     _thr, _cool = 3, 60.0
-    try:
+    with contextlib.suppress(Exception):
         from config.settings import IP_ROTATION as _IR
 
         _thr = max(1, int((_IR or {}).get("circuit_breaker_threshold", 3)))
         _cool = float((_IR or {}).get("station_bad_ttl_s", 60.0))
-    except Exception:
-        pass
     return _thr, _cool
 
 

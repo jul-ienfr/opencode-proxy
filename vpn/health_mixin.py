@@ -5,6 +5,7 @@ refresh_status, health_check, historique IP récent, identité courante, commit/
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 from vpn._runtime import get_runtime
@@ -43,10 +44,8 @@ class VpnHealthMixin:
         self._last_status_refresh_at = time.monotonic()
         info = await self._docker_inspect()
         # [extern-detect] zéro coût : inspect déjà payé ci-dessus.
-        try:
+        with contextlib.suppress(Exception):
             self._detect_external_container_change(info)
-        except Exception:
-            pass
         if not info:
             _confirmed_absent = False
             for _ in range(2):
@@ -72,10 +71,8 @@ class VpnHealthMixin:
             if not info and _confirmed_absent:
                 if self._status != VPNState.DISCONNECTED:
                     logger.warning("[vpn] container %s not found (confirmed via ps -a)", self._docker_container)
-                try:
+                with contextlib.suppress(Exception):
                     self._egress_state = "tunnel_down"
-                except Exception:
-                    pass
                 self._set_status(VPNState.DISCONNECTED)
                 self._current_ip = None
                 self._error = None
@@ -84,10 +81,8 @@ class VpnHealthMixin:
                 return self.get_status()
 
         if not info.get("running"):
-            try:
+            with contextlib.suppress(Exception):
                 self._egress_state = "tunnel_down"
-            except Exception:
-                pass
             self._set_status(VPNState.ERROR)
             self._error = "conteneur arrêté"
             return self.get_status()
@@ -123,10 +118,8 @@ class VpnHealthMixin:
             # relu à chaque refresh, gonflait `_pin_resets_1h` (6-7/h
             # artificiels) et déclenchait un widen + degraded perpétuel.
             if auth_failed:
-                try:
+                with contextlib.suppress(Exception):
                     self._feed_pin_windows(True, False)
-                except Exception:
-                    pass
             # [graceful-aurora LOT A] reset récent (≤ grace) + pas de AUTH :
             # micro-coupure ~10 s → degraded routable + recheck différé,
             # jamais error collé. Rollback : server_issue_recheck=false.
@@ -154,19 +147,15 @@ class VpnHealthMixin:
                 if _new_reset and not _healed:
                     if _event_at is not None:
                         self._last_pin_reset_event_at = _event_at
-                    try:
+                    with contextlib.suppress(Exception):
                         self._feed_pin_windows(False, True)
-                    except Exception:
-                        pass
                 # Un reset VIEUX de plus que la grâce et jamais ré-émis ne
                 # doit pas condamner la station à un degraded perpétuel :
                 # il sera arbitré par l'egress réel plus bas (OK → guéri,
                 # KO → error inchangé).
                 _stale_issue = bool(_age is not None and _age > _grace)
-                try:
+                with contextlib.suppress(Exception):
                     self._last_reset_age_s = _age
-                except Exception:
-                    pass
                 if _healed:
                     # INIT postérieur = guérison prouvée → pas d'error du tout,
                     # on retombe sur le chemin nominal ci-dessous.
@@ -175,11 +164,9 @@ class VpnHealthMixin:
                     self._auth_failed = False
                     self._server_issue = True
                     self._server_issue_pending = True
-                    try:
+                    with contextlib.suppress(Exception):
                         self._degraded_reason = "reset-recent"
                         self._egress_state = self._egress_state or "unknown"
-                    except Exception:
-                        pass
                     # L'IP courante reste servable (renégo ~10 s) : ne pas la
                     # purger comme sur le chemin error.
                     self._error = "serveur VPN instable (reset récent) — ré-évaluation en cours"
@@ -200,10 +187,8 @@ class VpnHealthMixin:
             if auth_failed or server_issue:
                 self._auth_failed = auth_failed
                 self._server_issue = server_issue
-                try:
+                with contextlib.suppress(Exception):
                     self._server_issue_pending = False
-                except Exception:
-                    pass
                 # [audit 2026-09-09 P0-1/P0-3] voie TLS NON-auth : le scan
                 # docker logs peut voir des resets de la voie secondaire OV
                 # (cascade/pin) alors que le stack effectif porte du trafic
@@ -243,10 +228,8 @@ class VpnHealthMixin:
                         # CONNECTED (fait par le watchdog au tick suivant).
                         self._error = None
                         self._degraded_reason = None
-                        try:
+                        with contextlib.suppress(Exception):
                             self._egress_socks_pending = False
-                        except Exception:
-                            pass
                         # Le même log ancien est relu à chaque refresh : INFO
                         # seulement au premier événement, debug ensuite (sinon
                         # ~12 lignes/min par station guérie).
@@ -267,11 +250,9 @@ class VpnHealthMixin:
                     elif _egress_ok:
                         self._egress_state = "tunnel_up_full"
                         self._last_effective_ok_at = time.monotonic()
-                        try:
+                        with contextlib.suppress(Exception):
                             self._degraded_reason = "pin-loop"
                             self._egress_socks_pending = False
-                        except Exception:
-                            pass
                         self._error = "resets voie secondaire (pin instable) — tunnel effectif OK, dégradé routable"
                         try:
                             if VPNState.can_transition(self._status, VPNState.DEGRADED):
@@ -311,11 +292,9 @@ class VpnHealthMixin:
                         # _maybe_pin_widen() (appelée plus bas, chemin nominal
                         # uniquement) : seuils atteints mais widen jamais
                         # déclenché. On l'appelle ici pour casser la boucle.
-                        try:
+                        with contextlib.suppress(Exception):
                             await self._maybe_pin_restore()
                             await self._maybe_pin_widen()
-                        except Exception:
-                            pass
                         return self.get_status()
                     # [P0-3] egress KO : qualifier le message selon le stack
                     # effectif — un reset OV sur une station WG n'est pas un
@@ -347,13 +326,11 @@ class VpnHealthMixin:
         self._server_issue = False
         if not self._secondary_path_active():
             self._secondary_path_issue = False
-        try:
+        with contextlib.suppress(Exception):
             # Guérison : un refresh réussi efface le pending (le statut
             # error historique restait collé ; ici on ne touche PAS à
             # _last_rotation_error — cf. LOT B pour son effacement ciblé).
             self._server_issue_pending = False
-        except Exception:
-            pass
 
         # [plan 20/08] Gluetun healthcheck-restart churn: the SOCKS5 egress
         # probe samples the LIVE windows of a marginal tunnel and stays
@@ -378,11 +355,9 @@ class VpnHealthMixin:
         # control API discloses credentials via GET /v1/vpn/settings — we
         # never call it). SOCKS5 probe remains the fallback.
         # [graceful-aurora LOT E] élargissement/restauration du pin pays.
-        try:
+        with contextlib.suppress(Exception):
             await self._maybe_pin_restore()
             await self._maybe_pin_widen()
-        except Exception:
-            pass
         if self._control_enabled:
             ctl = await self._control_status()
             if ctl is True:
@@ -428,12 +403,10 @@ class VpnHealthMixin:
                             _socks_ok = True  # doute → pas de dégradation
                         if _socks_ok:
                             self._egress_state = "tunnel_up_full"
-                            try:
+                            with contextlib.suppress(Exception):
                                 self._egress_socks_pending = False
                                 if getattr(self, "_degraded_reason", None) == "socks-down":
                                     self._degraded_reason = None
-                            except Exception:
-                                pass
                         else:
                             # tunnel UP + SOCKS5 KO (cas S6) : grace light
                             # avant de declarer — un handshake froid isole
@@ -454,14 +427,10 @@ class VpnHealthMixin:
                                 # Premier doute, tunnel vivant : rester
                                 # CONNECTED avec pending — le fond confirmera
                                 # au prochain tick, pas de degradation GUI.
-                                try:
+                                with contextlib.suppress(Exception):
                                     self._egress_socks_pending = True
-                                except Exception:
-                                    pass
-                                try:
+                                with contextlib.suppress(Exception):
                                     self._launch_socks_catchup()
-                                except Exception:
-                                    pass
                                 self._egress_state = "tunnel_up_full"
                             else:
                                 # Doute confirme 2 ticks de suite, ou tunnel
@@ -469,15 +438,11 @@ class VpnHealthMixin:
                                 # servie, jamais d'error. Le fond fait
                                 # retomber le pending sans bloquer les ticks.
                                 self._egress_state = "tunnel_up_socks_down"
-                                try:
+                                with contextlib.suppress(Exception):
                                     self._egress_socks_pending = True
                                     self._degraded_reason = "socks-down"
-                                except Exception:
-                                    pass
-                                try:
+                                with contextlib.suppress(Exception):
                                     self._launch_socks_catchup()
-                                except Exception:
-                                    pass
                                 self._error = "tunnel UP mais egress SOCKS5 KO — dégradé routable"
                                 try:
                                     if VPNState.can_transition(self._status, VPNState.DEGRADED):
@@ -497,10 +462,8 @@ class VpnHealthMixin:
                     # degraded/auth_cooling routable (le pilotage est gelé,
                     # le trafic continue).
                     if self._auth_cooling():
-                        try:
+                        with contextlib.suppress(Exception):
                             self._degraded_reason = "auth-cooling"
-                        except Exception:
-                            pass
                         self._error = "cooldown AUTH local — dégradé routable"
                         try:
                             if VPNState.can_transition(self._status, VPNState.DEGRADED):
@@ -514,14 +477,12 @@ class VpnHealthMixin:
                             "country": self._current_country or self._assigned_country(),
                         }
                         return self.get_status()
-                    try:
+                    with contextlib.suppress(Exception):
                         if getattr(self, "_degraded_reason", None) in (
                             "socks-down",
                             "auth-cooling",
                         ):
                             self._degraded_reason = None
-                    except Exception:
-                        pass
                     self._set_status(VPNState.CONNECTED)
                     self._error = None
                     self._current_server = {
@@ -532,10 +493,8 @@ class VpnHealthMixin:
             elif ctl is False:
                 # gluetun itself reports the VPN stopped — honest error, no
                 # SOCKS5 probe needed.
-                try:
+                with contextlib.suppress(Exception):
                     self._egress_state = "tunnel_down"
-                except Exception:
-                    pass
                 self._set_status(VPNState.ERROR)
                 self._error = "serveur de contrôle gluetun signale VPN arrêté"
                 return self.get_status()
@@ -545,11 +504,9 @@ class VpnHealthMixin:
             if self._control_last_401_at and time.time() - self._control_last_401_at < 30:
                 logger.debug("[vpn] refresh_status ctl None but 401 <30s → arm watchdog station %s", self._station)
                 self.arm_egress_watchdog()
-                try:
+                with contextlib.suppress(Exception):
                     if self._watchdog_event is not None:
                         self._watchdog_event.set()
-                except Exception:
-                    pass
 
         ip = await self.get_public_ip()
         if ip:
@@ -558,11 +515,9 @@ class VpnHealthMixin:
             # _set_status (transition -> CONNECTED), pas par refresh_status.
             # [graceful-aurora LOT C] même mapping auth_cooling qu'au-dessus.
             if self._auth_cooling():
-                try:
+                with contextlib.suppress(Exception):
                     self._egress_state = "tunnel_up_full"
                     self._degraded_reason = "auth-cooling"
-                except Exception:
-                    pass
                 self._error = "cooldown AUTH local — dégradé routable"
                 try:
                     if VPNState.can_transition(self._status, VPNState.DEGRADED):
@@ -576,10 +531,8 @@ class VpnHealthMixin:
                     "country": self._current_country or self._assigned_country(),
                 }
                 return self.get_status()
-            try:
+            with contextlib.suppress(Exception):
                 self._egress_state = "tunnel_up_full"
-            except Exception:
-                pass
             self._set_status(VPNState.CONNECTED)
             self._error = None
             self._current_server = {
@@ -587,10 +540,8 @@ class VpnHealthMixin:
                 "country": self._current_country or self._assigned_country(),
             }
         else:
-            try:
+            with contextlib.suppress(Exception):
                 self._egress_state = "tunnel_down"
-            except Exception:
-                pass
             self._set_status(VPNState.ERROR)
             self._error = "conteneur actif mais tunnel sans réponse"
         return self.get_status()
@@ -624,7 +575,7 @@ class VpnHealthMixin:
                 for _url in urls:
                     try:
                         resp = await asyncio.wait_for(client.get(_url), max(1.0, self._ip_probe_budget / len(urls)))
-                    except Exception:
+                    except Exception:  # noqa: S112
                         continue
                     candidate = resp.text.strip()
                     if candidate:
@@ -680,11 +631,9 @@ class VpnHealthMixin:
         if not ip:
             return False
         if self._shared is not None:
-            try:
+            with contextlib.suppress(Exception):
                 if self._shared.is_recent(ip):
                     return True
-            except Exception:
-                pass
         # [audit 2026-10-30] OR, not exclusive: an empty/corrupted shared
         # registry must not disable the station's own recent-IP guard.
         return ip in [s.get("ip") for s in self._ip_history[-10:]]
@@ -712,7 +661,7 @@ class VpnHealthMixin:
                     continue
                 if str(getattr(peer, "current_ip", "") or "") == ip:
                     return int(getattr(peer, "_station", -1))
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         return None
 
@@ -898,14 +847,12 @@ class VpnHealthMixin:
             self._last_rotation_error = f"duplicate IP {ip} (s{_peer})"
             return False
         self._current_ip = ip
-        try:
+        with contextlib.suppress(Exception):
             from free.identities import get_vault as _get_identity_vault
 
             _vv = _get_identity_vault()
             if _vv is not None and hasattr(_vv, "rotate_installation"):
                 _vv.rotate_installation(ip)
-        except Exception:
-            pass
         self._record_ip_change(ip)
         self._ip_history.append(
             {

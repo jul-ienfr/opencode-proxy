@@ -508,7 +508,7 @@ class TestEstoniaNonRegression:
 
         async def _consume():
             async for chunk in result.body_iterator:
-                body_parts.append(chunk)
+                body_parts.append(chunk)  # noqa: PERF401
 
         asyncio.run(_consume())
         full_body = b"".join(body_parts)

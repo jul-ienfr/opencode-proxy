@@ -28,7 +28,7 @@ def _save_state(window):
         os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
         with open(STATE_FILE, "w") as f:
             json.dump(state, f)
-    except Exception:
+    except Exception:  # noqa: S110
         pass  # non-critical, ignore errors
 
 

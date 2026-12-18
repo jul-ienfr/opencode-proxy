@@ -156,7 +156,7 @@ def test_egress_static_snapshot_matches_live_helper() -> None:
     """EGRESS (static import) mirrors get_egress_config() structure."""
     live = config_settings.get_egress_config()
     assert set(live["providers"]) == {"nordvpn", "warp", "proxies", "direct"}
-    for name, cfg in live["providers"].items():
+    for cfg in live["providers"].values():
         assert isinstance(cfg["enabled"], bool)
         assert isinstance(cfg["weight"], int) and cfg["weight"] >= 0
     assert live["strategy"] in {"balance", "priority", "failover"}

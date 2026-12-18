@@ -16,6 +16,7 @@ hybrid binder falls back to Compose for a transport change.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import subprocess
@@ -206,7 +207,7 @@ class GluetunControlBinder:
             with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as handle:
                 json.dump(body, handle, separators=(",", ":"))
                 tmp_path = handle.name
-            remote = "/tmp/gluetun-control-body.json"
+            remote = "/tmp/gluetun-control-body.json"  # noqa: S108
             cp = self._runner(["docker", "cp", tmp_path, f"{self._container}:{remote}"], 30.0)
             if int(getattr(cp, "returncode", 1)) != 0:
                 return None
@@ -224,13 +225,11 @@ class GluetunControlBinder:
             return None
         finally:
             if tmp_path:
-                try:
+                with contextlib.suppress(Exception):
                     Path(tmp_path).unlink()
-                except Exception:
-                    pass
 
     def _run(self, command: list[str], timeout: float) -> subprocess.CompletedProcess:
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603
             command,
             capture_output=True,
             text=True,

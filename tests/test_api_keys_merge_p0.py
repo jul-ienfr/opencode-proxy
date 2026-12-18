@@ -84,5 +84,5 @@ def test_save_api_keys_is_atomic_and_rejects_blank(tmp_path, monkeypatch):
 
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data == [{"alias": "A", "api_key": "sk-aaaaaaaaaaaa"}]
-    assert settings.API_KEYS == data
+    assert data == settings.API_KEYS
     assert not (tmp_path / "api_keys.json.tmp").exists()

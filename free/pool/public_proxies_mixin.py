@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from vpn.manager import VPNManager
 
+import contextlib
+
 from free.pool._runtime import get_runtime
 
 
@@ -27,10 +29,8 @@ class PublicProxyMixin:
             try:
                 handle.stop()
             finally:
-                try:
+                with contextlib.suppress(ValueError):
                     self._public_worker_retired.remove(handle)
-                except ValueError:
-                    pass
 
         if delay_s <= 0:
             _stop()
@@ -222,7 +222,7 @@ class PublicProxyMixin:
                 continue
             try:
                 self.note_model_ip(model, endpoint, 200)
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
 
     @staticmethod
@@ -348,11 +348,9 @@ class PublicProxyMixin:
                     body=quota_body if int(status) == 429 else None,
                 )
             except TypeError:
-                try:
+                with contextlib.suppress(Exception):
                     self.note_model_ip(model, endpoint, int(status))
-                except Exception:
-                    pass
-            except Exception:
+            except Exception:  # noqa: S110
                 pass
         now = time.time()
         kept = []

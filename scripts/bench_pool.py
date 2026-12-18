@@ -37,7 +37,7 @@ async def bench(url: str, concurrency: int, total: int = 500):
 
         tasks = [asyncio.create_task(bounded()) for _ in range(total)]
         for t in asyncio.as_completed(tasks):
-            results.append(await t)
+            results.append(await t)  # noqa: PERF401
         elapsed = time.monotonic() - start
         latencies = [r[0] for r in results]
         statuses = [r[1] for r in results]

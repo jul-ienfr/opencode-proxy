@@ -79,7 +79,7 @@ def _scan_fn(fn):
             names.add(func.id)
         # monkeypatch.setattr(<module>, "<const>", ...) — le 2e argument nomme
         # ce qui est remplacé (une constante de chemin ou un écrivain).
-        if isinstance(func, ast.Attribute) and func.attr == "setattr":
+        if isinstance(func, ast.Attribute) and func.attr == "setattr":  # noqa: SIM102
             if len(node.args) >= 3 and isinstance(node.args[1], ast.Constant):
                 mod = node.args[0]
                 mod_name = getattr(mod, "id", None) or getattr(mod, "attr", None)

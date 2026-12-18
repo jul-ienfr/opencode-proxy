@@ -100,7 +100,7 @@ def render_env_from_registry(
         out_lines.append(raw)
     for key in sorted(wanted):
         if key not in seen:
-            out_lines.append(f"{key}={wanted[key]}")
+            out_lines.append(f"{key}={wanted[key]}")  # noqa: PERF401
     text = "\n".join(out_lines)
     if text and not text.endswith("\n"):
         text += "\n"

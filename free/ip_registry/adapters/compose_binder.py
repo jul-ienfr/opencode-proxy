@@ -11,6 +11,7 @@ recreates the target station and waits for the egress to answer.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import subprocess
@@ -360,12 +361,10 @@ class ComposeHostnameBinder:
         # [6/6] Marqueur d'op propre pour le détecteur externe du manager
         # (process séparé) : sans lui, chaque recreate légitime de la
         # chaîne était dénoncé « HORS proxy ».
-        try:
+        with contextlib.suppress(Exception):
             _marker = self._root / "logs" / f"own_docker_ops_{int(station)}.marker"
             _marker.parent.mkdir(parents=True, exist_ok=True)
             _marker.write_text("", encoding="utf-8")
-        except Exception:
-            pass
         command += [
             "up",
             "-d",
@@ -434,7 +433,7 @@ class ComposeHostnameBinder:
         }
         if self._project_name:
             env["COMPOSE_PROJECT_NAME"] = self._project_name
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603
             command,
             cwd=cwd,
             env=env,

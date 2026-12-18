@@ -14,7 +14,7 @@ def nordvpn_status_snapshot(managers_getter: Callable[[], list[Any]]) -> dict[st
     for manager in managers_getter():
         try:
             status = manager.get_status()
-        except Exception:
+        except Exception:  # noqa: S112
             continue
         if state["country"] is None:
             state["country"] = status.get("current_country") or None

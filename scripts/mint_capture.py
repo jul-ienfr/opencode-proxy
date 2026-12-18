@@ -20,6 +20,7 @@ Exemples :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import secrets
@@ -139,10 +140,8 @@ def archive_previous(no_archive: bool) -> None:
     stamp = str(old.get("minted_at") or old.get("captured_at") or "unknown").replace(":", "").replace("-", "")
     ARCHIVE.mkdir(parents=True, exist_ok=True)
     target = ARCHIVE / f"2.4.1-{stamp}.json"
-    try:
+    with contextlib.suppress(OSError):
         shutil.copy2(CAPTURE, target)
-    except OSError:
-        pass
 
 
 def write_capture(capture: dict) -> None:

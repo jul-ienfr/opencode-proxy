@@ -7,6 +7,7 @@ does not expose secrets.  The wire remains the production free gate.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from types import SimpleNamespace
 
@@ -73,10 +74,8 @@ async def probe_proxy_free_gate(
     body = str(getattr(response, "text", "") or "")
     close = getattr(response, "aclose", None)
     if callable(close):
-        try:
+        with contextlib.suppress(Exception):
             await close()
-        except Exception:
-            pass
     return ProbeOutcome(
         status=status,
         latency_ms=(time.monotonic() - started) * 1000.0,

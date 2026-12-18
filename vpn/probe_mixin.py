@@ -11,6 +11,8 @@ via ``vpn._runtime`` (patchs de test actifs).
 
 from __future__ import annotations
 
+import contextlib
+
 from vpn._runtime import get_runtime
 
 
@@ -172,7 +174,7 @@ class EgressProbeMixin:
                     if valid:
                         logger.debug("[vpn] probe ok %s via http-proxy", url)
                         return valid
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         return None
 
@@ -204,10 +206,8 @@ class EgressProbeMixin:
             _m = int(getattr(self, "_ip_method_idx", 0) or 0) % 3
         except Exception:
             _m = 0
-        try:
+        with contextlib.suppress(Exception):
             self._ip_method_idx = (_m + 1) % 3
-        except Exception:
-            pass
         # Ordres tournants : control d'abord 2 fois sur 3 (rapide, sans
         # egress — il couvre le cas SOCKS loopback KO), SOCKS d'abord
         # 1 fois sur 3 (preuve d'egress complète, contrat sticky testé).
@@ -243,7 +243,7 @@ class EgressProbeMixin:
                     http_ip = await self._http_public_ip(budget=remaining)
                     if http_ip:
                         return http_ip
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         logger.error("[vpn] public IP probe failed on all sources (control/socks/http)")
         return None
@@ -261,11 +261,9 @@ class EgressProbeMixin:
         tunnels and blocks the manager's egress proof.
         """
 
-        try:
+        with contextlib.suppress(Exception):
             if await self._socks_egress_ok():
                 return True
-        except Exception:
-            pass
         try:
             return bool(await self._http_proxy_egress_ok())
         except Exception:
@@ -308,7 +306,7 @@ class EgressProbeMixin:
             for i in range(n):
                 try:
                     verdict = await self._probe_connect(urls[(base + i) % n], per_attempt=per_attempt)
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
                 if verdict == "ok":
                     return True
@@ -333,7 +331,7 @@ class EgressProbeMixin:
     def _needs_egress_check(self) -> bool:
         """Doute egress ? (LOT F : ne sonder le SOCKS que sur doute — le
         chemin nominal sain reste à 2 docker-exec, zéro régression perf)."""
-        try:
+        with contextlib.suppress(Exception):
             if bool(getattr(self, "_egress_socks_pending", False)):
                 return True
             if int(getattr(self, "_egress_failures", 0) or 0) > 0:
@@ -344,8 +342,6 @@ class EgressProbeMixin:
                 return True
             if bool(getattr(self, "_auth_repin_needed", False)):
                 return True
-        except Exception:
-            pass
         return False
 
     def _feed_pin_windows(self, auth_live: bool, issue_live: bool) -> None:
@@ -354,7 +350,7 @@ class EgressProbeMixin:
         Alimenté ICI (une fois par refresh, jamais dans les scans — sinon
         un même reset vu par 3 scans/tick compterait triple et élargirait
         à tort). Écart documenté vs plan (qui proposait _check_*)."""
-        try:
+        with contextlib.suppress(Exception):
             now = self._now_fn()
             if issue_live:
                 store = getattr(self, "_pin_resets_1h", None)
@@ -370,8 +366,6 @@ class EgressProbeMixin:
                     del store[:-200]
                     while store and now - store[0] > 3600.0:
                         store.pop(0)
-        except Exception:
-            pass
 
     _pin_widen_in_flight: dict = {}
 
@@ -398,11 +392,9 @@ class EgressProbeMixin:
                     return False
             deadline = time.monotonic() + max(5.0, timeout)
             while time.monotonic() < deadline:
-                try:
+                with contextlib.suppress(Exception):
                     if await self._control_status(retries=1) is True:
                         return True
-                except Exception:
-                    pass
                 await asyncio.sleep(2.0)
             return False
         except Exception as e:
@@ -441,7 +433,7 @@ class EgressProbeMixin:
                 stagger = float(getattr(self, "_pin_widen_stagger_s", 60.0))
             except Exception:
                 stagger = 60.0
-            try:
+            with contextlib.suppress(Exception):
                 now_m = self._now_fn()
                 for sid, at in list(VPNManager._pin_widen_in_flight.items()):
                     if sid != getattr(self, "_station", None) and now_m - at < stagger:
@@ -451,8 +443,6 @@ class EgressProbeMixin:
                             stagger,
                         )
                         return
-            except Exception:
-                pass
             logger.warning(
                 "[vpn] pin_widened s%s : %s instable (%d resets/h, %d auths/h) — élargissement %s min vers %s",
                 getattr(self, "_station", "?"),
@@ -462,10 +452,8 @@ class EgressProbeMixin:
                 getattr(self, "_pin_widen_minutes", 30.0),
                 full,
             )
-            try:
+            with contextlib.suppress(Exception):
                 VPNManager._pin_widen_in_flight[int(getattr(self, "_station", 0))] = self._now_fn()
-            except Exception:
-                pass
             if await self._control_put_countries(full, timeout=30.0):
                 try:
                     mins = float(getattr(self, "_pin_widen_minutes", 30.0))
@@ -475,12 +463,10 @@ class EgressProbeMixin:
                 self._current_country = None
                 self._pin_widened_until = self._now_fn() + max(600.0, mins * 60.0)
                 self._pin_widen_extended = False
-                try:
+                with contextlib.suppress(Exception):
                     self._degraded_reason = "pin-widened"
                     if VPNState.can_transition(self._status, VPNState.DEGRADED):
                         self._set_status(VPNState.DEGRADED)
-                except Exception:
-                    pass
         except Exception as e:
             logger.debug("[vpn] pin widen skipped: %s", e)
 
@@ -516,10 +502,8 @@ class EgressProbeMixin:
         self._pin_widen_original = None
         self._pin_widen_extended = False
         if over:
-            try:
+            with contextlib.suppress(Exception):
                 self._auth_cool_until = self._now_fn() + float(getattr(self, "_ov_auth_cool_s", 300.0))
-            except Exception:
-                pass
             logger.warning("[vpn] pin widen expiré, toujours instable — escalade auth_cooling")
         if original:
             try:
@@ -549,33 +533,27 @@ class EgressProbeMixin:
         # [P0 2026-11-11] A real egress proof is the strongest possible
         # success: drop the AUTH pause/escalation for this transport only. An
         # OpenVPN storm must not keep a healthy WireGuard path paused.
-        try:
+        with contextlib.suppress(Exception):
             _STATION_AUTH_GUARD.clear(transport=self._auth_transport())
-        except Exception:
-            pass
         # [P2b] Une preuve d'egress réelle clôt la séquence de récupération.
         self._egress_dead_since = None
         self._egress_flip_done = False
         self._egress_recreate_done = False
-        try:
+        with contextlib.suppress(Exception):
             _pool = getattr(shared_state, "free_ip_pool", None)
             if _pool is not None and hasattr(_pool, "clear_egress_park"):
                 _pool.clear_egress_park(self)
-        except Exception:
-            pass
         if getattr(self, "_egress_parked", False):
             # Un egress réel prouve que le park egress n'a plus lieu d'être.
             self._egress_parked = False
             self._parked_until = 0.0
-            try:
+            with contextlib.suppress(Exception):
                 self._repair_state.parked_until = 0.0
                 self._repair_state.next_retry_at = 0.0
                 self._repair_state.action_required = False
-            except Exception:
-                pass
             self._mark_pool_repaired()
             self._note_pool_health(True, cause="egress-recovered")
-        try:
+        with contextlib.suppress(Exception):
             country = getattr(self, "_current_country", None)
             host = getattr(self, "_current_host", None)
             ip = getattr(self, "_current_ip", None)
@@ -585,8 +563,6 @@ class EgressProbeMixin:
                 self._last_good_ip = str(ip) if ip else self._last_good_ip
                 self._last_good_at = ts
                 self._repair_state.mark_last_good(country=country, host=host, ip=ip, now=ts)
-        except Exception:
-            pass
 
     def _secondary_path_active(self) -> bool:
         """Marqueur voie secondaire encore dans sa fenêtre de maintien."""
@@ -697,7 +673,7 @@ class EgressProbeMixin:
                         r = await client.get(url, follow_redirects=True)
                     if 200 <= r.status_code < 400:
                         return True
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
             if _attempt < max(1, retries) - 1:
                 await asyncio.sleep(0.3)
@@ -752,7 +728,7 @@ class EgressProbeMixin:
             if "server misbehaving" in _msg or "i/o timeout" in _msg:
                 verdict = "refused"
             if verdict == "refused" and ("eof" in _msg or "reading header" in _msg):
-                try:
+                with contextlib.suppress(Exception):
                     now = time.time()
                     self._socks5_eof_window.append(now)
                     self._socks5_eof_window = [t for t in self._socks5_eof_window if now - t < 300]
@@ -775,7 +751,7 @@ class EgressProbeMixin:
                                 self._station,
                             )
                             self._eof_tolerated_at = now
-                        try:
+                        with contextlib.suppress(Exception):
                             if not await self._http_proxy_egress_ok():
                                 logger.warning(
                                     "[vpn] socks5 EOF + HTTP egress down station %s — egress dead", self._station
@@ -783,8 +759,4 @@ class EgressProbeMixin:
                                 self.arm_egress_watchdog()
                                 if self._watchdog_event is not None:
                                     self._watchdog_event.set()
-                        except Exception:
-                            pass
-                except Exception:
-                    pass
             return verdict

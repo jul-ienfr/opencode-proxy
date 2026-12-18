@@ -57,7 +57,7 @@ def _env_map(path):
     """Parse a KEY=VALUE .env (or tmp) file into a dict — no exports."""
     vals = {}
     if os.path.exists(path):
-        for ln in open(path, encoding="utf-8"):
+        for ln in open(path, encoding="utf-8"):  # noqa: SIM115
             line = ln.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
@@ -384,7 +384,7 @@ def test_legacy_state_without_stack_manual_is_ignored(tmp_path, monkeypatch):
     m._stack_manual = True
     m.save_state()
     state_path = m._get_state_path()
-    data = json.loads(open(state_path, encoding="utf-8").read())
+    data = json.loads(open(state_path, encoding="utf-8").read())  # noqa: SIM115
     data.pop("stack_manual", None)
     with open(state_path, "w", encoding="utf-8") as f:
         json.dump(data, f)

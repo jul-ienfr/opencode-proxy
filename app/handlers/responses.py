@@ -8,6 +8,8 @@ dans ``opencode.py``.
 
 from __future__ import annotations
 
+import contextlib
+
 # ruff: noqa: F821, F841  # noms de la façade injectés par le proxy runtime
 from fastapi import Request
 
@@ -1060,7 +1062,6 @@ async def responses(request: Request):
                 if _r6_condensed:
                     try:
                         _r6_retry: dict | None = dict(oai_body) if isinstance(oai_body, dict) else {}
-                        assert isinstance(_r6_retry, dict)
                         if _r6_use_input and isinstance(_r6_retry.get("input"), list):
                             _r6_retry["input"] = list(_r6_condensed)
                         elif not _r6_use_input and isinstance(_r6_retry.get("messages"), list):
@@ -1092,7 +1093,8 @@ async def responses(request: Request):
                         _r6_condensed = None
                     else:
                         if _r6_r2.status_code == 200:
-                            assert isinstance(_r6_retry, dict)
+                            if not isinstance(_r6_retry, dict):
+                                raise RuntimeError("retry body missing after 200")
                             oai_body = _r6_retry
                             headers = _r6_h2
                             resp = _r6_r2
@@ -1343,7 +1345,7 @@ async def responses(request: Request):
                         try:
                             async for _chunk in resp.aiter_bytes():
                                 yield _chunk
-                                try:
+                                with contextlib.suppress(Exception):
                                     _buf += _chunk
                                     while b"\n" in _buf:
                                         _line, _buf = _buf.split(b"\n", 1)
@@ -1354,16 +1356,14 @@ async def responses(request: Request):
                                             continue
                                         try:
                                             _evt = json.loads(_raw_evt)
-                                        except Exception:
+                                        except Exception:  # noqa: S112
                                             continue
                                         if isinstance(_evt, dict) and _evt.get("type") == "response.completed":
                                             _u = (_evt.get("response") or {}).get("usage")
                                             if isinstance(_u, dict):
                                                 _native_usage.update(_u)
-                                except Exception:
-                                    pass
                         finally:
-                            try:
+                            with contextlib.suppress(Exception):
                                 if _native_usage:
                                     _in = int(_native_usage.get("input_tokens") or 0)
                                     _out = int(_native_usage.get("output_tokens") or 0)
@@ -1390,8 +1390,6 @@ async def responses(request: Request):
                                         request_body=request_body,
                                         response_body={"usage": _native_usage},
                                     )
-                            except Exception:
-                                pass
 
                     return StreamingResponse(
                         _native_relay(),
@@ -1423,7 +1421,7 @@ async def responses(request: Request):
                         continue
                     try:
                         chunk = _json_loads(data_str)
-                    except Exception:
+                    except Exception:  # noqa: S112
                         continue
                     if chunk is None:
                         continue
@@ -1624,7 +1622,7 @@ async def responses(request: Request):
                     continue
                 try:
                     _chunk = _json_loads(_raw)
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
                 if not isinstance(_chunk, dict):
                     continue
@@ -1657,24 +1655,23 @@ async def responses(request: Request):
                     _finish = str(_choice["finish_reason"])
                 _delta = _choice.get("delta") if isinstance(_choice.get("delta"), dict) else {}
                 _rc = _delta.get("reasoning_content") or _delta.get("reasoning")
-                if isinstance(_rc, str) and _rc:
-                    if not _text_id:
-                        if not _reason_open:
-                            _reason_id = _fast_id("rs")
-                            _reason_idx = len(_out)
-                            yield _ev(
-                                _em.output_item_added(
-                                    {
-                                        "id": _reason_id,
-                                        "type": "reasoning",
-                                        "summary": [{"type": "summary_text", "text": ""}],
-                                    },
-                                    _reason_idx,
-                                )
+                if isinstance(_rc, str) and _rc and not _text_id:
+                    if not _reason_open:
+                        _reason_id = _fast_id("rs")
+                        _reason_idx = len(_out)
+                        yield _ev(
+                            _em.output_item_added(
+                                {
+                                    "id": _reason_id,
+                                    "type": "reasoning",
+                                    "summary": [{"type": "summary_text", "text": ""}],
+                                },
+                                _reason_idx,
                             )
-                            _reason_open = True
-                        _reasoning.append(_rc)
-                        yield _ev(_em.reasoning_summary_delta(_rc, _reason_id, _reason_idx))
+                        )
+                        _reason_open = True
+                    _reasoning.append(_rc)
+                    yield _ev(_em.reasoning_summary_delta(_rc, _reason_id, _reason_idx))
                 _c = _delta.get("content")
                 if isinstance(_c, str) and _c:
                     if _reason_open and _reason_id:
@@ -1875,7 +1872,7 @@ async def responses(request: Request):
                         _cached = int((_det or {}).get("cached_tokens") or 0) if isinstance(_det, dict) else 0
                         _in_t = int(_rusage.get("input_tokens") or 0)
                         _out_t = int(_rusage.get("output_tokens") or 0)
-                        try:
+                        with contextlib.suppress(Exception):
                             _update_token_usage(model_id, _in_t, _out_t, _cached)
                             await _save_and_log_request(
                                 req_id,
@@ -1895,8 +1892,6 @@ async def responses(request: Request):
                                 request_body=request_body,
                                 response_body={"usage": _rusage, "streamed": True, "recovered": True},
                             )
-                        except Exception:
-                            pass
                     else:
                         yield _ev(_em.failed(message="upstream stream produced no output"))
                 else:
@@ -1926,7 +1921,7 @@ async def responses(request: Request):
                         yield _ev(_em.incomplete(_final))
                     else:
                         yield _ev(_em.completed(_final))
-                    try:
+                    with contextlib.suppress(Exception):
                         _update_token_usage(model_id, _in_t, _out_t, _cached)
                         await _save_and_log_request(
                             req_id,
@@ -1946,13 +1941,9 @@ async def responses(request: Request):
                             request_body=request_body,
                             response_body={"usage": _usage or {}, "streamed": True},
                         )
-                    except Exception:
-                        pass
         except Exception as _stream_exc:
-            try:
+            with contextlib.suppress(Exception):
                 yield _ev(_em.failed(message=f"stream error: {type(_stream_exc).__name__}"))
-            except Exception:
-                pass
         yield b"data: [DONE]\n\n"
 
     return StreamingResponse(
@@ -1989,7 +1980,7 @@ async def responses(request: Request):
             continue
         try:
             chunk = _json_loads(data_str)
-        except Exception:
+        except Exception:  # noqa: S112
             continue
         if chunk is None:
             continue

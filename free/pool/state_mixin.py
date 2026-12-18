@@ -12,6 +12,8 @@ if TYPE_CHECKING:
     from free.pool import Socks5Endpoint
     from vpn.manager import VPNManager
 
+import contextlib
+
 from free.pool._runtime import get_runtime
 
 
@@ -90,7 +92,7 @@ class PoolStateMixin:
         #     en MINUTES côté vpn_manager (lot A2) depuis le 30/08.
         self._connect_retry_interval = float(self._CONNECT_RETRY_INTERVAL)
         self._bad_ttl = float(self._BAD_TTL)
-        try:
+        with contextlib.suppress(Exception):
             _cfg_seed = getattr(vpn_manager, "_config", None) or {}
             for _key, _attr in (
                 ("station_connect_retry_interval_s", "_connect_retry_interval"),
@@ -99,16 +101,12 @@ class PoolStateMixin:
                 _v = _clamp_seconds(_cfg_seed, _key, 1.0, 3600.0)
                 if _v is not None:
                     setattr(self, _attr, _v)
-        except Exception:
-            pass
         self._on_429_action = "both"
         # [PC-10 audit 2026-09-08] table cause → TTL (seed + hot-reload via
         # update_config) ; absente → 100 % legacy (_bad_ttl partout).
         self._bad_ttl_by_cause: dict = {}
-        try:
+        with contextlib.suppress(Exception):
             self._load_bad_ttl_by_cause(getattr(vpn_manager, "_config", None) or {})
-        except Exception:
-            pass
         # [PLAN-corrections-429 G2] miroir de IP_ROTATION["strict_free"] —
         # la pool ne peut pas importer opencode (cycle), elle reçoit la
         # valeur via update_config() (config.yaml au boot + hot-reload).
@@ -129,7 +127,7 @@ class PoolStateMixin:
         self._upstream_event_threshold = 3
         self._upstream_event_window_s = 60.0
         self._upstream_event_cool_s = 180.0
-        try:
+        with contextlib.suppress(Exception):
             _cfg_seed = getattr(vpn_manager, "_config", None) or {}
             _thr_raw = _cfg_seed.get("upstream_event_threshold", 3)
             try:
@@ -143,8 +141,6 @@ class PoolStateMixin:
             _c = _clamp_seconds(_cfg_seed, "upstream_event_cool_s", 30.0, 3600.0)
             if _c is not None:
                 self._upstream_event_cool_s = _c
-        except Exception:
-            pass
         # [plan v10 §3.6 Lot 3] Moteur de rotation latence-adaptive — partagé
         # (singleton), config canonique `ip_rotation.latency_rotation`.
         # Any : import local (module optionnel) + duck-typing à l'usage.
@@ -184,12 +180,10 @@ class PoolStateMixin:
         self._quality_preselection: dict = dict(_QUALITY_PRESELECTION_DEFAULTS)
         self._quality_rotation: dict = dict(_QUALITY_ROTATION_DEFAULTS)
         self._post_rotation_probe: dict = dict(_POST_ROTATION_PROBE_DEFAULTS)
-        try:
+        with contextlib.suppress(Exception):
             from config.settings import IP_ROTATION as _ip_cfg_seed
 
             self._seed_quality_cfg(_ip_cfg_seed)
-        except Exception:
-            pass
         # Fenêtre glissante des rotations déclenchées par la qualité (cap
         # `quality_rotation.max_per_hour`, en plus de l'anti-flap du moteur).
         self._quality_rotations: list[float] = []
@@ -445,10 +439,7 @@ class PoolStateMixin:
         # stations NordVPN ne doit pas désactiver le pool qui porte WARP.
         if self._vpn is not None and bool(getattr(self._vpn, "enabled", False)):
             return True
-        for endpoint in getattr(self, "_socks5_eps", None) or []:
-            if bool(getattr(endpoint, "enabled", False)):
-                return True
-        return False
+        return any(bool(getattr(endpoint, "enabled", False)) for endpoint in getattr(self, "_socks5_eps", None) or [])
 
     @property
     def proxy_mode(self) -> str:
@@ -542,7 +533,7 @@ class PoolStateMixin:
         # [roadmap] Un compteur restauré appartient à l'IP sauvegardée. Si le
         # tunnel a changé d'IP pendant l'arrêt (ou si le state contenait une
         # valeur de test), on ne doit pas imputer l'ancien quota à la nouvelle.
-        try:
+        with contextlib.suppress(Exception):
             _cur_ip = str(getattr(station, "current_ip", "") or "")
             # ``socks5:<label>`` est un identifiant logique, pas une IP : ne
             # jamais l'ancrer comme ``last_confirmed_ip`` (sinon le ledger
@@ -581,8 +572,6 @@ class PoolStateMixin:
                 # bad-mark the fresh tunnel.
                 per["_ip_reanchored_at"] = time.monotonic()
                 self._dirty_state = True
-        except Exception:
-            pass
         return per
 
     def _prefer_healthy(self, usable: list) -> list:
@@ -720,7 +709,7 @@ class PoolStateMixin:
             try:
                 if self._station_usable(station, exclude_approaching=False, model=model):
                     count += 1
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         return count
 
@@ -739,7 +728,7 @@ class PoolStateMixin:
             try:
                 if self._station_usable(station, exclude_approaching=False, model=model):
                     count += 1
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         return count
 
@@ -749,7 +738,7 @@ class PoolStateMixin:
             try:
                 if self._station_usable(station, exclude_approaching=False, model=model):
                     return True
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         return False
 
@@ -811,13 +800,11 @@ class PoolStateMixin:
             usable_blocks: set[str] = set()
             quota_blocks: set[str] = set()
             for ep in eps:
-                try:
+                with contextlib.suppress(Exception):
                     per = self._per_station(ep)
                     bu = per.get("bad_until")
                     if bu and now < float(bu):
                         repairing += 1
-                except Exception:
-                    pass
                 health = None
                 try:
                     health = self._station_health.get(int(getattr(ep, "_station", 0)))
@@ -859,7 +846,7 @@ class PoolStateMixin:
                                 usable_ips.add(ip)
                             if block:
                                 usable_blocks.add(block)
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
             duplicate_groups = self.duplicate_egress_groups(eps)
             duplicate_stations = sum(
@@ -969,16 +956,11 @@ class PoolStateMixin:
                         usable += 1
                         if ip and ip != "unknown":
                             usable_ips.add(ip)
-                if models:
-                    # A station is useful when at least one free bucket still
-                    # has quota.  Testing only the last requested model made
-                    # the fleet look 4/6 while every IP had a fresh DeepSeek
-                    # bucket.
-                    quota_ok = any(
-                        self.model_usable(item, st)[0] for item in models
-                    )
-                else:
-                    quota_ok = station_ok
+                # A station is useful when at least one free bucket still
+                # has quota.  Testing only the last requested model made
+                # the fleet look 4/6 while every IP had a fresh DeepSeek
+                # bucket.
+                quota_ok = any(self.model_usable(item, st)[0] for item in models) if models else station_ok
                 if quota_ok:
                     with_quota += 1
                     if ip and ip != "unknown":
@@ -990,7 +972,7 @@ class PoolStateMixin:
                     repairing += 1
                 elif h is not None and h.state == "parked":
                     parked += 1
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         duplicate_stations = self._duplicate_station_count()
         duplicate_groups = len(self._duplicate_ip_groups())

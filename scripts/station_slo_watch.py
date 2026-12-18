@@ -18,6 +18,7 @@ Usage :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -104,7 +105,7 @@ def _parse_metrics(text: str) -> dict:
                 sid = re.search(r'station="([^"]+)"', line)
                 if sid:
                     out["flap"][sid.group(1)] = _metric_value(line)
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     return out
 
@@ -325,10 +326,8 @@ def main() -> int:
                 time.sleep(max(5.0, float(args.interval)))
     finally:
         conn.close()
-        try:
+        with contextlib.suppress(OSError):
             lock_path.unlink()
-        except OSError:
-            pass
 
 
 if __name__ == "__main__":

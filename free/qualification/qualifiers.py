@@ -14,6 +14,7 @@ never crashes the proxy.  No tunnel is opened at import time.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import subprocess
 import sys
@@ -235,7 +236,7 @@ def persist_qualifier_request(*, enabled: bool, count: int) -> dict[str, Any]:
 
 
 def _run_docker(command: list[str], cwd: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
+    return subprocess.run(  # noqa: S603
         command,
         cwd=cwd,
         capture_output=True,
@@ -327,10 +328,8 @@ class QualifierManager:
             for task in tasks:
                 task.cancel()
             for task in tasks:
-                try:
+                with contextlib.suppress(BaseException):
                     await task
-                except BaseException:
-                    pass
             for station in sorted(self._managed):
                 await self._docker_stop(station)
             self._managed.clear()
@@ -356,10 +355,8 @@ class QualifierManager:
         task = self._tasks.pop(station, None)
         if task is not None:
             task.cancel()
-            try:
+            with contextlib.suppress(BaseException):
                 await task
-            except BaseException:
-                pass
         if station in self._managed:
             await self._docker_stop(station)
             self._managed.discard(station)

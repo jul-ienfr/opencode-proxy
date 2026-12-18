@@ -394,7 +394,7 @@ def tunnel_must_be_kept(
         "client_evidence",
         "evidence",
     )
-    if not (client_usable or proof_valid or _valid_client_evidence(evidence, ip)):
+    if not (client_usable or proof_valid or _valid_client_evidence(evidence, ip)):  # noqa: SIM102
         if not (proven_ips and ip in {str(item).strip() for item in proven_ips if item}):
             return False, "no-client-proof"
 

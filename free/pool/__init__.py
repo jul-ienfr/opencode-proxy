@@ -33,8 +33,8 @@ les imports ci-dessous suivent le domicile canonique.
 reste la couche qualité/headroom estimé ; le ledger est la couche
 autoritaire « cette IP a-t-elle déjà été 429 aujourd'hui ? ».
 """
-
 import asyncio  # noqa: F401 — ré-exporté (proxy runtime des mixins)
+import contextlib
 import itertools  # noqa: F401 — ré-exporté (proxy runtime des mixins)
 import json
 import logging
@@ -150,8 +150,8 @@ def _fresh_chain_supervisor_alive() -> bool:
         if pid <= 0:
             return False
         if sys.platform == "win32":
-            r = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            r = subprocess.run(  # noqa: S603
+                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],  # noqa: S607
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -243,20 +243,16 @@ def _proven_reserve_ips(*, now: float | None = None) -> set[str]:
     ts = time.time() if now is None else now
     cached = _PROVEN_RESERVE_CACHE
     if cached is not None:
-        try:
+        with contextlib.suppress(Exception):
             expires, ips = cached
             if ts < float(expires):
                 return set(ips)
-        except Exception:
-            pass
     ips: set[str] = set()
-    try:
+    with contextlib.suppress(Exception):
         from free.client_reserve import reserved_ips
 
         ips.update(str(ip) for ip in reserved_ips() if ip)
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         from free import ip_state as _ip_state_mod
 
         for state in _ip_state_mod.store().list():
@@ -264,8 +260,6 @@ def _proven_reserve_ips(*, now: float | None = None) -> set[str]:
                 ip = str(getattr(state, "ip", "") or "")
                 if ip:
                     ips.add(ip)
-    except Exception:
-        pass
     _PROVEN_RESERVE_CACHE = (ts + _PROVEN_RESERVE_TTL_S, frozenset(ips))
     return set(ips)
 

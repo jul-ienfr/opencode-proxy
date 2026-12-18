@@ -10,6 +10,7 @@ No network, no Docker: pure SQLite around an explicit clock.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import time
 import uuid
@@ -92,7 +93,7 @@ class ScanAudit:
         run_id = uuid.uuid4().hex
         if self._conn is None:
             return run_id
-        try:
+        with contextlib.suppress(Exception):  # noqa: SIM117
             with self._conn:
                 self._conn.execute(
                     "INSERT INTO scan_runs("
@@ -107,8 +108,6 @@ class ScanAudit:
                         self._now(),
                     ),
                 )
-        except Exception:
-            pass
         return run_id
 
     def begin_attempt(
@@ -123,7 +122,7 @@ class ScanAudit:
         attempt_id = uuid.uuid4().hex
         if self._conn is None:
             return attempt_id
-        try:
+        with contextlib.suppress(Exception):  # noqa: SIM117
             with self._conn:
                 self._conn.execute(
                     "INSERT INTO scan_attempts("
@@ -140,8 +139,6 @@ class ScanAudit:
                         self._now(),
                     ),
                 )
-        except Exception:
-            pass
         return attempt_id
 
     def finish_attempt(
@@ -157,7 +154,7 @@ class ScanAudit:
     ) -> None:
         if self._conn is None or not attempt_id:
             return
-        try:
+        with contextlib.suppress(Exception):  # noqa: SIM117
             with self._conn:
                 self._conn.execute(
                     "UPDATE scan_attempts SET "
@@ -175,8 +172,6 @@ class ScanAudit:
                         str(attempt_id),
                     ),
                 )
-        except Exception:
-            pass
 
     def finish_run(
         self,
@@ -188,7 +183,7 @@ class ScanAudit:
     ) -> None:
         if self._conn is None or not run_id:
             return
-        try:
+        with contextlib.suppress(Exception):  # noqa: SIM117
             with self._conn:
                 self._conn.execute(
                     "UPDATE scan_runs SET ended_at=?, outcome=?, "
@@ -201,8 +196,6 @@ class ScanAudit:
                         str(run_id),
                     ),
                 )
-        except Exception:
-            pass
 
     def reconcile_stale(self, *, max_age_s: float = 7200.0) -> int:
         """Close runs/attempts left open by a crash or forced stop."""
@@ -252,15 +245,13 @@ class ScanAudit:
 
         if self._conn is None or not run_id:
             return
-        try:
+        with contextlib.suppress(Exception):  # noqa: SIM117
             with self._conn:
                 self._conn.execute(
                     "UPDATE scan_attempts SET finished_at=?, status='interrupted' "
                     "WHERE run_id=? AND finished_at IS NULL",
                     (self._now(), str(run_id)),
                 )
-        except Exception:
-            pass
 
     def snapshot(self, *, limit: int = 50) -> dict[str, Any]:
         if self._conn is None:
@@ -287,10 +278,8 @@ class ScanAudit:
 
     def close(self) -> None:
         if self._conn is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._conn.close()
-            except Exception:
-                pass
             self._conn = None
 
 

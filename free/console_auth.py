@@ -11,6 +11,7 @@ When they are absent the historical ``Bearer public`` behaviour is kept.
 
 from __future__ import annotations
 
+import contextlib
 import os
 
 DEFAULT_CONSOLE_UA = "opencode/latest/2.4.1/cli"
@@ -60,7 +61,7 @@ def apply_console_auth(headers: dict) -> dict:
     if not _console_allowed():
         return headers
     if not _single_ip_ack():
-        try:
+        with contextlib.suppress(Exception):
             import logging as _logging
 
             _logging.getLogger("free.console_auth").error(
@@ -68,8 +69,6 @@ def apply_console_auth(headers: dict) -> dict:
                 "unique lierait toutes les IP. Poser OPENCODE_CONSOLE_SINGLE_IP=1 "
                 "pour un diagnostic mono-IP explicite."
             )
-        except Exception:
-            pass
         return headers
     token = console_token()
     if not token:

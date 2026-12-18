@@ -152,7 +152,7 @@ def _data_lines(events):
         text = ev.decode() if isinstance(ev, bytes) else str(ev)
         for line in text.splitlines():
             if line.startswith("data: "):
-                out.append(json.loads(line[6:]))
+                out.append(json.loads(line[6:]))  # noqa: PERF401
     return out
 
 

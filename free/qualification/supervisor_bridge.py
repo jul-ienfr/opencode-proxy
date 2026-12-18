@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 from pathlib import Path
 
@@ -30,14 +31,12 @@ def _qualified_shadow_mode() -> bool:
             return True
     except (TypeError, ValueError, AttributeError):
         pass
-    try:
+    with contextlib.suppress(Exception):
         explicit = yaml_get(
             "egress_catalog", "qualification.daemon_shadow", None
         )
         if explicit is not None:
             return bool(explicit)
-    except Exception:
-        pass
     return bool(
         yaml_get("egress_catalog", "qualification.shadow_mode", True)
     )

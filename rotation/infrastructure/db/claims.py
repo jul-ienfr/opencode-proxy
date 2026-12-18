@@ -7,6 +7,7 @@ so the runtime has one database file instead of two.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from pathlib import Path
 
@@ -50,14 +51,12 @@ def migrate_claims(target: str | Path, source: str | Path) -> dict[str, int]:
                 copied[table] = 0
                 continue
             cur = conn.execute(
-                f"INSERT OR IGNORE INTO main.{table} SELECT * FROM legacy.{table}"
+                f"INSERT OR IGNORE INTO main.{table} SELECT * FROM legacy.{table}"  # noqa: S608
             )
             copied[table] = int(cur.rowcount or 0)
         conn.commit()
     finally:
-        try:
+        with contextlib.suppress(Exception):
             conn.execute("DETACH DATABASE legacy")
-        except Exception:
-            pass
         conn.close()
     return copied

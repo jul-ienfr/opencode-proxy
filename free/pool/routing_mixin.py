@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from vpn.manager import VPNManager
 
+import contextlib
+
 from free.pool._runtime import get_runtime
 
 
@@ -51,7 +53,7 @@ class PoolRoutingMixin:
                 per = self._per_station(st)
                 if ip in (per.get("ip_stats") or {}):
                     return st
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         return None
 
@@ -174,7 +176,7 @@ class PoolRoutingMixin:
         # [roadmap] Le breaker superviseur est maintenant alimenté par les
         # résultats réels : une station qui accumule des 5xx sort du routage
         # jusqu'à sa demi-ouverture.
-        try:
+        with contextlib.suppress(Exception):
             import shared_state as _ss_br
 
             _sid = int(getattr(station, "_station", -1))
@@ -182,9 +184,7 @@ class PoolRoutingMixin:
                 for _sup in getattr(_ss_br, "station_supervisors", None) or []:
                     if int(getattr(_sup, "station", -2)) == _sid and _sup.breaker_open():
                         return False
-        except Exception:
-            pass
-        if per.get("bad_until") and time.monotonic() < per["bad_until"]:
+        if per.get("bad_until") and time.monotonic() < per["bad_until"]:  # noqa: SIM102
             # [PC-10] servable dégradé : le marqueur est posé mais la garde
             # N-2 impose de continuer à servir (dernier recours au tri).
             if not per.get("degraded_override"):
@@ -242,7 +242,7 @@ class PoolRoutingMixin:
         if str(getattr(station, "_egress_state", "") or "") == "tunnel_down":
             return False
         if not ignore_latency_cool:
-            try:
+            with contextlib.suppress(Exception):
                 from latency_rotation import get_engine
 
                 eng = getattr(self, "latency_engine", None) or get_engine()
@@ -252,8 +252,6 @@ class PoolRoutingMixin:
                 # survécu à la purge de update_config.
                 if cur_ip and eng.cfg.enabled and eng.ip_hard_cooled(int(station._station), cur_ip):
                     return False
-            except Exception:
-                pass
         if exclude_approaching and per["request_count"] >= self._rotation_threshold(station, model):
             return False
         # [P3] Une IP sans quota (ou en quarantaine) n'est jamais sélectionnable
@@ -283,23 +281,19 @@ class PoolRoutingMixin:
             per = self._per_station(station)
         except Exception:
             return "no-per-state"
-        try:
+        with contextlib.suppress(Exception):
             _bu = per.get("bad_until")
             # [PC-10] servable dégradé : marquée mais servie → pas de motif.
             if _bu and time.monotonic() < _bu and not per.get("degraded_override"):
                 return f"bad_until {int(_bu - time.monotonic())}s"
-        except Exception:
-            pass
         # [PC-9] même grâce que _station_usable : rotation en douceur = routable.
-        try:
+        with contextlib.suppress(Exception):
             if str(getattr(station, "status", "") or "") == "connecting":
                 _rot_at = per.get("rotation_started_at")
                 _last_good = per.get("last_confirmed_ip") or getattr(station, "current_ip", None)
                 _grace = max(1.0, float(getattr(self, "_rotation_wait_timeout", 5.0) or 5.0))
                 if _rot_at is not None and _last_good and (time.monotonic() - _rot_at) < _grace:
                     return None
-        except Exception:
-            pass
         try:
             _st = str(getattr(station, "status", "unknown") or "unknown")
             if not _station_is_up(station):
@@ -316,7 +310,7 @@ class PoolRoutingMixin:
         # [audit watchdog 2026-10-30] Le breaker superviseur n'apparaissait
         # nulle part : le dashboard affichait « routable » alors que le pool
         # refusait la station. Lecture pure (pas de bail consommé).
-        try:
+        with contextlib.suppress(Exception):
             import shared_state as _ss_brr
 
             _sid_r = int(getattr(station, "_station", -1))
@@ -326,21 +320,17 @@ class PoolRoutingMixin:
                     if callable(_ro) and _ro():
                         return "supervisor-breaker"
                     break
-        except Exception:
-            pass
         # [audit 2026-10-30] Même garde que ``_station_usable`` : un statut
         # ``connected`` avec une sonde egress morte n'est pas routable.
         if str(getattr(station, "_egress_state", "") or "") == "tunnel_down":
             return "egress=tunnel_down"
-        try:
+        with contextlib.suppress(Exception):
             from latency_rotation import get_engine
 
             eng = getattr(self, "latency_engine", None) or get_engine()
             cur_ip = str(getattr(station, "current_ip", "") or "")
             if cur_ip and eng.cfg.enabled and eng.ip_hard_cooled(int(station._station), cur_ip):
                 return "latency-hard-cool"
-        except Exception:
-            pass
         if getattr(self, "_strict_health", False):
             try:
                 _h = self._station_health.get(int(getattr(station, "_station", -1)))
@@ -365,7 +355,7 @@ class PoolRoutingMixin:
         if ip and ip in self._spent_egress_ips():
             # [T322 / XVIII] Distinguer une IP brûlée par un 429 de format
             # d'une IP dont le quota est réellement épuisé.
-            try:
+            with contextlib.suppress(Exception):
                 _prov = self._provider_for_station(station)
                 _store = self._ipstate_store()
                 _st = _store.get(_prov, ip) if (_prov and _store is not None) else None
@@ -375,8 +365,6 @@ class PoolRoutingMixin:
                     and not _st.reset_elapsed()
                 ):
                     return "format=blocked"
-            except Exception:
-                pass
             return "quota=quota-blocked"
         if int(getattr(station, "_station", 0) or 0) > 0 and not _reserve_allows(ip):
             return "quota=reserve"
@@ -516,13 +504,11 @@ class PoolRoutingMixin:
                 ranked = []
             if ranked:
                 if getattr(self, "_shadow_selector", False):
-                    try:
+                    with contextlib.suppress(Exception):
                         logger.info(
                             "[shadow-selector] %s",
                             ranked[0].snapshot(),
                         )
-                    except Exception:
-                        pass
                 if _use_new and not getattr(self, "_shadow_selector", False):
                     return ranked[0].station
             elif getattr(self, "_quota_enabled", False) and _use_new:
@@ -535,10 +521,8 @@ class PoolRoutingMixin:
             # an attribute VPNManager never had: every tie-break saw 0 and
             # station 1 always won. Publish the real per-IP count first.
             for _st in usable:
-                try:
+                with contextlib.suppress(Exception):
                     _st._requests_this_ip = int(self._per_station(_st).get("request_count", 0) or 0)
-                except Exception:
-                    pass
             chosen = _selector.choose(self._prefer_healthy(usable))
             if chosen is not None:
                 return chosen
@@ -732,7 +716,7 @@ class PoolRoutingMixin:
             ]
             if not usable:
                 return []
-            try:
+            with contextlib.suppress(Exception):
                 from latency_rotation import get_engine
 
                 eng = getattr(self, "latency_engine", None) or get_engine()
@@ -743,8 +727,6 @@ class PoolRoutingMixin:
                         st._station,
                     )
                 )
-            except Exception:
-                pass
             return [usable[0]]
         # Une seule station par IP (quota partagé sinon).
         usable = self._dedupe_by_ip(usable)
@@ -774,22 +756,18 @@ class PoolRoutingMixin:
         # if free_parallel disabled, return only best (no hedge)
         if not self._free_parallel_enabled:
             # LOT F : full d'abord même sans parallélisation.
-            try:
+            with contextlib.suppress(Exception):
                 usable.sort(key=lambda st: (_egress_rank(st), self._degraded_rank(st), st._station))
-            except Exception:
-                pass
             return [usable[0]] if usable else []
         if len(usable) == 1:
             return usable
         # sort according to routing (LOT F : rang egress en tête)
         if self._free_parallel_is_rr():
             # least-loaded first
-            try:
+            with contextlib.suppress(Exception):
                 usable.sort(
                     key=lambda st: (_egress_rank(st), self._degraded_rank(st), self._per_station(st)["request_count"])
                 )
-            except Exception:
-                pass
         else:
             # failover: already in _station order, keep sticky
             usable.sort(key=lambda st: (_egress_rank(st), self._degraded_rank(st), st._station))

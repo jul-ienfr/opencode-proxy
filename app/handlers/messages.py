@@ -9,6 +9,8 @@ façade.
 
 from __future__ import annotations
 
+import contextlib
+
 # ruff: noqa: F821, F841  # noms de la façade injectés par le proxy runtime
 from fastapi import Request
 
@@ -371,10 +373,8 @@ async def messages(request: Request):
             _cb_ra = min(max(_cb_ra, 1), 600)
         except Exception:
             _cb_ra = 60
-        try:
+        with contextlib.suppress(Exception):
             _cb_resp.headers["Retry-After"] = str(_cb_ra)
-        except Exception:
-            pass
         return _cb_resp
 
     # ── Gemini native upstream ──────────────────────────────────
@@ -525,7 +525,7 @@ async def messages(request: Request):
                 # jamais : 2 appels identiques = 2 usages). On rejoue le body
                 # (gain latence) mais on recompte l'usage gelé pour ne pas
                 # fausser dashboard/compaction. Jamais de coût nul silencieux.
-                try:
+                with contextlib.suppress(Exception):
                     _hit_data = _orjson.loads(cached_body) if isinstance(cached_body, (bytes, bytearray)) else {}
                     _hit_usage = _hit_data.get("usage", {}) if isinstance(_hit_data, dict) else {}
                     _hit_in = _hit_usage.get("input_tokens", 0) or _hit_usage.get("prompt_tokens", 0) or 0
@@ -555,8 +555,6 @@ async def messages(request: Request):
                         _update_token_usage(
                             model_id, _hit_in, _hit_out, _hit_cache, _extract_cache_creation_tokens(_hit_usage)
                         )
-                except Exception:
-                    pass
                 return Response(
                     content=cached_body,
                     headers={**cached_headers, "X-Cache": "HIT"},
@@ -680,7 +678,7 @@ async def messages(request: Request):
                     except Exception:
                         _cmp_cfg, _cmp_on = {}, False
                     if _cmp_on:
-                        try:
+                        with contextlib.suppress(Exception):
                             _cmp_hist = body.get("messages") if isinstance(body, dict) else None
                             _cmp_condensed = None
                             if isinstance(_cmp_hist, list) and _cmp_hist:
@@ -805,7 +803,7 @@ async def messages(request: Request):
                                             req_in = usage.get("input_tokens", 0) or usage.get("prompt_tokens", 0)
                                             req_out = usage.get("output_tokens", 0) or usage.get("completion_tokens", 0)
                                             req_cache = usage.get("cache_read_input_tokens", 0)
-                                            try:
+                                            with contextlib.suppress(Exception):
                                                 _update_token_usage(
                                                     model_id,
                                                     req_in,
@@ -813,8 +811,6 @@ async def messages(request: Request):
                                                     req_cache,
                                                     _extract_cache_creation_tokens(usage),
                                                 )
-                                            except Exception:
-                                                pass
                                             used = (
                                                 [
                                                     b["name"]
@@ -824,7 +820,7 @@ async def messages(request: Request):
                                                 if isinstance(data, dict)
                                                 else []
                                             )
-                                            try:
+                                            with contextlib.suppress(Exception):
                                                 await _save_and_log_request(
                                                     req_id,
                                                     model_id,
@@ -844,8 +840,6 @@ async def messages(request: Request):
                                                     request_body=request_body,
                                                     response_body=data,
                                                 )
-                                            except Exception:
-                                                pass
                                             # Jamais de put cache sur réponse condensée.
                                             return Response(
                                                 content=_r2.content,
@@ -854,20 +848,16 @@ async def messages(request: Request):
                                             )
                                     # Re-overflow ou non-200 du retry : relais intact (fail-open, 1 tentative).
                                     if _r2.status_code != 200:
-                                        try:
+                                        with contextlib.suppress(Exception):
                                             _log(
                                                 f"  [compaction] condense-retry non-200={_r2.status_code} → relais "
                                                 f"intact"
                                             )
-                                        except Exception:
-                                            pass
                                         return Response(
                                             content=_r2.content,
                                             status_code=_r2.status_code,
                                             media_type="application/json",
                                         )
-                        except Exception:
-                            pass
                 if resp.status_code in (429, 401, 403, 529):
                     # Parité officielle : 429 → 429 rate_limit_error + Retry-After réel,
                     # 529 → 529 overloaded_error, pour que le SDK backoffe au lieu de
@@ -941,15 +931,13 @@ async def messages(request: Request):
                 _response_cache.put(cache_key, resp.content, _cached_response_headers())
             # success headers (minimized X-Geo-*)
             _succ_geo = {}
-            try:
+            with contextlib.suppress(Exception):
                 _pinned = bool(getattr(request.state, "_geo_pinned", False))
                 _cur = getattr(request.state, "_geo_current", None)
                 _geo_has = isinstance(route, dict) and isinstance(route.get("geo"), dict)
                 _geo_enabled = bool(getattr(_cfg_settings, "GEO_ENABLED", False))
                 if _geo_has and _geo_enabled:
                     _succ_geo = _geo_headers(route, pinned=_pinned, current_country=_cur)
-            except Exception:
-                pass
             return Response(
                 content=resp.content,
                 headers={"X-Cache": "MISS", **_succ_geo},
@@ -1107,7 +1095,7 @@ async def messages(request: Request):
                     async with _stream_ctx as resp:
                         _debug(f"  [stream] connected status={resp.status_code}")
                         if _using_free:
-                            try:
+                            with contextlib.suppress(Exception):
                                 _free_done_station = _free_attempt_station() or (
                                     resp._ttfb_ctx[0] if getattr(resp, "_ttfb_ctx", None) else None
                                 )
@@ -1116,8 +1104,6 @@ async def messages(request: Request):
                                     or getattr(resp, "_free_ip", "")
                                     or ""
                                 )
-                            except Exception:
-                                pass
                         else:
                             # La dernière tentative est payante : ne pas attribuer
                             # son débit à la dernière station free vue.
@@ -1151,7 +1137,7 @@ async def messages(request: Request):
                                 # requête » ne se répare pas en tournant la station,
                                 # alors qu'un 429 oui. Sans cette mesure, les deux
                                 # déclenchaient la même rotation.
-                                try:
+                                with contextlib.suppress(Exception):
                                     _ff_body = ""
                                     try:
                                         _ff_body = (resp.text or "")[:2000]
@@ -1168,7 +1154,7 @@ async def messages(request: Request):
                                         # partis : c'est la seule mesure qui
                                         # distingue « l'IP est mauvaise » de
                                         # « le corps n'a pas la forme ».
-                                        try:
+                                        with contextlib.suppress(Exception):
                                             _gate_verdict = _free_gate_diagnose(headers, body, egress="rejected")
                                             _note_gate_factors(_gate_verdict.failed_factors)
                                             _debug(f"  [gate] facteurs={_gate_verdict.as_log()}")
@@ -1194,18 +1180,12 @@ async def messages(request: Request):
                                                         _station_fault,
                                                     )
                                                     _bench = _station_cooldown_seconds(_station_fault)
-                                                    try:
+                                                    with contextlib.suppress(Exception):
                                                         _set_free_cooldown(free_model, _bench, _fault_station)
-                                                    except Exception:
-                                                        pass
                                                     _log(
                                                         f"  FREE {free_model!r} station écartée {_bench:.0f}s "
                                                         f"({_station_fault}) — les autres continuent"
                                                     )
-                                        except Exception:
-                                            pass
-                                except Exception:
-                                    pass
                                 if resp.status_code == 429:
                                     _decision, _refuse = await _free_429_stream_decision(
                                         free_model,
@@ -1512,7 +1492,7 @@ async def messages(request: Request):
                                     continue
                                 try:
                                     event = _json_loads(data_str)
-                                except Exception:
+                                except Exception:  # noqa: S112
                                     continue
                                 etype = event.get("type", "")
                                 if etype == "message_start":
@@ -1627,21 +1607,17 @@ async def messages(request: Request):
                             _rem = _line_buf.strip()
                             if _rem.startswith("data:"):
                                 _rem = _rem[5:].strip()
-                            try:
+                            with contextlib.suppress(Exception):
                                 _ev = _json_loads(_rem)
-                                if isinstance(_ev, dict) and _ev.get("type") in ("message_stop", "message_delta",):
+                                if isinstance(_ev, dict) and _ev.get("type") in ("message_stop", "message_delta",):  # noqa: SIM102
                                     # If we have a buffered final event, consider it emitted
                                     if _ev.get("type") == "message_stop" or _ev.get("delta", {}).get("stop_reason"):
                                         emitted_finish = True
-                            except Exception:
-                                pass
                         # After stream ends, apply final output token count
                         if stream_out:
-                            try:
+                            with contextlib.suppress(Exception):  # noqa: SIM117
                                 with _token_lock:
                                     _token_usage[_track_model]["output"] += stream_out
-                            except Exception:
-                                pass
                         _cb_record_stream_success(endpoint, est_input, stream_out, used_tools)
                 except asyncio.CancelledError:
                     # [plan 18/08 §am.22/piège 19] a free stream cancelled by the
@@ -1806,7 +1782,7 @@ async def messages(request: Request):
                         # `_bytes_flushed=True` avec `started=False` est un état réel. La
                         # garde `if started:` seule laissait alors ce cas SANS terminal.
                         # [Patch A] synthetic thinking termination: signature_delta before stop
-                        for idx in list(open_blocks):
+                        for idx in open_blocks:
                             if thinking_block_idx is not None and idx == thinking_block_idx and thinking_acc:
                                 yield _sse(
                                     "content_block_delta",
@@ -2355,26 +2331,20 @@ async def messages(request: Request):
                         except Exception:
                             _sc_markers = None
                         _sc_max = 2048
-                        try:
+                        with contextlib.suppress(Exception):
                             _v = get_server_compaction("summary_max_tokens", 2048)
                             if isinstance(_v, int) and _v > 0:
                                 _sc_max = min(_v, 32000)
-                        except Exception:
-                            pass
                         _sc_keep = 4
-                        try:
+                        with contextlib.suppress(Exception):
                             _v = get_server_compaction("keep_recent_pairs", 4)
                             if isinstance(_v, int) and _v > 0:
                                 _sc_keep = _v
-                        except Exception:
-                            pass
                         _sc_to = 60
-                        try:
+                        with contextlib.suppress(Exception):
                             _v = get_server_compaction("timeout_s", 60)
                             if isinstance(_v, int) and _v > 0:
                                 _sc_to = _v
-                        except Exception:
-                            pass
                         _condensed = await _maybe_condense(
                             _sc_hist,
                             status_code=resp.status_code,
@@ -2414,7 +2384,6 @@ async def messages(request: Request):
                     if _condensed:
                         try:
                             _retry_body: dict | None = dict(oai_body) if isinstance(oai_body, dict) else {}
-                            assert isinstance(_retry_body, dict)
                             if "/responses" in (endpoint or "") and isinstance(_retry_body.get("input"), list):
                                 _retry_body["input"] = list(_condensed)
                             elif isinstance(_retry_body.get("messages"), list):
@@ -2424,20 +2393,16 @@ async def messages(request: Request):
                             # Préserver stream/temperature/top_p de la requête originale.
                             if isinstance(_retry_body, dict):
                                 for _k in ("stream", "temperature", "top_p"):
-                                    try:
+                                    with contextlib.suppress(Exception):
                                         if _k in oai_body and _k not in _retry_body:
                                             _retry_body[_k] = oai_body[_k]
-                                    except Exception:
-                                        pass
                                 _retry_body["stream"] = False
                                 # Garder la map de restore des noms d'outils pour
                                 # openai_to_anthropic plus bas (succès condensé).
-                                try:
+                                with contextlib.suppress(Exception):
                                     _sc_map = oai_body.get(_TOOL_NAME_MAP_KEY)
                                     if _sc_map is not None:
                                         _retry_body[_TOOL_NAME_MAP_KEY] = _sc_map
-                                except Exception:
-                                    pass
                         except Exception:
                             _retry_body = None
                         if isinstance(_retry_body, dict):
@@ -2459,12 +2424,10 @@ async def messages(request: Request):
                                         forced_pool=getattr(request.state, "_geo_forced_pool", None),
                                     ) as _rpool:
                                         resp = _rpool
-                                        try:
+                                        with contextlib.suppress(Exception):
                                             headers = (
                                                 dict(_rpool.headers) if getattr(_rpool, "headers", None) else headers
                                             )
-                                        except Exception:
-                                            pass
                                         raise _CompactionTunnelDone(resp, headers)
                                 else:
                                     resp, headers = await _do_request_with_retry(
@@ -3124,19 +3087,17 @@ async def messages(request: Request):
 
                         try:
                             chunk = _json_loads(data)
-                        except Exception:
+                        except Exception:  # noqa: S112
                             continue
                         if chunk is None:
                             continue
                         # Mémorise le dernier event Responses pour le gardien idle :
                         # à la frontière d'item, un tour sans enveloppe finale est
                         # quand même un tour complet.
-                        try:
+                        with contextlib.suppress(Exception):
                             _ct = chunk.get("type")
                             if isinstance(_ct, str) and _ct:
                                 _last_resp_type = _ct
-                        except Exception:
-                            pass
 
                         chunk_usage = chunk.get("usage")
                         if chunk_usage and isinstance(chunk_usage, dict):
@@ -3609,13 +3570,11 @@ async def messages(request: Request):
                             yield ev
                         return
                     continue
-                try:
+                with contextlib.suppress(Exception):
                     # [B1] résout l'estimation différée avant le rollback
                     stream_in_est = await _ensure_stream_in_est()
                     with _token_lock:
                         _token_usage[_req_model_id]["input"] -= stream_in_est
-                except Exception:
-                    pass
                 ak_h = _alias_for_key(_key_from_headers(hdrs, "openai"))
                 await _save_request(
                     req_id,

@@ -418,7 +418,7 @@ def evaluate_capacity(
 
     for name in selected_names:
         provider = report.providers[name]
-        if provider.configured > 0 and provider.enabled < provider.configured:
+        if provider.configured > 0 and provider.enabled < provider.configured:  # noqa: SIM102
             if provider.deficit > 0 or report.total_usable < target:
                 warnings.append(
                     _message(

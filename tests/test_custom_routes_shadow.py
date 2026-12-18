@@ -65,7 +65,7 @@ def test_declared_mapping_is_what_the_runtime_carries():
     """
     with open(_cfg_settings.CONFIG_PATH, encoding="utf-8") as f:
         on_disk = (yaml.safe_load(f) or {}).get("custom_routes") or {}
-    assert _cfg_settings.CUSTOM_ROUTES == on_disk
+    assert on_disk == _cfg_settings.CUSTOM_ROUTES
     runtime_set = {(tuple(r.get("match") or []), r.get("model")) for r in _cfg_settings.SORTED_CUSTOM_ROUTES}
     disk_set = {(tuple(r.get("match") or []), r.get("model")) for r in on_disk.values()}
     assert runtime_set == disk_set

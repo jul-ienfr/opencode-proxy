@@ -106,7 +106,7 @@ def test_provider_headers_parity(profile):
         header_keys_by_provider[name] = tuple(headers.keys())
         ua_by_provider[name] = headers["User-Agent"]
         # Byte-identical header-order fingerprint:
-        keys_bytes = b"\x1f".join(k.encode("utf-8") for k in headers.keys())
+        keys_bytes = b"\x1f".join(k.encode("utf-8") for k in headers)
         header_order_bytes_by_provider[name] = keys_bytes
     # Header order must be byte-identical across providers
     header_bytes_values = set(header_order_bytes_by_provider.values())

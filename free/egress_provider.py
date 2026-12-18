@@ -34,10 +34,7 @@ def measure_egress(endpoint: Any, *, timeout_s: float = 6.0) -> str | None:
     """
     try:
         refresh = getattr(endpoint, "refresh_egress", None)
-        if callable(refresh):
-            ip = refresh(timeout=timeout_s)
-        else:
-            ip = getattr(endpoint, "egress_ip", None)
+        ip = refresh(timeout=timeout_s) if callable(refresh) else getattr(endpoint, "egress_ip", None)
     except Exception:
         return None
     value = str(ip or "").strip()

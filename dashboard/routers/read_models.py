@@ -6,6 +6,7 @@ lives here so the handlers stay free of storage details (T164/T165).
 
 from __future__ import annotations
 
+import contextlib
 import json
 from typing import Any
 
@@ -92,7 +93,7 @@ def timeseries_rows(
     else:
         trunc_expr = "substr(timestamp, 1, 13) || ':00'"
     return db.execute(
-        f"SELECT {trunc_expr} as period, "
+        f"SELECT {trunc_expr} as period, "  # noqa: S608
         "COUNT(*) as count, "
         "SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) as success_count, "
         "SUM(CASE WHEN success = 0 OR success IS NULL THEN 1 ELSE 0 END) as fail_count, "
@@ -111,7 +112,7 @@ def history_rows(db: Any, *, query: str, params: list[Any]) -> list[Any]:
 
 def history_count(db: Any, *, where: str, params: list[Any]) -> int:
     row = db.execute(
-        "SELECT COUNT(*) FROM requests " + where,
+        "SELECT COUNT(*) FROM requests " + where,  # noqa: S608
         params,
     ).fetchone()
     return int(row[0]) if row else 0
@@ -152,10 +153,8 @@ def history_filter_rows(db: Any) -> tuple[list[Any], list[Any], list[Any], list[
 def merge_tool_names(rows: list[Any], provider: Any) -> list[str]:
     tool_set: set[str] = set()
     if callable(provider):
-        try:
+        with contextlib.suppress(Exception):
             tool_set.update(provider() or ())
-        except Exception:
-            pass
     for row in rows:
         try:
             tools = json.loads(row[0])
@@ -215,7 +214,7 @@ def delete_history_rows(
 
 def cost_rows(db: Any, *, where: str, params: list[Any]) -> list[dict[str, Any]]:
     rows = db.execute(
-        "SELECT model, SUM(tokens_input) AS tokens_input, "
+        "SELECT model, SUM(tokens_input) AS tokens_input, "  # noqa: S608
         "SUM(tokens_output) AS tokens_output FROM requests "
         + where
         + " GROUP BY model",
@@ -232,7 +231,7 @@ def free_usage_rows(
     where = "WHERE timestamp >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)"
     params = [f"-{days} days"]
     grouped = db.execute(
-        "SELECT paid_model, free_model, api_key, workspace_id, ip,"
+        "SELECT paid_model, free_model, api_key, workspace_id, ip,"  # noqa: S608
         "       COUNT(*) AS n,"
         "       SUM(CASE WHEN status = 200 THEN 1 ELSE 0 END) AS ok_n,"
         "       SUM(CASE WHEN status != 200 OR status IS NULL THEN 1 ELSE 0 END) AS fail_n,"
@@ -242,12 +241,12 @@ def free_usage_rows(
         params,
     ).fetchall()
     recent = db.execute(
-        "SELECT timestamp, free_model, status, tokens_input, tokens_output, ip"
+        "SELECT timestamp, free_model, status, tokens_input, tokens_output, ip"  # noqa: S608
         " FROM free_model_usage " + where + " ORDER BY timestamp DESC LIMIT 100",
         params,
     ).fetchall()
     total = db.execute(
-        "SELECT COUNT(*) FROM free_model_usage " + where,
+        "SELECT COUNT(*) FROM free_model_usage " + where,  # noqa: S608
         params,
     ).fetchone()
     return grouped, recent, int(total[0]) if total else 0

@@ -22,6 +22,8 @@ else:
 
     httpx = LazyModule("httpx")
 
+import contextlib
+
 from .events import get_event_manager
 
 logger = logging.getLogger(__name__)
@@ -138,21 +140,19 @@ async def fetch_available_models() -> list[str]:
     refetcher zen/go/v1/models — évite le double httpx par cycle 300s.
     """
     # Dédup: reuse fresh free-discovery cache if available
-    try:
+    with contextlib.suppress(Exception):
         import config.settings as _cs
 
-        try:
+        with contextlib.suppress(Exception):
             from config import live_models as _lm
 
             if _lm.is_ready():
                 # Le relevé vivant est la source de vérité : ne pas réinjecter
                 # un id retiré via le cache upstream.
                 return sorted(_cs.MODELS)
-        except Exception:
-            pass
         lr = _cs._FREE_DISCOVERY_STATE.get("last_refresh") if hasattr(_cs, "_FREE_DISCOVERY_STATE") else None
         if lr and getattr(_cs, "FREE_MODELS", None):
-            try:
+            with contextlib.suppress(Exception):
                 import datetime as _dt2
 
                 last = _dt2.datetime.fromisoformat(str(lr))
@@ -168,10 +168,6 @@ async def fetch_available_models() -> list[str]:
                     )
                     # Return union of local MODELS + known free ids (source de vérité)
                     return sorted(set(_cs.MODELS.keys()) | set(_cs.FREE_MODELS))
-            except Exception:
-                pass
-    except Exception:
-        pass
     try:
         client = await _get_http_client()
         resp = await client.get(MODELS_URL)
@@ -1026,12 +1022,10 @@ async def start_quota_fetcher(app):
             models = None
 
         if limits is not None:
-            try:
+            with contextlib.suppress(Exception):
                 async with _get_model_limits_lock():
                     global _model_limits_cache
                     _model_limits_cache = limits
-            except Exception:
-                pass
         else:
             logger.info("Using fallback model limits (docs fetch failed/timeout)")
 
@@ -1048,10 +1042,8 @@ async def start_quota_fetcher(app):
         logger.debug("[quota] startup fetch lancé en arrière-plan (budget global 2.5s)")
     except Exception as e:
         logger.debug("[quota] impossible de lancer startup fetch: %s", e)
-        try:
+        with contextlib.suppress(Exception):
             await asyncio.wait_for(_startup_fetch(), timeout=4.5)
-        except Exception:
-            pass
 
     async def _poll():
         global _models_cache
@@ -1059,15 +1051,13 @@ async def start_quota_fetcher(app):
         next_deadline = time.monotonic() + QUOTA_FETCH_INTERVAL
         while True:
             # Periodically refresh upstream model list (every cycle = ~5 min)
-            try:
+            with contextlib.suppress(Exception):
                 models = await fetch_available_models()
                 old_cache: list[str] = _models_cache or []
                 if set(models) != set(old_cache):
                     _models_cache = models
                     logger.info("Upstream model list changed: %d models", len(models))
                     get_event_manager().publish("models_updated", {"count": len(models)})
-            except Exception:
-                pass
 
             workspaces = get_configured_workspaces()
             active_ids = {k["go_workspace_id"] for k in workspaces}

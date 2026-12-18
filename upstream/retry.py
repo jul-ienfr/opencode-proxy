@@ -16,6 +16,7 @@ possède les seuils (lus depuis ``config.yaml``) et les passe en paramètres.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as _dtm
 import email.utils as _eu
 import random
@@ -91,10 +92,8 @@ def compute_retry_delay(
     if wait < 0:
         wait = 0.0
     if jitter:
-        try:
-            wait = wait * (0.75 + random.random() * 0.5)
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            wait = wait * (0.75 + random.random() * 0.5)  # noqa: S311
     return wait
 
 

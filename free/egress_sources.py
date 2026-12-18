@@ -385,7 +385,7 @@ def fetch_text(
     target = validate_source_url(url)
     if fetcher is not None:
         return fetcher(target, timeout)
-    request = urllib.request.Request(
+    request = urllib.request.Request(  # noqa: S310
         target,
         headers={"User-Agent": "opencode-proxy-egress-catalog/1.0"},
     )

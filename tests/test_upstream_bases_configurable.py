@@ -102,7 +102,7 @@ def test_catalog_routes_agree_with_the_configured_bases():
     signifieraient que l'un des deux est perime.
     """
     hosts = set()
-    for provider, models in (cs.CATALOG_ROUTES or {}).items():
+    for models in (cs.CATALOG_ROUTES or {}).values():
         for route in models.values():
             base = str(route.get("base_url") or "")
             if base:

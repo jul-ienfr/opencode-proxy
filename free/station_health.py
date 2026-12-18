@@ -133,9 +133,7 @@ class StationHealth:
             self.bad_probes = 0
             self.last_ok_at = ts
             self.last_error = None
-            if self.state == PROBING and self.good_probes >= good_needed:
-                self._transition(USABLE)
-            elif self.state == SUSPECT and self.good_probes >= good_needed:
+            if self.state in (PROBING, SUSPECT) and self.good_probes >= good_needed:
                 self._transition(USABLE)
             elif self.state == USABLE:
                 self.good_probes = max(self.good_probes, good_needed)
@@ -230,10 +228,7 @@ class StationHealth:
         cause = str(self.cause or "").lower()
         if "auth" in cause or "credential" in cause:
             return False
-        for value in (cause, str(self.last_error or "").lower()):
-            if "egress" in value or "deadline" in value:
-                return True
-        return False
+        return any("egress" in value or "deadline" in value for value in (cause, str(self.last_error or "").lower()))
 
     def clear_egress_park(self, now: float | None = None) -> bool:
         """Lève un park egress quand un vrai egress est revenu.
@@ -301,7 +296,8 @@ class StationHealthRegistry:
         repasse par ``repairing -> probing -> usable``.
         """
         item = self.get(station_id)
-        assert item is not None
+        if item is None:
+            raise KeyError(station_id)
         return item.observe_probe(ok, now, **kw)
 
     def remove(self, station_id: int) -> None:

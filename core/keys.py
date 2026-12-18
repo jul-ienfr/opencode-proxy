@@ -8,6 +8,7 @@ projet ; état mutable possédé par l'hôte).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import os
 import threading
@@ -151,10 +152,8 @@ class KeyPauser:
                 with open(tmp, "w", encoding="utf-8") as f:
                     yaml.dump(payload, f, default_flow_style=False)
                     f.flush()
-                    try:
+                    with contextlib.suppress(OSError):
                         os.fsync(f.fileno())
-                    except OSError:
-                        pass
                 os.replace(tmp, file_path)
 
             try:
@@ -469,7 +468,7 @@ def find_alternative_key(
 ) -> dict | None:
     """Return the first enabled, non-paused key different from failed_key, or None."""
     for k in api_keys:
-        if k.get("api_key") != failed_key and k.get("enabled", True):
+        if k.get("api_key") != failed_key and k.get("enabled", True):  # noqa: SIM102
             if not pauser.is_paused(k.get("api_key", ""), model=model):
                 debug_fn(f"  [apikey] alternative key found alias={k.get('alias', '?')}")
                 return k
@@ -493,9 +492,7 @@ def has_usable_paid_key(api_keys: list, env_key: str, pauser: KeyPauser, model: 
         if ak and not pauser.is_paused(ak, model=model):
             return True
     env_key = env_key or ""
-    if env_key and not pauser.is_paused(env_key, model=model):
-        return True
-    return False
+    return bool(env_key and not pauser.is_paused(env_key, model=model))
 
 
 def build_alias_cache(api_keys: list) -> dict[str, str]:

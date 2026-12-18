@@ -13,6 +13,7 @@ One CLI run = one request. No synthetic body is sent, ever.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import shutil
@@ -204,14 +205,10 @@ class CliStationProbe:
             if verdict:
                 break
         if proc.returncode is None:
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 proc.kill()
-            except ProcessLookupError:
-                pass
-        try:
+        with contextlib.suppress(Exception):  # reap best effort
             await asyncio.wait_for(proc.wait(), timeout=5.0)
-        except Exception:  # noqa: BLE001 - reap best effort
-            pass
         if not verdict and proc.returncode == 0 and chunks:
             # The client finished cleanly: the gate answered, even when the
             # model did not print exactly "OK" (punctuation, extra words).

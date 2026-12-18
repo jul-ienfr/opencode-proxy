@@ -251,7 +251,7 @@ def scale_nordvpn(target: int, *, apply: bool) -> dict:
                     if _station_ok(last):
                         healthy = True
                         break
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         if healthy:
             applied.append({"station_count": wanted, "ok": True, "ip": last.get("current_ip")})

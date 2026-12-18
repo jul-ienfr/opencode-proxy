@@ -51,10 +51,7 @@ class SourceRegistry:
     def capabilities(self) -> dict[str, bool]:
         """Which manifest sources have a real adapter in this checkout."""
 
-        if self._manifest is not None:
-            ids = sorted(self._manifest.sources)
-        else:
-            ids = sorted(self._adapters)
+        ids = sorted(self._manifest.sources) if self._manifest is not None else sorted(self._adapters)
         return {source_id: source_id in self._adapters for source_id in ids}
 
     def catalog_order(self) -> tuple[str, ...]:

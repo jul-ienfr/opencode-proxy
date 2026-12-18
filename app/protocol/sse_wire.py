@@ -110,7 +110,7 @@ def iter_sse_data(lines):
             continue
         try:
             yield _json_loads(payload)
-        except Exception:
+        except Exception:  # noqa: S112
             continue
 
 

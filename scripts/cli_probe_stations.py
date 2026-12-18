@@ -8,6 +8,7 @@ format est exactement celui du client officiel.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -33,10 +34,8 @@ def probe(station: int) -> dict:
     env.pop("ALL_PROXY", None)
     result: dict = {"station": station, "proxy": proxy}
     log_path = home / ".local" / "share" / "opencode" / "log" / "opencode.log"
-    try:
+    with contextlib.suppress(OSError):
         log_path.unlink()
-    except OSError:
-        pass
     try:
         proc = subprocess.run(
             [str(EXE), "run", PROMPT, "--model", MODEL],
@@ -60,10 +59,8 @@ def probe(station: int) -> dict:
 
     log_path = home / ".local" / "share" / "opencode" / "log" / "opencode.log"
     log = ""
-    try:
+    with contextlib.suppress(OSError):
         log = log_path.read_text(encoding="utf-8", errors="replace")[-20000:]
-    except OSError:
-        pass
     blob = out + "\n" + log
 
     quota = "Free usage limit reached" in blob

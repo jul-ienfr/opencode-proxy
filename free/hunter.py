@@ -11,6 +11,7 @@ sans cycle.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import threading
@@ -40,7 +41,7 @@ def _cfg() -> dict:
 
 
 def _persist(enabled: bool) -> None:
-    try:
+    with contextlib.suppress(Exception):
         from config import settings
 
         cfg = _cfg()
@@ -48,8 +49,6 @@ def _persist(enabled: bool) -> None:
         cfg.setdefault("interval_s", 600)
         cfg.setdefault("max_attempts", 36)
         settings.yaml_set("free", "fresh_ip_hunter", cfg)
-    except Exception:
-        pass
 
 
 def _pid_alive(pid: int) -> bool:
@@ -119,7 +118,7 @@ def start() -> dict:
             if os.name == "nt":
                 flags = 0x08000000  # CREATE_NO_WINDOW
             global _PROC, _STARTED_AT
-            _PROC = subprocess.Popen(
+            _PROC = subprocess.Popen(  # noqa: S603
                 # pythonw sibling sur Windows : le hunter tourne en
                 # arrière-plan depuis le GUI, jamais de console visible.
                 [python_executable(), str(SCRIPT)],
@@ -130,10 +129,8 @@ def start() -> dict:
                 creationflags=flags,
             )
             _STARTED_AT = time.time()
-            try:
+            with contextlib.suppress(Exception):
                 PID_PATH.write_text(str(_PROC.pid), encoding="utf-8")
-            except Exception:
-                pass
             _persist(True)
             time.sleep(0.3)
             return status()
@@ -147,7 +144,7 @@ def stop() -> dict:
         proc = _PROC
         pid = proc.pid if proc is not None and proc.poll() is None else _pid_from_file()
         if pid and _pid_alive(pid):
-            try:
+            with contextlib.suppress(Exception):
                 if proc is not None and proc.poll() is None:
                     proc.terminate()
                     try:
@@ -155,22 +152,18 @@ def stop() -> dict:
                     except subprocess.TimeoutExpired:
                         proc.kill()
                 elif os.name == "nt":
-                    subprocess.run(
-                        ["taskkill", "/PID", str(int(pid)), "/T", "/F"],
+                    subprocess.run(  # noqa: S603
+                        ["taskkill", "/PID", str(int(pid)), "/T", "/F"],  # noqa: S607
                         capture_output=True,
                         check=False,
                         creationflags=0x08000000 if os.name == "nt" else 0,
                     )
                 else:
                     os.kill(int(pid), 15)
-            except Exception:
-                pass
         _PROC = None
         _STARTED_AT = 0.0
-        try:
+        with contextlib.suppress(OSError):
             PID_PATH.unlink()
-        except OSError:
-            pass
         _persist(False)
         return status()
 
@@ -180,11 +173,9 @@ def set_enabled(enabled: bool) -> dict:
 
 
 def ensure_started() -> None:
-    try:
+    with contextlib.suppress(Exception):
         if bool(_cfg().get("enabled", False)):
             start()
-    except Exception:
-        pass
 
 
 def tail(lines: int = 80) -> list[str]:

@@ -12,6 +12,7 @@ Ne modifie rien : lit les endpoints dashboard, docker inspect/ps et le .env
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -47,15 +48,13 @@ def _docker(args: list[str], timeout: float = 15.0) -> str:
 
 def _env_station_keys() -> dict[str, str]:
     out: dict[str, str] = {}
-    try:
+    with contextlib.suppress(Exception):
         for line in (ROOT / ".env").read_text(encoding="utf-8", errors="replace").splitlines():
             s = line.strip()
-            if s.startswith(("VPN_TYPE_STATION", "OPENVPN_PROTOCOL_STATION", "SERVER_COUNTRIES=")):
+            if s.startswith(("VPN_TYPE_STATION", "OPENVPN_PROTOCOL_STATION", "SERVER_COUNTRIES=")):  # noqa: SIM102
                 if "=" in s:
                     k, v = s.split("=", 1)
                     out[k.strip()] = v.strip()
-    except Exception:
-        pass
     return out
 
 

@@ -128,7 +128,7 @@ def cleanup_orphan_workers(*, docker: str | None = None, keep: set[str] | None =
                 timeout=15,
                 check=False,
             )
-        except Exception:
+        except Exception:  # noqa: S112
             continue
         if int(getattr(result, "returncode", 1) or 0) == 0:
             removed += 1
@@ -156,7 +156,7 @@ def start_worker_container(
     config_path.write_text(
         json.dumps(
             {
-                "listen_host": "0.0.0.0",
+                "listen_host": "0.0.0.0",  # noqa: S104
                 "listen_port": int(internal_port),
                 "token": token,
                 "upstreams": upstreams,
@@ -166,7 +166,7 @@ def start_worker_container(
     )
     # Le conteneur tourne en uid 65534 : le fichier doit être lisible.
     with contextlib.suppress(OSError):
-        os.chmod(config_dir, 0o755)
+        os.chmod(config_dir, 0o755)  # noqa: S103
         os.chmod(config_path, 0o644)
     host_port = int(host_port or _free_host_port())
     name = f"oc-public-egress-{secrets.token_hex(6)}"

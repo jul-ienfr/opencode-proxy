@@ -31,6 +31,7 @@ Usage
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -170,10 +171,8 @@ def main() -> None:
     except subprocess.TimeoutExpired:
         print("[capture] délai dépassé, on regarde ce qui a été reçu")
     finally:
-        try:
+        with contextlib.suppress(OSError):
             os.remove(config_path)
-        except OSError:
-            pass
 
     _Capture.done.wait(timeout=5)
     time.sleep(1.0)  # laisse arriver une éventuelle requête tardive

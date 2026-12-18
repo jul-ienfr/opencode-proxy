@@ -1,3 +1,4 @@
+import contextlib
 import os
 import tempfile
 
@@ -12,10 +13,8 @@ _REPAIR_TEST_DB = os.path.join(
     tempfile.gettempdir(), f"opencode-repair-queue-{os.getpid()}.db"
 )
 if not os.environ.get("OPENCODE_REPAIR_QUEUE_DB"):
-    try:
+    with contextlib.suppress(OSError):
         os.unlink(_REPAIR_TEST_DB)
-    except OSError:
-        pass
     os.environ["OPENCODE_REPAIR_QUEUE_DB"] = _REPAIR_TEST_DB
 
 _MKDIR_0700_BROKEN = None  # cache de sonde (None = pas encore sondé)
@@ -61,10 +60,8 @@ def _fix_mkdir_0700_enumeration() -> bool:
     except OSError:
         _MKDIR_0700_BROKEN = False
     finally:
-        try:
+        with contextlib.suppress(OSError):
             os.rmdir(_probe)
-        except OSError:
-            pass
     return _MKDIR_0700_BROKEN
 
 
@@ -148,24 +145,18 @@ def _reset_free_runtime_globals():
             ("_vpn_manager", None),
             ("_free_ip_pool", None),
         ):
-            try:
+            with contextlib.suppress(Exception):
                 setattr(module, name, value)
-            except Exception:
-                pass
-        try:
+        with contextlib.suppress(Exception):
             module._current_free_attempt.set({})
-        except Exception:
-            pass
 
     _reset()
     yield
     _reset()
-    try:
+    with contextlib.suppress(Exception):
         import free.identities as _identities
 
         _identities._VAULT = None
-    except Exception:
-        pass
 
 
 @pytest.fixture(autouse=True)
@@ -206,7 +197,7 @@ def _reset_curl_pool():
     la même failence latente ; on la ferme hermétiquement ici.
     """
     yield
-    try:
+    with contextlib.suppress(Exception):
         pool = getattr(__import__("opencode"), "_curl_pool", None)
         if pool:
             # Les sessions réelles ne doivent PAS être fermées ici si elles
@@ -214,8 +205,6 @@ def _reset_curl_pool():
             # test — on vide seulement le registre (les fakes n'ont pas de
             # socket ; les vraies sont GC-ées).
             pool.clear()
-    except Exception:
-        pass
 
 
 @pytest.fixture(autouse=True)
@@ -233,14 +222,12 @@ def _isolate_key_pauser_file(tmp_path, monkeypatch):
 
     module = sys.modules.get("opencode")
     if module is not None:
-        try:
+        with contextlib.suppress(Exception):
             monkeypatch.setattr(
                 module._KeyPauser,
                 "_PAUSED_FILE",
                 str(tmp_path / "paused_keys.yaml"),
             )
-        except Exception:
-            pass
     yield
 
 
@@ -252,7 +239,7 @@ def _freeze_config_hot_reload():
     failures (test_hedge_all_429_marks_all_stations). Pin the mtimes at
     setup; hot-reload tests explicitly re-arm them.
     """
-    try:
+    with contextlib.suppress(Exception):
         import time as _time
 
         import config.settings as _cs
@@ -260,8 +247,6 @@ def _freeze_config_hot_reload():
         _cs._config_yaml_mtime = _cs._get_mtime(_cs.CONFIG_PATH)
         _cs._custom_routes_mtime = _cs._get_mtime(_cs.CUSTOM_ROUTES_PATH)
         _cs._custom_routes_last_check = _time.time()
-    except Exception:
-        pass
     yield
 
 
@@ -273,7 +258,7 @@ def _isolate_pool_state_file(tmp_path, monkeypatch):
     ?crivaient des sids/IP de test dans l'?tat du pool r?el. On redirige le
     chemin vers tmp_path pour toute la dur?e de la suite.
     """
-    try:
+    with contextlib.suppress(Exception):
         import free.pool as _fp
 
         monkeypatch.setattr(
@@ -281,8 +266,6 @@ def _isolate_pool_state_file(tmp_path, monkeypatch):
             "_pool_state_file",
             lambda self: str(tmp_path / "free_pool.json"),
         )
-    except Exception:
-        pass
     yield
 
 
@@ -307,11 +290,9 @@ def _reset_global_429():
     import opencode as oc
 
     def _neuf() -> None:
-        try:
+        with contextlib.suppress(Exception):
             oc._g429._hits.clear()
             oc._g429._open_until = 0.0
-        except Exception:
-            pass
 
     _neuf()
     yield
@@ -332,10 +313,8 @@ def _reset_web_caches():
 
     def _neuf() -> None:
         for name in ("_FETCH_CACHE", "_FETCH_LOCKS", "_DDG_CACHE", "_DDG_LOCKS"):
-            try:
+            with contextlib.suppress(Exception):
                 getattr(oc, name, {}).clear()
-            except Exception:
-                pass
 
     _neuf()
     yield
@@ -371,49 +350,39 @@ def _reset_free_model_rr():
     import opencode as oc
 
     def _neuf() -> None:
-        try:
+        with contextlib.suppress(Exception):
             oc._free_model_rr.clear()
-        except Exception:
-            pass
 
     # Le spread est un état de config global : en test, il rend le modèle
     # choisi dépendant du nombre d'appels précédents. On le désactive par
     # défaut ; les tests qui l'exercent le réactivent explicitement
     # (test_audit_routabilite_pc le fait via monkeypatch).
     _avant = oc.IP_ROTATION.get("free_model_spread")
-    try:
+    with contextlib.suppress(Exception):
         oc.IP_ROTATION["free_model_spread"] = False
-    except Exception:
-        pass
 
     _neuf()
     yield
-    try:
+    with contextlib.suppress(Exception):
         if _avant is None:
             oc.IP_ROTATION.pop("free_model_spread", None)
         else:
             oc.IP_ROTATION["free_model_spread"] = _avant
-    except Exception:
-        pass
     _neuf()
 
 
 @pytest.fixture(autouse=True)
 def _reset_station_quality_registry():
     """[roadmap] Registre qualité = singleton : isolation entre tests."""
-    try:
+    with contextlib.suppress(Exception):
         from free.quality import reset_quality_registry
 
         reset_quality_registry()
-    except Exception:
-        pass
     yield
-    try:
+    with contextlib.suppress(Exception):
         from free.quality import reset_quality_registry
 
         reset_quality_registry()
-    except Exception:
-        pass
 
 
 def pytest_configure(config):
@@ -433,7 +402,7 @@ def _isolate_ip_state_store(tmp_path, monkeypatch):
     vers un registre temporaire vide pour toute la durée du test, puis on
     remet le singleton à zéro (le prochain accès rechargera le vrai chemin).
     """
-    try:
+    with contextlib.suppress(Exception):
         import free.ip_state as _ip_state
 
         # Fichier HORS tmp_path du test : plusieurs tests assertent
@@ -446,15 +415,11 @@ def _isolate_ip_state_store(tmp_path, monkeypatch):
             "_STORE",
             _ip_state.IPStateStore(_iso_dir / "registry.db"),
         )
-    except Exception:
-        pass
     yield
-    try:
+    with contextlib.suppress(Exception):
         import free.ip_state as _ip_state
 
         _ip_state.reset_store_for_tests()
-    except Exception:
-        pass
 
 
 @pytest.fixture(autouse=True)

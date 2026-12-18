@@ -6,6 +6,8 @@ rapide via control.
 
 from __future__ import annotations
 
+import contextlib
+
 from vpn._runtime import get_runtime
 
 
@@ -91,14 +93,12 @@ class VpnCountryMixin:
             return [c for c in base if c in forced_pool]
         # Axe B: when no forced_pool but GEO strict policies exist, narrow
         # to the union of all strict-allowed countries
-        try:
+        with contextlib.suppress(Exception):
             from config.settings import geo_strict_union
 
             _gsu = geo_strict_union()
             if _gsu:
                 return [c for c in base if c in _gsu]
-        except Exception:
-            pass
         return base
 
     _geo_coalesce: dict = {}  # class-level: frozenset(allowed) -> Future
@@ -124,10 +124,8 @@ class VpnCountryMixin:
         # Coalescing: share in-flight pin for same allowed set
         existing = VPNManager._geo_coalesce.get(key)
         if existing is not None and not existing.done():
-            try:
+            with contextlib.suppress(Exception):
                 return await asyncio.wait_for(existing, timeout=timeout + 1.0)
-            except Exception:
-                pass
         # Queue max guard
         if len(VPNManager._geo_coalesce) >= 8:
             raise RuntimeError("file d'attente geo pin saturée (503)")
@@ -165,14 +163,12 @@ class VpnCountryMixin:
         candidates = set(self._countries_list()) & set(allowed)
         # Axe B: intersect with geo_strict_union() when GEO strict policies
         # exist — prevents pinning to countries outside all strict-allowed sets
-        try:
+        with contextlib.suppress(Exception):
             from config.settings import geo_strict_union
 
             _gsu = geo_strict_union()
             if _gsu:
                 candidates &= _gsu
-        except Exception:
-            pass
         # [plan v10 §14.3.34] _host_blacklisted appliqué aux PAYS = no-op
         # dangereux : la blacklist ne contient que des HOSTNAMES NordVPN
         # (_record_auth_failure), jamais des noms de pays. Filtre retiré.
@@ -221,13 +217,11 @@ class VpnCountryMixin:
             # [audit 2026-10-30] A manual pin must update the state used by
             # get_status/_station_usable/next-country, otherwise the
             # selection filters on the OLD country until a rotation.
-            try:
+            with contextlib.suppress(Exception):
                 self._current_country = _normalize_country(country)
                 self._country_pinned_at = time.time()
                 self._current_host = None
                 self._last_host_resolve_at = 0.0
-            except Exception:
-                pass
         return ok
 
     async def unpin_country(self) -> bool:
@@ -375,15 +369,11 @@ class VpnCountryMixin:
                 # HTTP 429 on every country). Prefer the single map; only
                 # fall back to the per-country fetch if it is still empty.
                 if not self._nord_ip_hosts:
-                    try:
+                    with contextlib.suppress(Exception):
                         await self._fetch_nord_ip_map()
-                    except Exception:
-                        pass
                 if not self._nord_ip_hosts:
-                    try:
+                    with contextlib.suppress(Exception):
                         await self._fetch_nord_loads()
-                    except Exception:
-                        pass
                 ip = await self._current_remote_ip(since)
                 if ip:
                     host = self._nord_ip_hosts.get(str(ip))

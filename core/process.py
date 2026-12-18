@@ -172,7 +172,7 @@ def run_hidden(
     if "input" in options:
         options.pop("stdin", None)
     _force_hidden(options, detach=detach)
-    return subprocess.run(list(args), **options)
+    return subprocess.run(list(args), **options)  # noqa: S603
 
 
 def popen_hidden(
@@ -194,7 +194,7 @@ def popen_hidden(
     if "input" in options:
         options.pop("stdin", None)
     _force_hidden(options, detach=detach)
-    return subprocess.Popen(list(args), **options)
+    return subprocess.Popen(list(args), **options)  # noqa: S603
 
 
 async def create_subprocess_hidden(

@@ -12,10 +12,11 @@ Aucun import projet ici (server/* reste pur) : stdlib uniquement.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import random
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 _runtime = None
 
@@ -163,7 +164,7 @@ async def lifespan(app):
             _ck_yaml = str(
                 (
                     _yboot.safe_load(
-                        open(os.path.join(BASE_DIR, "config.yaml"), encoding="utf-8")
+                        open(os.path.join(BASE_DIR, "config.yaml"), encoding="utf-8")  # noqa: SIM115
                     )
                     or {}
                 )
@@ -174,7 +175,7 @@ async def lifespan(app):
             _ck_env = ""
             _creds_path = os.path.join(BASE_DIR, "credentials.env")
             if os.path.exists(_creds_path):
-                for _ln in open(_creds_path, encoding="utf-8"):
+                for _ln in open(_creds_path, encoding="utf-8"):  # noqa: SIM115
                     if _ln.strip().startswith("VPN_CONTROL_API_KEY="):
                         _ck_env = _ln.strip().split("=", 1)[1].strip()
                         break
@@ -186,10 +187,10 @@ async def lifespan(app):
                 )
                 _boot_sync_ck()
                 # R3-Q2 fail-closed: si toujours divergent après resync, refuse VPN (pas de conteneur stale)
-                try:
+                with contextlib.suppress(Exception):
                     _ck_env2 = ""
                     if os.path.exists(_creds_path):
-                        for _ln2 in open(_creds_path, encoding="utf-8"):
+                        for _ln2 in open(_creds_path, encoding="utf-8"):  # noqa: SIM115
                             if _ln2.strip().startswith("VPN_CONTROL_API_KEY="):
                                 _ck_env2 = _ln2.strip().split("=", 1)[1].strip()
                                 break
@@ -200,8 +201,6 @@ async def lifespan(app):
                             "config.yaml/credentials.env)"
                         )
                         IP_ROTATION["_fail_closed"] = True
-                except Exception:
-                    pass
         except Exception as _e_boot:
             _debug(f"  [lifespan] boot control sync check failed: {_e_boot}")
     except Exception as _e_boot2:
@@ -328,20 +327,14 @@ async def lifespan(app):
     shared_state.free_ip_pool.set_stations(_managers)
     # [audit-2026-10-24 Phase0] branche le swap-and-close curl post-rotation
     # (FreeIPPool._post_rotation_flush_cb, fail-soft — sans import cycle).
-    try:
+    with contextlib.suppress(Exception):
         shared_state.free_ip_pool._post_rotation_flush_cb = _flush_curl_pools_for_proxy  # type: ignore[attr-defined]
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         if bool(yaml_get("latency_rotation", "prewarm_after_rotate", True)):
             shared_state.free_ip_pool._post_rotation_prewarm_cb = _free_prewarm_once  # type: ignore[attr-defined]
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         shared_state.free_ip_pool._post_rotation_probe_cb = _free_post_rotation_probe  # type: ignore[attr-defined]
         shared_state.free_ip_pool._trial_dead_labels_cb = _trial_dead_managed_labels  # type: ignore[attr-defined]
-    except Exception:
-        pass
     # [plan] E: boot-time fan-out of the ip_rotation timings (connect retry,
     # bad TTL, rotation stagger) — the pool's built-in defaults are the
     # conservative legacy values.
@@ -371,10 +364,8 @@ async def lifespan(app):
     except Exception as _e_probe_cleanup:
         _debug(f"  [public-proxies] nettoyage probes orphelines (fail-soft): {_e_probe_cleanup}")
     shared_state.free_ip_pool.update_config(IP_ROTATION)
-    try:
+    with suppress(Exception):
         shared_state.free_ip_pool.load_pool_state()
-    except Exception:
-        pass
     # [2026-11-03] Auto-start + watchdog the fresh-IP repair engine. Without
     # it, a quota-exhausted fleet has no hostname-change recovery path.
     # [001-free-station-availability] Close leases/assignments left open by a
@@ -838,14 +829,12 @@ async def lifespan(app):
                 # (fenêtre récente seule, l'historique part en archive/).
                 # Au-delà → `python scripts/archive_db.py --apply` puis
                 # `python scripts/purge_logs.py --apply`.
-                try:
+                with contextlib.suppress(Exception):
                     if size_mo and float(size_mo) > 1024:
                         _log(
                             f"  WARN [db] {_db_path} = {float(size_mo):.0f} Mo > 1 Go — "
                             "lancer scripts/archive_db.py --apply"
                         )
-                except Exception:
-                    pass
             except Exception as e:
                 _debug(f"  [db] maintenance hebdo échouée (fail-soft): {type(e).__name__}: {e}")
             await asyncio.sleep(3600)  # re-programme l'année suivante au prochain calcul
@@ -884,7 +873,7 @@ async def lifespan(app):
                 if interval < 60:
                     interval = 60
                 # jitter ±10%
-                jitter = 0.9 + random.random() * 0.2
+                jitter = 0.9 + random.random() * 0.2  # noqa: S311
                 failures = int(_cfg_settings._FREE_DISCOVERY_STATE.get("consecutive_failures", 0) or 0)
                 if failures >= 3:
                     sleep_s = min(7200, interval * 2) * jitter
@@ -892,14 +881,12 @@ async def lifespan(app):
                 else:
                     sleep_s = interval * jitter
                 # expose next_refresh for observability
-                try:
+                with contextlib.suppress(Exception):
                     import datetime as _dt
 
                     _cfg_settings._FREE_DISCOVERY_STATE["next_refresh"] = (
                         _dt.datetime.now(_dt.UTC) + _dt.timedelta(seconds=sleep_s)
                     ).isoformat()
-                except Exception:
-                    pass
                 await asyncio.sleep(sleep_s)
                 if not _cfg_settings.FREE_DISCOVERY_ENABLED:
                     continue
@@ -909,7 +896,7 @@ async def lifespan(app):
                     if added:
                         _debug(f"  [free-discovery] loop added {added} new MODELS")
                     # publish event for SSE/dashboard if available
-                    try:
+                    with contextlib.suppress(Exception):
                         from dashboard.events import get_event_manager
 
                         get_event_manager().publish(
@@ -919,8 +906,6 @@ async def lifespan(app):
                                 "source": _cfg_settings._FREE_DISCOVERY_STATE.get("source", "none"),
                             },
                         )
-                    except Exception:
-                        pass
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -1055,23 +1040,17 @@ async def lifespan(app):
             f"  [qualifiers] démarrage impossible: "
             f"{type(_e_qual).__name__}: {_e_qual}"
         )
-    try:
+    with contextlib.suppress(Exception):
         app.state._station_probe_task = asyncio.create_task(_station_quality_probe_loop())
         _debug("  [lifespan] station quality probe loop started (hot-toggle)")
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         app.state._station_egress_probe_task = asyncio.create_task(_station_egress_probe_loop())
         _debug("  [lifespan] station egress probe loop started")
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         app.state._free_ledger_reconcile_task = asyncio.create_task(
             _free_ledger_reconcile_loop()
         )
         _debug("  [lifespan] free ledger reconcile loop started")
-    except Exception:
-        pass
 
     # Ultra-fast DB writer (single writer, batch 32)
     # [fix hot-restart] ``asyncio.Queue`` se lie à la boucle courante au
@@ -1133,7 +1112,7 @@ async def lifespan(app):
             f"{_e_qual_stop}"
         )
     # [roadmap] flush final du quota avant de tuer les tâches.
-    try:
+    with contextlib.suppress(Exception):
         _p_shutdown = getattr(shared_state, "free_ip_pool", None)
         if _p_shutdown is not None:
             await asyncio.to_thread(_p_shutdown.save_pool_state, True)
@@ -1143,15 +1122,11 @@ async def lifespan(app):
             _close = getattr(_p_shutdown, "close", None)
             if callable(_close):
                 await _close()
-    except Exception:
-        pass
     # Drain DB queue via writer before flush
     if _db_writer_task:
         _db_writer_task.cancel()
-        try:
+        with suppress(asyncio.CancelledError):
             await _db_writer_task
-        except asyncio.CancelledError:
-            pass
         _debug("  [lifespan] DB writer drained")
     # Flush any remaining (fallback path)
     await asyncio.to_thread(_db_flush)
@@ -1177,7 +1152,7 @@ async def lifespan(app):
                 await asyncio.wait_for(_bg, timeout=5.0)
             except (asyncio.CancelledError, TimeoutError):
                 pass
-            except Exception:
+            except Exception:  # noqa: S110
                 pass
     for _ss_attr in ("reconcile_task", "boot_fanout_task"):
         _bg = getattr(shared_state, _ss_attr, None)
@@ -1187,7 +1162,7 @@ async def lifespan(app):
                 await asyncio.wait_for(_bg, timeout=5.0)
             except (asyncio.CancelledError, TimeoutError):
                 pass
-            except Exception:
+            except Exception:  # noqa: S110
                 pass
     checkpoint_task.cancel()
     db_flush_task.cancel()
@@ -1195,33 +1170,21 @@ async def lifespan(app):
     cooldown_sweep_task.cancel()
     config_watch_task.cancel()
     db_cleanup_task.cancel()
-    try:
+    with suppress(asyncio.CancelledError):
         await checkpoint_task
-    except asyncio.CancelledError:
-        pass
-    try:
+    with suppress(asyncio.CancelledError):
         await db_flush_task
-    except asyncio.CancelledError:
-        pass
-    try:
+    with suppress(asyncio.CancelledError):
         await key_pause_cleanup_task
-    except asyncio.CancelledError:
-        pass
-    try:
+    with suppress(asyncio.CancelledError):
         await cooldown_sweep_task
-    except asyncio.CancelledError:
-        pass
     # [plan v10 §14.3.17] cancel() sans await = "task destroyed pending" +
     # commit en vol perdu à l'arrêt.
-    try:
+    with suppress(asyncio.CancelledError):
         await db_cleanup_task
-    except asyncio.CancelledError:
-        pass
     # [v10 §9.2.8] la tâche de maintenance hebdo aussi (checkpoint+VACUUM)
-    try:
+    with suppress(asyncio.CancelledError):
         await db_maintenance_task
-    except asyncio.CancelledError:
-        pass
     _debug("  [lifespan] background tasks cancelled")
 
     # Stop the docker event watcher (kills the docker events subprocess)
@@ -1236,18 +1199,14 @@ async def lifespan(app):
     task = getattr(app.state, "_quota_task", None)
     if task:
         task.cancel()
-        try:
+        with suppress(asyncio.CancelledError):
             await task
-        except asyncio.CancelledError:
-            pass
         _debug("  [lifespan] quota fetcher task cancelled")
     lm_task = getattr(app.state, "_live_models_task", None)
     if lm_task:
         lm_task.cancel()
-        try:
+        with suppress(asyncio.CancelledError):
             await lm_task
-        except asyncio.CancelledError:
-            pass
         _debug("  [lifespan] live-models task cancelled")
     lm_boot = getattr(app.state, "_live_models_boot_task", None)
     if lm_boot:
@@ -1256,22 +1215,18 @@ async def lifespan(app):
             await lm_boot
         except asyncio.CancelledError:
             pass
-        except Exception:
+        except Exception:  # noqa: S110
             pass
     fd_task = getattr(app.state, "_free_discovery_task", None)
     if fd_task:
         fd_task.cancel()
-        try:
+        with suppress(asyncio.CancelledError):
             await fd_task
-        except asyncio.CancelledError:
-            pass
         _debug("  [lifespan] free-discovery task cancelled")
     _local_client = _client
     if _local_client is not None:
-        try:
+        with suppress(Exception):
             await _local_client.aclose()
-        except Exception:
-            pass
     _debug("  [lifespan] HTTP client closed")
     try:
         await _close_curl_pool()

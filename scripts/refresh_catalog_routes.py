@@ -84,10 +84,7 @@ def main() -> int:
     ap.add_argument("--from", dest="source", help="lire un instantane local au lieu du reseau")
     args = ap.parse_args()
 
-    if args.source:
-        catalog = json.loads(pathlib.Path(args.source).read_text(encoding="utf-8"))
-    else:
-        catalog = fetch()
+    catalog = json.loads(pathlib.Path(args.source).read_text(encoding="utf-8")) if args.source else fetch()
 
     fresh = build(catalog)
     if args.check:

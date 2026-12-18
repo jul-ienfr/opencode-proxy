@@ -6,6 +6,8 @@ filtres tech et choix des hostnames les moins chargés.
 
 from __future__ import annotations
 
+import contextlib
+
 from vpn._runtime import get_runtime
 
 
@@ -116,7 +118,7 @@ class VpnServerCatalogMixin:
                 if stripped != key + "=":
                     line = key + "="
                     changed = True
-            elif stripped.startswith(country_key + "="):
+            elif stripped.startswith(country_key + "="):  # noqa: SIM102
                 # [2026-11-03] A hostname pin and its country pin are one
                 # unit: dropping the dead host must also drop the country,
                 # otherwise the station stays trapped in the exhausted
@@ -133,10 +135,8 @@ class VpnServerCatalogMixin:
                 fh.write("\n".join(out) + "\n")
             os.replace(tmp, env_path)
         except OSError:
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(tmp)
-            except OSError:
-                pass
 
     async def _escape_dead_compose_pin(self, reason: str = "egress dead") -> bool:
         """Drop a dead compose-pinned server and recreate on the same country.
@@ -169,24 +169,18 @@ class VpnServerCatalogMixin:
             reason,
             self._server_countries or "the configured country",
         )
-        try:
+        with contextlib.suppress(Exception):
             os.environ[self._compose_pin_key()] = ""
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             os.environ[self._compose_country_key()] = ""
-        except Exception:
-            pass
         try:
             self._clear_compose_pin_file()
         except Exception as e:
             logger.debug("[vpn] s%s pin clear persist failed: %s", self._station, e)
         self._pinned_hostname = None
         self._watchdog_last_action = "pin-escape"
-        try:
+        with contextlib.suppress(Exception):
             self._note_watchdog_restart()
-        except Exception:
-            pass
         await _auth_gate()
         try:
             await self._compose_up(force_recreate=True)
@@ -295,7 +289,7 @@ class VpnServerCatalogMixin:
         import urllib.request as _ur
 
         def _get() -> object:
-            req = _ur.Request(url, headers={"User-Agent": "opencode-proxy/1.0"})
+            req = _ur.Request(url, headers={"User-Agent": "opencode-proxy/1.0"})  # noqa: S310
             opener = _ur.build_opener(_ur.ProxyHandler({}))
             with opener.open(req, timeout=timeout) as resp:
                 return _json.loads(resp.read().decode("utf-8", "replace"))
@@ -379,7 +373,7 @@ class VpnServerCatalogMixin:
                 ]
                 # [qualité hostname] mémorise entry IP → hostname (OpenVPN et
                 # WireGuard partagent la même IP d'entrée NordVPN).
-                try:
+                with contextlib.suppress(Exception):
                     for s in data or []:
                         h = str(s.get("hostname") or "").strip().lower()
                         if not h:
@@ -387,14 +381,12 @@ class VpnServerCatalogMixin:
                         cand = [s.get("station")]
                         for ip_obj in s.get("ips") or []:
                             if isinstance(ip_obj, dict):
-                                cand.append((ip_obj.get("ip") or {}).get("ip"))
+                                cand.append((ip_obj.get("ip") or {}).get("ip"))  # noqa: PERF401
                         for ip in cand:
                             if ip:
                                 self._nord_ip_hosts[str(ip)] = h
                     if len(self._nord_ip_hosts) > 4096:
                         self._nord_ip_hosts = dict(list(self._nord_ip_hosts.items())[-4096:])
-                except Exception:
-                    pass
                 return c, entries
             except Exception as e:
                 logger.warning("[least-loaded] %s load fetch failed: %s", c, e)

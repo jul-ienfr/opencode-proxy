@@ -54,7 +54,7 @@ class V(ast.NodeVisitor):
 for fn in sorted(os.listdir("tests")):
     if not fn.startswith("test_") or not fn.endswith(".py"):
         continue
-    tree = ast.parse(open(os.path.join("tests", fn), encoding="utf-8").read())
+    tree = ast.parse(open(os.path.join("tests", fn), encoding="utf-8").read())  # noqa: SIM115
     V().visit(tree)
 
 for mod in sorted(used):

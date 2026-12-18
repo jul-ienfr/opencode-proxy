@@ -6,6 +6,8 @@ serveur/TLS, churn de redémarrage, rattrapage SOCKS et attente healthy.
 
 from __future__ import annotations
 
+import contextlib
+
 from vpn._runtime import get_runtime
 
 
@@ -43,11 +45,9 @@ class VpnWatchdogDecisionMixin:
             if store is None:
                 return []
             kept = [t for t in store if now - t < 3600.0]
-            try:
+            with contextlib.suppress(Exception):
                 store.clear()
                 store.extend(kept)
-            except Exception:
-                pass
             return kept
         except Exception:
             return []
@@ -67,15 +67,13 @@ class VpnWatchdogDecisionMixin:
             self, "_watchdog_tick_restart_counted", False
         ):
             return
-        try:
+        with contextlib.suppress(Exception):
             store = getattr(self, "_watchdog_restarts_1h", None)
             if store is not None:
                 store.append(self._now_fn())
                 self._watchdog_restarts_recent()
                 if getattr(self, "_watchdog_tick_active", False):
                     self._watchdog_tick_restart_counted = True
-        except Exception:
-            pass
 
     def _decide_watchdog_action(self, kind: str) -> tuple[str, str]:
         """[PC-3/F2 — audit routabilité 2026-09-08] Décision watchdog UNIQUE.
@@ -96,7 +94,7 @@ class VpnWatchdogDecisionMixin:
         # [P2b] Voie egress : elle ne doit PAS attendre le budget auth 3/h ni
         # un cooling de 15 min. Objectif : secondes si fast-pin/restart passe,
         # 4 min maximum, puis park + alerte.
-        try:
+        with contextlib.suppress(Exception):
             _egress_path = (kind == "egress dead") or (
                 str(getattr(self, "_egress_state", "") or "") == "tunnel_down"
                 and not bool(getattr(self, "_auth_failed", False))
@@ -129,20 +127,16 @@ class VpnWatchdogDecisionMixin:
                 if self._egress_restart_budget_ok():
                     return ("egress-restart", f"{int(elapsed)}s")
                 return ("egress-park", "egress restart budget")
-        except Exception:
-            pass
         # [audit 2026-10-30] Un cooldown AUTH local protège TOUTES les voies :
         # un tick classé `egress dead` ne doit pas redémarrer la station
         # pendant la fenêtre de refroidissement AUTH.
-        try:
+        with contextlib.suppress(Exception):
             if self._auth_cooling():
                 try:
                     _rem_all = int(self._auth_cool_remaining_s())
                 except Exception:
                     _rem_all = 0
                 return ("auth-cooling", f"{_rem_all}s")
-        except Exception:
-            pass
         auth_path = (kind == "AUTH_FAILED") or bool(getattr(self, "_auth_failed", False))
         if auth_path:
             # [P2] Nouvelle politique : restart immédiat, puis arrêts réels
@@ -158,7 +152,7 @@ class VpnWatchdogDecisionMixin:
                 task = getattr(self, "_auth_repair_task", None)
                 if task is not None and not task.done():
                     return ("repairing", "auth-repair-in-flight")
-                try:
+                with contextlib.suppress(Exception):
                     _transport = self._auth_transport()
                     if _STATION_AUTH_GUARD.remaining(
                         now, transport=_transport
@@ -169,8 +163,6 @@ class VpnWatchdogDecisionMixin:
                             "global-pause",
                             f"{int(_STATION_AUTH_GUARD.remaining(now, transport=_transport))}s",
                         )
-                except Exception:
-                    pass
                 return ("auth-repair", "auth-throttle")
             try:
                 _cooling = self._auth_cooling()
@@ -377,15 +369,13 @@ class VpnWatchdogDecisionMixin:
             raw = text
             result = None  # type: ignore[assignment]
         live, age_s, healed, init_ok_at = _parse_server_issue_detail(raw)
-        try:
+        with contextlib.suppress(Exception):
             self._last_reset_age_s = age_s
             if init_ok_at:
                 self._last_init_ok_at = init_ok_at
-        except Exception:
-            pass
         if live:
             # blacklist the offending host so fast-pin / re-pin skips it
-            try:
+            with contextlib.suppress(Exception):
                 _h = _extract_current_hostname(raw) or ""
                 _ip = _extract_current_ip(raw) or ""
                 _known = bool((_h and self._host_blacklisted(_h)) or (_ip and self._host_blacklisted(_ip)))
@@ -394,8 +384,6 @@ class VpnWatchdogDecisionMixin:
                     # (sinon re-pin → server-refused → re-scan en boucle).
                     return False
                 self._record_auth_failure(raw, kind="server")
-            except Exception:
-                pass
         return live
 
     def _server_issue_grace_info(self, text: str | None) -> tuple:
@@ -410,15 +398,11 @@ class VpnWatchdogDecisionMixin:
         try:
             _live, _age, _healed, _init_at = _parse_server_issue_detail(text)
             if _init_at:
-                try:
+                with contextlib.suppress(Exception):
                     self._last_init_ok_at = _init_at
-                except Exception:
-                    pass
             if _age is not None:
-                try:
+                with contextlib.suppress(Exception):
                     self._last_reset_age_s = _age
-                except Exception:
-                    pass
             return (_age if _age is not None else 0.0, bool(_healed))
         except Exception:
             return (0.0, False)
@@ -431,7 +415,7 @@ class VpnWatchdogDecisionMixin:
         arrive). Rollback : ``server_issue_recheck: false``."""
         rt = get_runtime()
         asyncio = rt.asyncio
-        try:
+        with contextlib.suppress(Exception):
             if not getattr(self, "_server_issue_recheck", True):
                 return
             try:
@@ -439,25 +423,19 @@ class VpnWatchdogDecisionMixin:
             except RuntimeError:
                 return
             prev = getattr(self, "_server_issue_recheck_task", None)
-            try:
+            with contextlib.suppress(Exception):
                 if prev is not None and not prev.done():
                     prev.cancel()
-            except Exception:
-                pass
 
             async def _recheck() -> None:
                 try:
                     await asyncio.sleep(float(getattr(self, "_server_issue_grace_s", 25.0)))
                 except asyncio.CancelledError:
                     return
-                try:
+                with contextlib.suppress(Exception):
                     await self.refresh_status(force=True)
-                except Exception:
-                    pass
 
             self._server_issue_recheck_task = loop.create_task(_recheck())
-        except Exception:
-            pass
 
     async def _check_restart_churn(self, window_min: int = 10) -> bool:
         """Scan container logs for a gluetun healthcheck-restart LOOP.
@@ -553,7 +531,7 @@ class VpnWatchdogDecisionMixin:
         asyncio = rt.asyncio
         logger = rt.logger
         time = rt.time
-        try:
+        with contextlib.suppress(Exception):
             prev = getattr(self, "_socks_catchup_task", None)
             if prev is not None and not prev.done():
                 return
@@ -581,8 +559,6 @@ class VpnWatchdogDecisionMixin:
                 "egress_state)")
 
             self._socks_catchup_task = loop.create_task(_catch())
-        except Exception:
-            pass
 
     async def _wait_healthy(self, timeout: float = 120.0) -> str | None:
         """Wait until the container runs AND the tunnel answers.
@@ -616,10 +592,8 @@ class VpnWatchdogDecisionMixin:
             if info.get("running"):
                 if require_socks:
                     if await self._egress_route_ok():
-                        try:
+                        with contextlib.suppress(Exception):
                             self._egress_socks_pending = False
-                        except Exception:
-                            pass
                         return info.get("started_at", "")
                 elif await self._tunnel_up_via_control():
                     try:
@@ -627,26 +601,20 @@ class VpnWatchdogDecisionMixin:
                     except Exception:
                         socks_ok = None
                     if socks_ok:
-                        try:
+                        with contextlib.suppress(Exception):
                             self._egress_socks_pending = False
-                        except Exception:
-                            pass
                     else:
-                        try:
+                        with contextlib.suppress(Exception):
                             self._egress_socks_pending = True
                             if not getattr(self, "_degraded_reason", None):
                                 self._degraded_reason = "socks-down"
-                        except Exception:
-                            pass
                         self._launch_socks_catchup()
                     return info.get("started_at", "")
                 elif await self._egress_route_ok():
                     # Sans plan de contrôle utilisable, exiger un chemin egress
                     # réel (SOCKS5 d'abord, proxy HTTP du même tunnel en repli).
-                    try:
+                    with contextlib.suppress(Exception):
                         self._egress_socks_pending = False
-                    except Exception:
-                        pass
                     return info.get("started_at", "")
             # Fail fast: AUTH_FAILED (rejected credentials) and TLS negotiation
             # failures (dead server) never recover on their own — do not sit
@@ -684,30 +652,24 @@ class VpnWatchdogDecisionMixin:
                     info = await self._docker_inspect()
                 except Exception:
                     info = {}
-                try:
+                with contextlib.suppress(Exception):
                     if info.get("running") and await self._tunnel_up_via_control():
                         logger.warning("[vpn] late_healthy_recovered — tunnel UP après timeout, RuntimeError effacé")
-                        try:
+                        with contextlib.suppress(Exception):
                             self._last_rotation_error = None
-                        except Exception:
-                            pass
                         try:
                             socks_ok = await self._egress_route_ok()
                         except Exception:
                             socks_ok = None
-                        try:
+                        with contextlib.suppress(Exception):
                             self._egress_socks_pending = not bool(socks_ok)
                             if socks_ok:
                                 if getattr(self, "_degraded_reason", None) == "socks-down":
                                     self._degraded_reason = None
                             elif not getattr(self, "_degraded_reason", None):
                                 self._degraded_reason = "socks-down"
-                        except Exception:
-                            pass
                         if not socks_ok:
                             self._launch_socks_catchup()
                         return info.get("started_at", "")
-                except Exception:
-                    pass
                 await asyncio.sleep(2.0)
         return None

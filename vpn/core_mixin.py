@@ -12,6 +12,8 @@ if TYPE_CHECKING:
     from shared_rotation import SharedRotationState
 
 
+import contextlib
+
 from vpn._runtime import get_runtime
 
 
@@ -160,7 +162,7 @@ class VpnCoreMixin:
         # local cursor fallback (no shared state) — décalé par offset effectif
         self._country_index = (self._country_offset + self._country_offset_stride * (self._station - 1)) % 1000000
         # [PC-11] partage explicite quand N > len(pays) (O1 : observable).
-        try:
+        with contextlib.suppress(Exception):
             _assigned = self._assigned_country()
             _n_countries = len(self._countries_list())
             if _assigned and _n_countries and int(getattr(self, "_station", 1) or 1) > _n_countries:
@@ -170,8 +172,6 @@ class VpnCoreMixin:
                     _assigned,
                     _n_countries,
                 )
-        except Exception:
-            pass
         # [plan 18/08] Hostname blacklist (LIVE AUTH_FAILED, TTL 24 h) —
         # consumed ONLY by the fast-pin path (Phase 1c); free_ip_pool never
         # sees it. Wall-clock epoch timestamps so the TTL survives restarts.
@@ -769,13 +769,11 @@ class VpnCoreMixin:
             _da_cd = float(cfg.get("docker_autostart_cooldown_s", 600.0))
         except (TypeError, ValueError):
             _da_cd = 600.0
-        try:
+        with contextlib.suppress(Exception):
             configure_docker_autostart(
                 enabled=bool(cfg.get("docker_autostart", sys.platform == "win32")),
                 cooldown_s=_da_cd,
             )
-        except Exception:
-            pass
         # LOT E — pin pays réversible (999 = rollback : jamais élargie).
         try:
             _pw_r_raw = float(cfg.get("pin_widen_resets", 6.0))
@@ -837,10 +835,8 @@ class VpnCoreMixin:
         if self._enabled and getattr(self, "_started", False) and (
             not self._watchdog_task or self._watchdog_task.done()
         ):
-            try:
+            with contextlib.suppress(RuntimeError):  # construit hors boucle — start() crée la tâche
                 self._watchdog_task = asyncio.create_task(self._watchdog_loop())
-            except RuntimeError:
-                pass  # constructed outside a running loop — start() creates the task
 
     @property
     def proxy_mode(self) -> str:
@@ -960,12 +956,10 @@ class VpnCoreMixin:
         except Exception as exc:  # pragma: no cover — import failure is fail-open
             return False, f"guard-import-error:{type(exc).__name__}"
         proven: set[str] = set()
-        try:
+        with contextlib.suppress(Exception):
             from free.client_reserve import reserved_ips
 
             proven = {str(ip) for ip in reserved_ips() if ip}
-        except Exception:
-            pass
         state = {
             "vpn_status": self._status,
             "current_ip": self._current_ip,

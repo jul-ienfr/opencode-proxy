@@ -22,6 +22,7 @@ NON déplacés (décision) : ``_handle_web_search`` / ``_handle_web_fetch``
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import html as _html
 import ipaddress
@@ -150,11 +151,9 @@ async def is_safe_fetch_url(url: str, blocked_nets) -> bool:
         # IP literal
         try:
             ip = ipaddress.ip_address(host)
-            if any([ip.is_private, ip.is_loopback, ip.is_link_local, ip.is_reserved, ip.is_multicast]) or any(
-                ip in n for n in blocked_nets
-            ):
-                return False
-            return True
+            local = (ip.is_private, ip.is_loopback, ip.is_link_local,
+                     ip.is_reserved, ip.is_multicast)
+            return not (any(local) or any(ip in n for n in blocked_nets))
         except ValueError:
             pass
         # DNS rebinding - to_thread, outer wait_for budgets it
@@ -211,10 +210,8 @@ async def execute_ddg_search(
             cache.move_to_end(kstr)
             return copy.deepcopy(val)
         else:
-            try:
+            with contextlib.suppress(KeyError):
                 del cache[kstr]
-            except KeyError:
-                pass
     # lock per key (v3.3 R3: pop after lock released, finally)
     lock = locks.get(kstr)
     if lock is None:
@@ -242,12 +239,10 @@ async def execute_ddg_search(
                     def _sync_ddg():
                         # 1) lite.duckduckgo.com (200 depuis cet hôte,
                         # ~1,3 s) — l'endpoint html de la lib renvoie 403.
-                        try:
+                        with contextlib.suppress(Exception):
                             _lite = _search_ddg_lite(qnorm, max_results, timeout, proxy=proxy)
                             if _lite:
                                 return _lite
-                        except Exception:
-                            pass
                         # 2) repli historique (autre réseau / autre pays).
                         try:
                             from duckduckgo_search import DDGS
@@ -285,13 +280,12 @@ async def execute_ddg_search(
                 oldest = next(iter(locks))
                 locks.pop(oldest, None)
         except Exception:
-            try:
+            with contextlib.suppress(Exception):
                 locks.pop(kstr, None)
-            except Exception:
-                pass
     # Invariant : tous les chemins de succès assignent _hit_val (les échecs
     # propagent) — l'init `None` ne couvre que la branche nouveau-lock.
-    assert _hit_val is not None
+    if _hit_val is None:  # pragma: no cover — invariant des chemins de succès
+        raise RuntimeError("hit value missing")
     return _hit_val
 
 
@@ -391,16 +385,12 @@ async def execute_web_fetch(
     if kstr in cache:
         exp, val = cache[kstr]
         if now < exp:
-            try:
+            with contextlib.suppress(Exception):
                 cache.move_to_end(kstr)
-            except Exception:
-                pass
             return copy.deepcopy(val) if isinstance(val, str) else val
         else:
-            try:
+            with contextlib.suppress(KeyError):
                 del cache[kstr]
-            except KeyError:
-                pass
     lock = locks.get(kstr)
     if lock is None:
         lock = asyncio.Lock()
@@ -410,10 +400,8 @@ async def execute_web_fetch(
             if kstr in cache:
                 exp2, val2 = cache[kstr]
                 if time.monotonic() < exp2:
-                    try:
+                    with contextlib.suppress(Exception):
                         cache.move_to_end(kstr)
-                    except Exception:
-                        pass
                     return copy.deepcopy(val2) if isinstance(val2, str) else val2
             result = await _do_fetch(url)
             try:
@@ -422,10 +410,8 @@ async def execute_web_fetch(
                 ttl = FETCH_CACHE_TTL_S
             cache[kstr] = (time.monotonic() + ttl, result)
             if len(cache) > FETCH_CACHE_MAX:
-                try:
+                with contextlib.suppress(Exception):
                     cache.popitem(last=False)
-                except Exception:
-                    pass
             return result
     finally:
         try:
@@ -434,10 +420,8 @@ async def execute_web_fetch(
             if len(locks) > FETCH_LOCKS_MAX:
                 locks.pop(next(iter(locks)), None)
         except Exception:
-            try:
+            with contextlib.suppress(Exception):
                 locks.pop(kstr, None)
-            except Exception:
-                pass
 
 
 # Alias historique (opencode._execute_web_fetch — wrapper hôte conservé,
@@ -450,10 +434,8 @@ def strip_web_tool(body: dict, protocol: str, name: str, *, normalize_fn, debug_
     if "tools" in body and isinstance(body["tools"], list):
         body["tools"] = [t for t in body["tools"] if normalize_fn(t) != name]
         if not body["tools"]:
-            try:
+            with contextlib.suppress(KeyError):
                 del body["tools"]
-            except KeyError:
-                pass
     tc = body.get("tool_choice")
     if isinstance(tc, dict):
         # check if tc references the tool being stripped
@@ -461,27 +443,21 @@ def strip_web_tool(body: dict, protocol: str, name: str, *, normalize_fn, debug_
         # also check type containing web_*
         tc_type = tc.get("type", "")
         is_target = False
-        if normalize_fn({"name": tc_name}) == name:
-            is_target = True
-        elif isinstance(tc_type, str) and name in tc_type:
+        if normalize_fn({"name": tc_name}) == name or isinstance(tc_type, str) and name in tc_type:
             is_target = True
         # empty orphan -> auto
-        if not isinstance(tc_name, str) or not tc_name.strip():
+        if not isinstance(tc_name, str) or not tc_name.strip():  # noqa: SIM102
             if tc_type in ("tool", "function") and not tc_name.strip():
                 debug_fn("  [convert] _strip_web_tool: empty tool_choice name → auto")
                 body["tool_choice"] = "auto"
                 return
         if is_target and tc.get("type") in ("tool", "function"):
-            try:
+            with contextlib.suppress(KeyError):
                 del body["tool_choice"]
-            except KeyError:
-                pass
         # also strip type web_* without name
         if isinstance(tc_type, str) and tc_type.startswith(name):
-            try:
+            with contextlib.suppress(KeyError):
                 del body["tool_choice"]
-            except KeyError:
-                pass
 
 
 # Alias historique (opencode._strip_web_tool — appelé par ~10 sites handlers).

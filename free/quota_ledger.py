@@ -20,6 +20,7 @@ Aucun réseau, aucun import projet : le pool pousse les résultats réels.
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import os
@@ -367,11 +368,9 @@ class QuotaLedger:
         # Les tests qui construisent un pool ne doivent pas écrire dans le
         # ledger de production. Un test de persistance passe un chemin
         # explicite (ou persist=True + path=tmp) et garde l'écriture.
-        try:
+        with contextlib.suppress(Exception):
             if under_test() and self._path == DEFAULT_PATH:
                 self.persist = False
-        except Exception:
-            pass
         self._load()
 
     # ── horloge / clés ─────────────────────────────────────────────────────
@@ -769,7 +768,7 @@ class QuotaLedger:
     # ── persistance ────────────────────────────────────────────────────────
 
     def _ensure_sqlite(self) -> None:
-        try:
+        with contextlib.suppress(Exception):
             from rotation.infrastructure.db.migrate import (
                 apply_schema,
                 connect,
@@ -780,8 +779,6 @@ class QuotaLedger:
                 apply_schema(conn)
             finally:
                 conn.close()
-        except Exception:
-            pass
 
     def _load_sqlite(self) -> None:
         try:
@@ -830,15 +827,13 @@ class QuotaLedger:
         self._prune_locked(now)
         # Purge durable des buckets hérités ``socks5:*`` (identifiants de
         # station utilisés à tort comme IP par les anciennes versions).
-        try:
+        with contextlib.suppress(Exception):
             conn = sqlite3.connect(self._path, timeout=10.0)
             try:
                 conn.execute("DELETE FROM quota_buckets WHERE ip LIKE 'socks5:%'")
                 conn.commit()
             finally:
                 conn.close()
-        except Exception:
-            pass
 
     def _load(self) -> None:
         if not self.persist:

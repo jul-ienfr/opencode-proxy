@@ -8,6 +8,7 @@ per component so a broken feed or a single station cannot stop the loop.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import Callable
@@ -186,10 +187,8 @@ class QualificationScheduler:
             )
         report["finished_at"] = self._clock()
         if self._on_cycle is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._on_cycle(report)
-            except Exception:
-                pass
         _LOG.info(
             "qualification.scheduler.cycle",
             extra={
@@ -246,10 +245,8 @@ class QualificationScheduler:
         if task is None:
             return
         task.cancel()
-        try:
+        with contextlib.suppress(BaseException):
             await task
-        except BaseException:
-            pass
 
     async def _run_forever(self) -> None:
         while not self._stop.is_set():

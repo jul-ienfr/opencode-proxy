@@ -6,6 +6,8 @@ externe, volume Gluetun et refresh serveurs.
 
 from __future__ import annotations
 
+import contextlib
+
 from vpn._runtime import get_runtime
 
 
@@ -45,27 +47,19 @@ class VpnWatchdogLoopMixin:
         pouvaient rester ouverts (rotations bloquées). Best-effort strict :
         aucune exception ne doit sortir d'ici.
         """
-        try:
+        with contextlib.suppress(Exception):
             self._egress_state = "tunnel_up_full"
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             if not getattr(self, "_secondary_path_issue", False):
                 self._degraded_reason = None
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             self._breaker_charge_success()
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             import shared_state as _ss_rec
             for _sup in getattr(_ss_rec, "station_supervisors", None) or []:
                 if int(getattr(_sup, "station", -1)) == int(self._station):
                     _sup.record_success()
                     break
-        except Exception:
-            pass
 
     async def _watchdog_recover_fresh_ip(self) -> bool:
         """[plan 18/08 §E3/am.20] Shared recovery tail for the watchdog tick,
@@ -164,7 +158,7 @@ class VpnWatchdogLoopMixin:
         _own_ops_marker_path = rt._own_ops_marker_path
         logger = rt.logger
         time = rt.time
-        try:
+        with contextlib.suppress(Exception):
             cur = str((info or {}).get("started_at") or "")
             self._container_transport = (info or {}).get("container_transport") if cur else None
             prev = getattr(self, "_last_seen_started_at", None)
@@ -185,7 +179,7 @@ class VpnWatchdogLoopMixin:
             # mutante. Sans ça, chaque recreate légitime (compose up du
             # superviseur) était dénoncé « HORS proxy » et masquait les
             # vraies interventions extérieures.
-            try:
+            with contextlib.suppress(Exception):
                 _marker = _own_ops_marker_path(int(getattr(self, "_station", 0) or 0))
                 if _marker.is_file():
                     import datetime as _dt
@@ -195,8 +189,6 @@ class VpnWatchdogLoopMixin:
                     ).timestamp()
                     if time.time() - _mtime < 120.0:
                         return
-            except Exception:
-                pass
             logger.warning(
                 "[extern] s%s conteneur %s (re)créé HORS proxy (started %s) — "
                 "ni watchdog, ni superviseur, ni dashboard ne l'ont ordonné",
@@ -204,8 +196,6 @@ class VpnWatchdogLoopMixin:
                 self._docker_container,
                 cur,
             )
-        except Exception:
-            pass
 
     async def _watchdog_tick(self) -> None:
         """[audit 2026-10-30] Wrapper de tick : un seul restart compté/tick.
@@ -247,21 +237,17 @@ class VpnWatchdogLoopMixin:
             # station behind the supervisor's back (the two used to race:
             # a chain bound host A, the watchdog recreated to host B, and the
             # chain's egress probe saw no-egress).
-            try:
+            with contextlib.suppress(Exception):
                 await self.refresh_status()
-            except Exception:
-                pass
             return
         # [qualité] Hostname réel après un boot compose (sans pin) — une
         # lecture de logs par minute maximum, jamais dans la boucle chaude.
         if not self._current_host:
-            try:
+            with contextlib.suppress(Exception):
                 await self._resolve_current_host()
-            except Exception:
-                pass
         # [PC-15 — audit routabilité] heartbeat toutes les 5 min même sans
         # événement (F10) : la supervision externe lit la présence des lignes.
-        try:
+        with contextlib.suppress(Exception):
             _hb_now = self._now_fn()
             if _hb_now - float(getattr(self, "_last_watchdog_hb_at", 0.0)) >= 300.0:
                 self._last_watchdog_hb_at = _hb_now
@@ -276,12 +262,10 @@ class VpnWatchdogLoopMixin:
                     _hb_restarts,
                     int(getattr(self, "_egress_failures", 0) or 0),
                 )
-        except Exception:
-            pass
         # [P2b] Un `connecting` bloqué ne doit pas tenir la station hors pool
         # pendant 30 min. Annule le connect de boot après le deadline, puis
         # laisse la voie egress reprendre (fast-pin/restart/flip/recreate).
-        try:
+        with contextlib.suppress(Exception):
             if (
                 getattr(self, "_station_repair_enabled", False)
                 and str(getattr(self, "_status", "")) == VPNState.CONNECTING
@@ -305,11 +289,9 @@ class VpnWatchdogLoopMixin:
                     self._egress_dead_since = None
                     self._set_status(VPNState.ERROR, force=True)
                     return
-        except Exception:
-            pass
         # [P2b] Tâches bloquées : un connect/rotation qui dépasse le hard
         # deadline ne doit pas geler le watchdog pendant des dizaines de min.
-        try:
+        with contextlib.suppress(Exception):
             _hard = float(getattr(self._repair_policy, "connect_hard_deadline_s", 180.0))
             _start_task = getattr(self, "_startup_connect_task", None)
             _start_at = getattr(self, "_startup_connect_started_at", None)
@@ -351,8 +333,6 @@ class VpnWatchdogLoopMixin:
                 self._egress_dead_since = None
                 self._set_status(VPNState.ERROR, force=True)
                 return
-        except Exception:
-            pass
         if self._rotation_task and not self._rotation_task.done():
             # Rotation in flight — a restart would race its IP validation
             # (the skip MUST stay). Trace it once per rotation so a lost
@@ -364,10 +344,8 @@ class VpnWatchdogLoopMixin:
             if self._skipped_rotation_task is not self._rotation_task:
                 self._skipped_rotation_task = self._rotation_task
                 logger.info("[vpn-watchdog] tick skipped — rotation in flight")
-            try:
+            with contextlib.suppress(Exception):
                 self._watchdog_skipped_ticks = int(getattr(self, "_watchdog_skipped_ticks", 0)) + 1
-            except Exception:
-                pass
             return
         # [P2] Une réparation auth en vol possède la station : le watchdog ne
         # doit pas lancer un second restart/stop concurrent.
@@ -389,10 +367,8 @@ class VpnWatchdogLoopMixin:
             self._watchdog_last_action = "parked"
             return
         if self._lock.locked():
-            try:
+            with contextlib.suppress(Exception):
                 self._watchdog_skipped_ticks = int(getattr(self, "_watchdog_skipped_ticks", 0)) + 1
-            except Exception:
-                pass
             return  # connect/rotate/apply_update in progress — skip this tick
         escalate = False
         async with self._lock:
@@ -410,15 +386,13 @@ class VpnWatchdogLoopMixin:
                 and self._now_fn() - float(getattr(self, "_last_server_list_refresh_at", 0.0)) >= _srv_iv
             ):
                 self._last_server_list_refresh_at = self._now_fn()
-                try:
+                with contextlib.suppress(Exception):
                     await self._refresh_server_list()
                     logger.info(
                         "[vpn] s%s periodic server-list refresh (%.0fh interval)",
                         self._station,
                         _srv_iv / 3600.0,
                     )
-                except Exception:
-                    pass
             # [plan 18/08 §1d/§E2] Armed state: skip the full refresh
             # (~3-8 s of docker CLI — the tick would blow past the 2 s
             # cadence). The light probe decides alone; the refresh returns
@@ -461,12 +435,10 @@ class VpnWatchdogLoopMixin:
                     return
             # [P1] Alimente la machine à états santé du pool : 2 probes réels
             # avant de réadmettre, 2 échecs avant réparation.
-            try:
+            with contextlib.suppress(Exception):
                 _pool = getattr(shared_state, "free_ip_pool", None)
                 if _pool is not None and hasattr(_pool, "note_station_probe"):
                     _pool.note_station_probe(self, bool(tunnel_alive), cause="egress")
-            except Exception:
-                pass
             if not tunnel_alive:
                 self._egress_failures += 1
                 _eg_thr = self._egress_repair_threshold()
@@ -475,10 +447,8 @@ class VpnWatchdogLoopMixin:
                 # window, so a transient probe timeout cannot remove a
                 # serving station from routing.
                 if self._egress_failures >= _eg_thr:
-                    try:
+                    with contextlib.suppress(Exception):
                         self._egress_state = "tunnel_down"
-                    except Exception:
-                        pass
                     egress_dead = True
                     pool = getattr(shared_state, "free_ip_pool", None)
                     if pool is not None:
@@ -494,18 +464,14 @@ class VpnWatchdogLoopMixin:
                 if self._egress_failures:
                     logger.info("[vpn-watchdog] egress OK — counter reset")
                 self._egress_failures = 0
-                try:
+                with contextlib.suppress(Exception):
                     self._egress_state = "tunnel_up_full"
-                except Exception:
-                    pass
                 VPNManager._note_effective_ok(self)
                 # [audit 2026-10-30] Un tunnel qui répond referme le breaker
                 # VPN : sinon une station réparée restait bloquée pour les
                 # rotations suivantes.
-                try:
+                with contextlib.suppress(Exception):
                     self._breaker_charge_success()
-                except Exception:
-                    pass
             # [plan 18/08 §3c] auto-mode policy — decided inside the lock on
             # fresh counters, applied AFTER it (_apply_stack takes the lock;
             # asyncio.Lock is not reentrant, calling it here would deadlock).
@@ -529,10 +495,8 @@ class VpnWatchdogLoopMixin:
                 # affichée comme état courant après un tick sain.
                 self._watchdog_last_action = None
                 # [graceful-aurora LOT D] tick sain → la grâce AUTH est purgée.
-                try:
+                with contextlib.suppress(Exception):
                     self._auth_grace_until = 0.0
-                except Exception:
-                    pass
                 if self._pending_flip is None:
                     return
                 # Healthy tick but a flip is due (auto: OV→WG return): skip
@@ -547,21 +511,17 @@ class VpnWatchdogLoopMixin:
                 info = await self._docker_inspect()
                 # [extern-detect] le StartedAt frais permet de repérer une
                 # recréation extérieure (zéro coût : inspect déjà payé).
-                try:
+                with contextlib.suppress(Exception):
                     self._detect_external_container_change(info)
-                except Exception:
-                    pass
                 if not info or not info.get("running"):
                     # [v6 P1-3] heal actif au lieu de return infini (Exited → 1/4 300s)
-                    try:
+                    with contextlib.suppress(Exception):
                         self.arm_egress_watchdog()
                         # Locale : pas de narrowing mypy sur getattr (cf. §2566).
                         _wd_ev = getattr(self, "_watchdog_event", None)
                         if _wd_ev is not None:
-                            try:
+                            with contextlib.suppress(Exception):
                                 _wd_ev.set()
-                            except Exception:
-                                pass
                         # container absent/stopped → heal synchrone (FIX always functional: was create_task + return →
                         # s1 restait arrêté 30s)
                         if not info or not info.get("running"):
@@ -583,7 +543,7 @@ class VpnWatchdogLoopMixin:
                                 # ne matche QUE les erreurs CLI docker, jamais
                                 # un AUTH_FAILED NordVPN (rate-limit compte) :
                                 # aucun restart intempestif côté VPN.
-                                try:
+                                with contextlib.suppress(Exception):
                                     if is_daemon_unreachable_error(e):
                                         _da_req = request_docker_autostart(f"s{self._station} heal")
                                         if _da_req == "started":
@@ -591,10 +551,6 @@ class VpnWatchdogLoopMixin:
                                                 "[vpn-watchdog] docker daemon down — relance Desktop demandée (s%s)",
                                                 self._station,
                                             )
-                                except Exception:
-                                    pass
-                    except Exception:
-                        pass
                     return  # absent/stopped/restarting — healed, next tick will re-check
                 # [fix stale error / half-open] Reconcile authoritative state.
                 # The tunnel is PROVEN up (skip all churn/reboot) only when:
@@ -647,15 +603,11 @@ class VpnWatchdogLoopMixin:
                     # La sonde SOCKS a échoué mais le proxy HTTP répond :
                     # c'est l'état `tunnel_up_socks_down`, pas `tunnel_down`
                     # (le chemin free HTTP reste utilisable).
-                    try:
+                    with contextlib.suppress(Exception):
                         self._egress_state = "tunnel_up_socks_down"
-                    except Exception:
-                        pass
                     VPNManager._note_effective_ok(self)
-                    try:
+                    with contextlib.suppress(Exception):
                         self._auth_grace_until = 0.0
-                    except Exception:
-                        pass
                     self._watchdog_backoff.record_success()
                     self._set_status(VPNState.CONNECTED)
                     return
@@ -856,10 +808,8 @@ class VpnWatchdogLoopMixin:
                         cool = float(getattr(self, "_ov_auth_cool_s", 300.0))
                     except Exception:
                         cool = 300.0
-                    try:
+                    with contextlib.suppress(Exception):
                         self._auth_cool_until = self._now_fn() + cool
-                    except Exception:
-                        pass
                     logger.warning(
                         "[vpn-watchdog] s%s watchdog_restart_budget_exhausted "
                         "(%d/h) — escalade auth_cooling %.0fs, plus de restart",
@@ -904,7 +854,7 @@ class VpnWatchdogLoopMixin:
                         self._watchdog_mark_recovered()
                         return
                 # PROACTIVE 0/4: all stations error → heal this station in parallel (don't wait for sequential ticks)
-                try:
+                with contextlib.suppress(Exception):
                     import shared_state as _ss
 
                     _all = getattr(_ss, "vpn_managers", None) or []
@@ -918,14 +868,12 @@ class VpnWatchdogLoopMixin:
                         and not (auth_driven or churn_driven)
                     ):
                         logger.warning("[vpn-watchdog] 0/4 detected — parallel heal s%s", self._station)
-                        if await self._pin_country_for_rotation(timeout=12, catchup=8):
+                        if await self._pin_country_for_rotation(timeout=12, catchup=8):  # noqa: SIM102
                             if await self._finalize_ip(allow_stale=False):
                                 self._watchdog_backoff.record_success()
                                 self._set_status(VPNState.CONNECTED)
                                 self._watchdog_mark_recovered()
                                 return
-                except Exception:
-                    pass
                 try:
                     # [plan 18/08 §E3/am.20] LIGHT rung first — a plain
                     # `docker restart` (~1-2 s) before the heavy compose
@@ -949,11 +897,9 @@ class VpnWatchdogLoopMixin:
                     # is a HALF-OPEN tunnel -> reboot it (it carries no traffic).
                     _guard_cs = None
                     _guard_cp = False
-                    try:
+                    with contextlib.suppress(Exception):
                         _guard_cs = await self._control_status()
                         _guard_cp = await self._http_proxy_egress_ok()
-                    except Exception:
-                        pass
                     # [audit 2026-10-30] La fenêtre « transitoire » est bornée
                     # par le seuil egress réel, jamais par
                     # auto_wg_egress_ticks*2 : une fois `egress_dead`, on doit
@@ -978,11 +924,9 @@ class VpnWatchdogLoopMixin:
                         self._restart_churn = False
                         if _guard_cp:
                             self._egress_failures = 0
-                            try:
+                            with contextlib.suppress(Exception):
                                 # HTTP répond mais la sonde SOCKS a échoué.
                                 self._egress_state = "tunnel_up_socks_down"
-                            except Exception:
-                                pass
                         self._watchdog_backoff.record_success()
                         self._set_status(VPNState.CONNECTED)
                         return
@@ -1169,12 +1113,10 @@ class VpnWatchdogLoopMixin:
                     if self._stack != "auto":
                         prev = self._stack
                         self._stack = mode
-                        try:
+                        with contextlib.suppress(Exception):
                             from config.settings import yaml_set  # persist selected (survives reboot)
 
                             yaml_set("ip_rotation", "vpn_stack", mode)
-                        except Exception:
-                            pass
                         logger.warning(
                             "[vpn-watchdog] emergency flip %s→%s applied (manual stack overridden, now %s)",
                             prev,

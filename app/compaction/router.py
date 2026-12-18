@@ -24,6 +24,8 @@ Aucun import projet. Ne lève jamais (tout input inattendu → passthrough).
 
 from __future__ import annotations
 
+import contextlib
+
 from app.compaction.plan import summarizer_plan
 from app.compaction.shapes import is_compaction_shape, is_native_compaction
 
@@ -46,10 +48,10 @@ def detect_compaction(body, *, min_chars_implicit=1000):
             native_kind = None
         if native_kind:
             return True, True, native_kind
-        try:
+        with contextlib.suppress(Exception):
             if bool(is_compaction_shape(body, min_chars_implicit=min_chars_implicit)):
                 # Distingue marqueur vs officielle pour le log (coût nul).
-                try:
+                with contextlib.suppress(Exception):
                     from app.compaction.shapes import _MARKERS
 
                     texts = []
@@ -62,11 +64,7 @@ def detect_compaction(body, *, min_chars_implicit=1000):
                     low = "\n".join(texts).lower()
                     if any(mk in low for mk in _MARKERS):
                         return True, False, "marker"
-                except Exception:
-                    pass
                 return True, False, "official"
-        except Exception:
-            pass
         return False, False, "none"
     except Exception:
         return False, False, "none"

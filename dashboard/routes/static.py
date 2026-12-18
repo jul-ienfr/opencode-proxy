@@ -17,6 +17,7 @@ et le client récupère en plus une charge brotli ~20 % plus légère.
 
 from __future__ import annotations
 
+import contextlib
 import os
 
 from starlette.datastructures import MutableHeaders
@@ -102,7 +103,7 @@ def load_precompressed(static_dir) -> dict[str, dict[str, tuple[bytes, str]]]:
         try:
             with open(src_path, "rb") as f:
                 raw = f.read()
-        except Exception:
+        except Exception:  # noqa: S112
             continue
         ctype = _content_type(rel)
         url = "/static/" + rel
@@ -111,20 +112,16 @@ def load_precompressed(static_dir) -> dict[str, dict[str, tuple[bytes, str]]]:
         # ~150 ms/fichier, hors de question au démarrage.
         for ext in _ENCODING_NAMES:
             pre_path = f"{src_path}.{ext}"
-            try:
+            with contextlib.suppress(Exception):
                 if _is_fresh(pre_path, src_path):
                     with open(pre_path, "rb") as f:
                         entry[ext] = (f.read(), ctype)
-            except Exception:
-                pass
         # gzip : build sinon à la volée (rapide, ~17 ms pour tout le dossier).
         if "gz" not in entry:
-            try:
+            with contextlib.suppress(Exception):
                 gz = _compress_gzip(raw)
                 if len(gz) < len(raw):
                     entry["gz"] = (gz, ctype)
-            except Exception:
-                pass
         if entry:
             out[url] = entry
     return out

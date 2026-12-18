@@ -8,6 +8,7 @@ le fast-path orjson).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import time
@@ -83,10 +84,8 @@ class ResponseCache:
             oldest, _ = self._access_order.popitem(last=False)  # O(1) pop oldest
             entry = self._store.pop(oldest, None)
             if entry is not None:
-                try:
+                with contextlib.suppress(Exception):
                     self._total_bytes -= len(entry[1])
-                except Exception:
-                    pass
             evicted += 1
             if not self._store:
                 break
@@ -109,10 +108,8 @@ class ResponseCache:
             )
             self._store.pop(key, None)
             self._access_order.pop(key, None)
-            try:
+            with contextlib.suppress(Exception):
                 self._total_bytes -= len(body)
-            except Exception:
-                pass
             self._misses += 1
             return None
         # Move to end of access order (most recently used) — O(1)
@@ -131,15 +128,11 @@ class ResponseCache:
             return
         if key in self._store:
             self._access_order.pop(key, None)
-            try:
+            with contextlib.suppress(Exception):
                 self._total_bytes -= len(self._store[key][1])
-            except Exception:
-                pass
         self._store[key] = (time.monotonic(), body, dict(headers))
-        try:
+        with contextlib.suppress(Exception):
             self._total_bytes += len(body)
-        except Exception:
-            pass
         self._access_order[key] = None  # append to end — O(1)
         self._evict()
         self._debug_fn(

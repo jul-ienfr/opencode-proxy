@@ -25,6 +25,7 @@ Sortie : code 1 en mode --check si un asset manque ou est périmé.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 import zlib
@@ -34,10 +35,8 @@ import zlib
 for _stream in (sys.stdout, sys.stderr):
     _reconf = getattr(_stream, "reconfigure", None)
     if _reconf is not None:
-        try:
+        with contextlib.suppress(Exception):
             _reconf(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DIR = os.path.join(ROOT, "static")

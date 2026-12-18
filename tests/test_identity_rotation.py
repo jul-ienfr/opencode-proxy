@@ -91,10 +91,8 @@ def test_hook_marks_bucket_without_rotating_identity(monkeypatch):
     import opencode as oc
 
     oc._free_model_cooldowns.clear()
-    try:
+    with contextlib.suppress(Exception):
         oc._free_cooldown_scope.clear()
-    except Exception:
-        pass
 
     st = _Station(1, "9.9.9.9", "socks5://127.0.0.1:1080")
 

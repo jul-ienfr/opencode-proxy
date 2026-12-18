@@ -18,6 +18,7 @@ Env : VPN_ALERT_WEBHOOK (fallback --webhook), VPN_ALERT_BASE (fallback --base).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -136,10 +137,8 @@ def check(base: str) -> tuple[list[str], dict]:
     sc_fh, free_health = _get(base, "/api/free-health")
     ctx["free_health_status"] = sc_fh
     if sc_fh == 200:
-        try:
+        with contextlib.suppress(Exception):
             alerts.extend(evaluate_free_health_payload(json.loads(free_health)))
-        except Exception:
-            pass
     return alerts, ctx
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from typing import Any
 
@@ -196,7 +197,7 @@ def register_egress_mode_routes(
         )
         if mode == "auto_egress":
             persist_vpn_config({"socks5_fallback_enabled": True})
-        try:
+        with contextlib.suppress(Exception):
             pool = pool_getter()
             if pool is not None and hasattr(pool, "set_egress_config"):
                 pool.set_egress_config(
@@ -206,8 +207,6 @@ def register_egress_mode_routes(
                 )
             elif pool is not None:
                 pool._egress_providers = list(providers)
-        except Exception:
-            pass
         if runtime_mode in ("vpn", "socks5"):
             try:
                 try:
@@ -232,7 +231,7 @@ def register_egress_mode_routes(
                         getattr(manager, "status", "disconnected")
                         or "disconnected"
                     ) not in ("connected", "degraded"):
-                        starts.append(
+                        starts.append(  # noqa: PERF401
                             asyncio.create_task(
                                 manager.start(),
                                 name=(

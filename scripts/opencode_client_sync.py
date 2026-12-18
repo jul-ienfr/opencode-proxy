@@ -23,6 +23,7 @@ Exemples :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -70,12 +71,10 @@ _CAPTURE_LOCK = threading.Lock()
 def log(message: str) -> None:
     line = f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {message}"
     print(line, flush=True)
-    try:
+    with contextlib.suppress(Exception):
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
         with LOG_PATH.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
-    except Exception:
-        pass
 
 
 # ── feed / version ───────────────────────────────────────────────────────────

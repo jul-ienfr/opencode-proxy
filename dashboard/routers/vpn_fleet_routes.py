@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from typing import Any
 
@@ -47,10 +48,8 @@ def register_vpn_fleet_routes(
         try:
             result = await fleet_getter().connect_all()
             first = managers[0]
-            try:
+            with contextlib.suppress(Exception):
                 await first.refresh_status()
-            except Exception:
-                pass
             return {
                 **result,
                 "ip": getattr(first, "current_ip", None),

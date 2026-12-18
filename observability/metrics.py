@@ -19,6 +19,7 @@ AUCUN import du projet :
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from collections import deque
 from dataclasses import dataclass, field
@@ -58,49 +59,41 @@ def bump_fallback_counter(counts: dict | None, lock, leg: str, cause: str) -> No
     """Incrémente un compteur fallback — fail-soft total (jamais de raise)."""
     if counts is None:
         return
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with lock:
             _k = (str(leg), str(cause))
             counts[_k] = counts.get(_k, 0) + 1
-    except Exception:
-        pass
 
 
 def bump_failover_counter(counts: dict | None, lock, leg: str, cause: str, outcome: str) -> None:
     """Incrémente un compteur failover/garde paid — fail-soft total."""
     if counts is None:
         return
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with lock:
             _k = (str(leg), str(cause), str(outcome))
             counts[_k] = counts.get(_k, 0) + 1
-    except Exception:
-        pass
 
 
 def reset_fallback_metrics(fallback_counts: dict | None, failover_counts: dict | None, lock) -> None:
     """Remise à zéro des compteurs O3 (tests uniquement) — jamais en runtime."""
     if fallback_counts is None or failover_counts is None:
         return
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with lock:
             fallback_counts.clear()
             failover_counts.clear()
-    except Exception:
-        pass
 
 
 def observe_latency_ms(rings: dict[str, deque], lock, name: str, ms: float, *, ring_max: int = LAT_RING_MAX) -> None:
     """Alimente le ring de latence ``name`` — fail-soft, jamais de raise."""
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with lock:
             ring = rings.get(name)
             if ring is None:
                 ring = deque(maxlen=ring_max)
                 rings[name] = ring
             ring.append(float(ms))
-    except Exception:
-        pass
 
 
 #: Nombre maximal de series de latence par jambe et par modele. Au-dela, les
@@ -128,33 +121,27 @@ _LEG_STATUS: dict[str, int] = {}
 
 def mark_leg_status(key: str, status) -> None:
     """Retient le dernier statut d'une serie (borne, fail-soft)."""
-    try:
+    with contextlib.suppress(Exception):
         if key not in _LEG_STATUS and len(_LEG_STATUS) >= LEG_LAT_MAX_KEYS:
             return
         _LEG_STATUS[str(key)] = int(status)
-    except Exception:
-        pass
 
 
 def leg_ok_models() -> set[str]:
     """Modeles dont le **dernier** appel a reussi (statut 2xx)."""
     out: set[str] = set()
-    try:
+    with contextlib.suppress(Exception):
         for key, status in list(_LEG_STATUS.items()):
             if 200 <= int(status) < 300 and str(key).startswith("leg_ms:"):
                 parts = str(key).split(":", 2)
                 if len(parts) == 3 and parts[2]:
                     out.add(parts[2])
-    except Exception:
-        pass
     return out
 
 
 def reset_leg_status() -> None:
-    try:
+    with contextlib.suppress(Exception):
         _LEG_STATUS.clear()
-    except Exception:
-        pass
 
 
 def observe_leg_call(
@@ -193,11 +180,9 @@ def bump_misc_counter(counters: dict | None, lock, name: str) -> None:
     """Compteur simple (db_queuefull, fetch_quotas_429, …) — fail-soft."""
     if counters is None:
         return
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with lock:
             counters[name] = counters.get(name, 0) + 1
-    except Exception:
-        pass
 
 
 def percentile(sorted_vals: list[float], q: float) -> float:
@@ -370,7 +355,7 @@ def render_catalog_section(
         if not isinstance(bucket, dict):
             continue
         for status in ("known", "reachable", "usable", "quota", "auth", "dead", "candidate"):
-            rows.append((f'provider="{provider}",status="{status}"', int(bucket.get(status, 0))))
+            rows.append((f'provider="{provider}",status="{status}"', int(bucket.get(status, 0))))  # noqa: PERF401
         rows.append(
             (f'provider="{provider}",status="unique_blocks"', int(bucket.get("unique_blocks", 0)))
         )

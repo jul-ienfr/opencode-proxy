@@ -15,6 +15,7 @@ Importer ce module n'ouvre aucune connexion et ne démarre aucun thread.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import sqlite3
 import threading
@@ -159,24 +160,20 @@ def _attribute_server_host(
         sid = 0
     if sid <= 0:
         return None
-    try:
+    with contextlib.suppress(Exception):
         for manager in getattr(_rt().free_ip_pool(), "_stations", None) or []:
             if int(getattr(manager, "_station", -1)) != sid:
                 continue
             host = getattr(manager, "_current_host", None) or getattr(manager, "current_host", None) or None
             if host:
                 return str(host)
-    except Exception:
-        pass
     if free_model_ip:
-        try:
+        with contextlib.suppress(Exception):
             from free.quality import get_quality_registry
 
             item = get_quality_registry()._items.get((sid, str(free_model_ip)))
             if item is not None and item.server_host:
                 return str(item.server_host)
-        except Exception:
-            pass
     return None
 
 
@@ -236,13 +233,11 @@ async def _save_request(
     # celle qui porte le plus grand `attempt_no`.
     client_request_id = None
     attempt_no = None
-    try:
+    with contextlib.suppress(Exception):
         from streaming.retry_until_success import attempt_no_var, client_request_id_var
 
         client_request_id = client_request_id_var.get()
         attempt_no = attempt_no_var.get()
-    except Exception:
-        pass
     final_status = paid_status if paid_status is not None else free_status
     if final_status is None:
         final_status = 200 if success else 500
@@ -274,13 +269,11 @@ async def _save_request(
     # reste dans l'historique du pool. Sans cela, ~56 % des lignes sont
     # inexploitables pour le diagnostic par station.
     if station is None and free_model_ip:
-        try:
+        with contextlib.suppress(Exception):
             _pool = rt.free_ip_pool()
             _pool_st = _pool.station_for_ip(free_model_ip) if _pool else None
             if _pool_st is not None:
                 station = int(getattr(_pool_st, "_station", 0) or 0) or None
-        except Exception:
-            pass
     # [présélection IP] Hostname du serveur qui a réellement servi : explicite
     # (stream), manager, ou dernière qualité mesurée pour (station, egress).
     server_host = _attribute_server_host(server_host, station, free_model_ip)
@@ -291,7 +284,7 @@ async def _save_request(
     timestamp = _app_db.normalize_timestamp_utc(timestamp)
     # Geo direct extra — pull from ContextVar set by _enforce_geo_gate
     if geo_direct_country is None or geo_direct_ip is None or geo_via_vpn is None or geo_allowed is None:
-        try:
+        with contextlib.suppress(Exception):
             _g = rt.geo_context()
             if _g:
                 if geo_direct_country is None:
@@ -310,28 +303,22 @@ async def _save_request(
                     geo_country = _g.get("current_country")
                 if geo_blocked is None and _g.get("blocked") is not None:
                     geo_blocked = _g.get("blocked")
-        except Exception:
-            pass
     # [Étape 2 — O2] persistance free_status/paid_status corrélés par req_id :
     # le push C1 (jambe free, au swap) a déposé {free_model, free_status} dans
     # _FALLBACK_CTX ; le site paid passe paid_status explicitement. Peek ici
     # (SANS pop — le pop one-shot reste à l'émission B1 corrélée). Logging +
     # DB seulement, jamais de body (C0). Aucun changement endpoint/géo (X1-X2).
     if free_status is None:
-        try:
+        with contextlib.suppress(Exception):
             _fb = (_FALLBACK_CTX.get(str(req_id)) or _FALLBACK_CTX_LAST.get(str(req_id))) if req_id else None
             if _fb is not None:
                 free_status = _fb.get("free_status")
-        except Exception:
-            pass
     if free_status is not None or paid_status is not None:
-        try:
+        with contextlib.suppress(Exception):
             rt.debug(
                 f"  [fallback] req_id={req_id} persist free_status={free_status} "
                 f"paid_status={paid_status} model={model!r}"
             )
-        except Exception:
-            pass
     # normalize geo_allowed list → string for DB
     if isinstance(geo_allowed, list):
         geo_allowed = ",".join(geo_allowed)
@@ -489,7 +476,7 @@ def _bump_token_counters_sync(model, timestamp, tokens_input, tokens_output, tok
     un no-op lock pour ne pas se verrouiller soi-même (threading.Lock n'est pas
     réentrant). Fail-soft intégral : la comptabilité ne casse jamais l'insertion.
     """
-    try:
+    with contextlib.suppress(Exception):
         date = str(timestamp or "")[:10]
         if len(date) != 10 or model is None:
             return
@@ -503,8 +490,6 @@ def _bump_token_counters_sync(model, timestamp, tokens_input, tokens_output, tok
             tokens_output=max(0, int(tokens_output or 0)),
             tokens_cache=max(0, int(tokens_cache or 0)),
         )
-    except Exception:
-        pass
 
 
 async def _db_writer_loop():
@@ -538,10 +523,8 @@ async def _db_writer_loop():
                 rt.debug(f"  [db] writer batch {n_done} committed")
         except asyncio.CancelledError:
             if batch:
-                try:
+                with contextlib.suppress(Exception):
                     await asyncio.to_thread(rt.execute_batch_sync, batch)
-                except Exception:
-                    pass
             break
         except Exception as e:
             # [P1-7] Le batch est déjà vidangé (finally) : aucune perte, aucun
@@ -605,10 +588,8 @@ def _restore_token_counters():
         rt.log(f"  Warning: Could not restore token counters: {e}")
     finally:
         if _ro is not None:
-            try:
+            with contextlib.suppress(Exception):
                 _ro.close()
-            except Exception:
-                pass
         rt.mark_token_counters_fresh()
         rt.boot_phase("token counters restored")
 

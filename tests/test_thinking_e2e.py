@@ -136,7 +136,7 @@ async def test_finalize_emits_signature_delta_before_stop(monkeypatch):
         {},
         reasoning_signature=sig,
     ):
-        events.append(_parse_sse(ev))
+        events.append(_parse_sse(ev))  # noqa: PERF401
 
     types = [(e, p.get("index")) for e, p in events]
     assert ("content_block_delta", 1) in types
@@ -154,7 +154,7 @@ async def test_terminate_after_started_flushes_signature_on_abrupt_end():
     sig = pm._local_signature("texte partiel")
     events = []
     async for ev in opencode._terminate_after_started([0, 1], 7, thinking_idx=1, thinking_sig=sig):
-        events.append(_parse_sse(ev))
+        events.append(_parse_sse(ev))  # noqa: PERF401
 
     kinds = [(e, p.get("index"), p.get("delta")) for e, p in events]
     # stop des deux blocs ouverts, dans l'ordre
@@ -183,7 +183,7 @@ async def test_terminate_without_thinking_no_signature_delta():
 
     events = []
     async for ev in opencode._terminate_after_started([0], 3):
-        events.append(_parse_sse(ev))
+        events.append(_parse_sse(ev))  # noqa: PERF401
     assert not any(e == "content_block_delta" for e, _ in events)
 
 
@@ -574,7 +574,7 @@ async def test_T3_terminate_with_thinking_on_timeout():
     # Cas A1: _terminate avec thinking
     events = []
     async for ev in opencode._terminate_after_started([0, 1], 7, thinking_idx=1, thinking_sig=sig):
-        events.append(_parse_sse(ev))
+        events.append(_parse_sse(ev))  # noqa: PERF401
     kinds = [(e, p.get("index"), p.get("delta")) for e, p in events]
     deltas = [k for k in kinds if k[0] == "content_block_delta"]
     assert len(deltas) == 1 and deltas[0][1] == 1
@@ -584,13 +584,13 @@ async def test_T3_terminate_with_thinking_on_timeout():
     # Cas A2: _terminate sans thinking → pas de signature_delta
     events2 = []
     async for ev in opencode._terminate_after_started([0], 3, thinking_idx=None, thinking_sig=""):
-        events2.append(_parse_sse(ev))
+        events2.append(_parse_sse(ev))  # noqa: PERF401
     assert not any(e == "content_block_delta" for e, _ in events2)
 
     # Cas A3: thinking_idx hors open_blocks → pas de delta (évite fuite)
     events3 = []
     async for ev in opencode._terminate_after_started([0], 3, thinking_idx=5, thinking_sig=sig):
-        events3.append(_parse_sse(ev))
+        events3.append(_parse_sse(ev))  # noqa: PERF401
     assert not any(e == "content_block_delta" for e, _ in events3)
 
 

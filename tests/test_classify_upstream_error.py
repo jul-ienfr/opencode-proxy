@@ -289,7 +289,7 @@ def test_liste_ambigu_exclut_bien_les_statuts_proteges():
     à ``_MOTIF_RETRY_STATUSES``, ce test casse — la liste ne doit pas dériver."""
     proteges = {401, 403, 429, 499}
     assert not (proteges & oc._MOTIF_RETRY_STATUSES)
-    assert oc._MOTIF_RETRY_STATUSES == {400, 404, 408, 409, 422, 425}
+    assert {400, 404, 408, 409, 422, 425} == oc._MOTIF_RETRY_STATUSES
 
 
 # ─────────── Intégration : le refus libre est classé ───────────

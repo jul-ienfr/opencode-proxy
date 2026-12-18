@@ -16,6 +16,7 @@ Contient :
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import Callable
 from typing import Any
@@ -93,8 +94,8 @@ def official_project_id() -> str:
 
     def _git(*args: str) -> str:
         try:
-            r = _sp.run(
-                ["git", *args],
+            r = _sp.run(  # noqa: S603
+                ["git", *args],  # noqa: S607
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -105,7 +106,7 @@ def official_project_id() -> str:
         except Exception:
             return ""
 
-    try:
+    with contextlib.suppress(Exception):
         common = _git("rev-parse", "--git-common-dir")
         if common:
             p = common if os.path.isabs(common) else os.path.join(os.getcwd(), common)
@@ -118,8 +119,6 @@ def official_project_id() -> str:
         root = _git("rev-list", "--max-parents=0", "HEAD").splitlines()
         if root and root[0].strip():
             return root[0].strip()
-    except Exception:
-        pass
     return "global"
 
 

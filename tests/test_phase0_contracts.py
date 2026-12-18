@@ -260,7 +260,7 @@ EXPECTED_CONFIG_KEYS = {
 def test_config_keys_exposable_frozen():
     import config.settings as st
 
-    assert EXPECTED_CONFIG_KEYS <= set(st.CONFIG_KEYS), (
+    assert set(st.CONFIG_KEYS) >= EXPECTED_CONFIG_KEYS, (
         f"CONFIG_KEYS amputées: {sorted(EXPECTED_CONFIG_KEYS - set(st.CONFIG_KEYS))}"
     )
 

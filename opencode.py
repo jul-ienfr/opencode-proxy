@@ -43,12 +43,10 @@ from free import station_evidence as _station_evidence
 
 # [021 T008/T009] Capture de crash : faulthandler + excepthook vers
 # logs/app-crash.log. L'app tourne souvent sous pythonw, sans console.
-try:
+with contextlib.suppress(Exception):
     from observability.crashguard import install as _install_crash_guard
 
     _install_crash_guard()
-except Exception:
-    pass
 
 _APP_STARTED_AT = time.time()
 _CLIENT_429_TOTAL = 0
@@ -83,18 +81,16 @@ def _client_429_reason() -> str:
                 if not ip or ip not in reserved:
                     continue
                 if callable(usable_fn):
-                    try:
+                    with contextlib.suppress(Exception):
                         if not usable_fn(station, exclude_approaching=False):
                             continue
-                    except Exception:
-                        pass
                 bound = True
                 break
         except Exception:
             bound = False
     if bound:
         return "upstream_429"
-    try:
+    with contextlib.suppress(Exception):
         import shared_state
 
         pool = getattr(shared_state, "free_ip_pool", None)
@@ -117,8 +113,6 @@ def _client_429_reason() -> str:
                     ok = False
             if ok:
                 return "reserve_empty"
-    except Exception:
-        pass
     return "all_fallbacks_dead"
 
 
@@ -786,7 +780,7 @@ def _restore_tools_used_seen(db_path: str, seen: set | None = None) -> int:
             continue
         try:
             names = _json.loads(raw)
-        except Exception:
+        except Exception:  # noqa: S112
             continue
         if not isinstance(names, list):
             continue
@@ -968,10 +962,8 @@ def _capture_client_anthropic_betas(request_headers) -> None:
                 betas[_name] = _v
         _current_client_anthropic_betas.set(betas)
     except Exception:
-        try:
+        with contextlib.suppress(Exception):
             _current_client_anthropic_betas.set({})
-        except Exception:
-            pass
 
 
 
@@ -1265,7 +1257,7 @@ def _log_free_model_usage(
         # et la durée de l'appel free — instrumenter chaque appelant aurait
         # dupliqué la logique quatre fois et laissé des trous. Fail-soft : une
         # métrique ne doit jamais faire échouer une requête.
-        try:
+        with contextlib.suppress(Exception):
             _metrics_mod.observe_leg_call(
                 _lat_rings,
                 _FB_METRICS_LOCK,
@@ -1281,15 +1273,11 @@ def _log_free_model_usage(
             # amont à chaque appel) pour un modèle servi, donc pour un simple
             # retard du snapshot.
             _statut_reel = status
-            try:
+            with contextlib.suppress(Exception):
                 _refus = _current_free_refusal.get()
                 if _refus and len(_refus) == 2 and _refus[0] == free_model:
                     _statut_reel = _refus[1]
-            except Exception:
-                pass
             _metrics_mod.mark_leg_status(_metrics_mod.leg_latency_key("free", free_model), _statut_reel)
-        except Exception:
-            pass
         row = (
             timestamp,
             paid_model,
@@ -1598,10 +1586,7 @@ async def _get_pooled_curl_session(
     """
     if fp_override:
         _suffix = f"|{variant}" if variant else ""
-        if egress_ip:
-            key = f"{proxy_url or ''}|{egress_ip}|bun{_suffix}"
-        else:
-            key = f"{proxy_url or ''}|bun{_suffix}"
+        key = f"{proxy_url or ''}|{egress_ip}|bun{_suffix}" if egress_ip else f"{proxy_url or ''}|bun{_suffix}"
     else:
         key = f"{proxy_url or ''}|{impersonate}"
     # [E2 perf] dict.get mono-thread — pas de lock global ; seul l'état du
@@ -1622,15 +1607,13 @@ async def _get_pooled_curl_session(
     # match the server hostname/IP. Disable *proxy* verification only — the
     # origin certificate remains verified by libcurl.
     if proxy_url and proxy_url.startswith("https://"):
-        try:
+        with contextlib.suppress(Exception):
             from curl_cffi import CurlOpt
 
             sess_kwargs["curl_options"] = {
                 CurlOpt.PROXY_SSL_VERIFYPEER: 0,
                 CurlOpt.PROXY_SSL_VERIFYHOST: 0,
             }
-        except Exception:
-            pass
     # [2026-11-06] Options de session par endpoint (ex. IPRESOLVE=6 pour la
     # station WARP IPv6). `curl_options` est une option de SESSION chez
     # curl_cffi, pas de requête : elle doit être posée à la création et la
@@ -1787,22 +1770,18 @@ def _role_tunnel_url() -> str | None:
     """
     pool = _free_ip_pool
     if pool is not None:
-        try:
+        with contextlib.suppress(Exception):
             if getattr(pool, "enabled", True):
                 st = getattr(pool, "_active_station", None)
                 if st is not None:
                     url = getattr(st, "proxy_url", None)
                     if url:
                         return url
-        except Exception:
-            pass
-    try:
+    with contextlib.suppress(Exception):
         if _vpn_manager is not None:
             url = getattr(_vpn_manager, "socks5_url", None)
             if url:
                 return url
-    except Exception:
-        pass
     try:
         return get_socks5_proxy_url() or None
     except Exception:
@@ -1919,11 +1898,9 @@ def _ensure_fresh_chain_supervisor() -> None:
     # [2026-11-04] The free CHAT quota is account-wide, not per-IP. The
     # repair probes consume it and starve the client. `allocator.mode: off`
     # means "do not probe": keep the quota for real client requests.
-    try:
+    with contextlib.suppress(Exception):
         if str(yaml_get("ip_registry", "allocator.mode", "off") or "off") == "off":
             return
-    except Exception:
-        pass
     if _fresh_chain_supervisor_alive():
         return
     try:
@@ -1946,10 +1923,8 @@ async def _fresh_chain_supervisor_watchdog() -> None:
     """Restart the fresh-chain supervisor if it dies (every 60 s)."""
     while True:
         await asyncio.sleep(60)
-        try:
+        with contextlib.suppress(Exception):
             _ensure_fresh_chain_supervisor()
-        except Exception:
-            pass
 
 
 def _station_slo_alive() -> bool:
@@ -1972,11 +1947,9 @@ def _ensure_station_slo_sampler() -> None:
     `logs/station_incidents.db`. Without it there is no measured availability,
     only instantaneous booleans.
     """
-    try:
+    with contextlib.suppress(Exception):
         if not bool(yaml_get("ip_registry", "slo.enabled", True)):
             return
-    except Exception:
-        pass
     if _station_slo_alive():
         return
     try:
@@ -2010,10 +1983,8 @@ async def _station_slo_watchdog() -> None:
     """Restart the availability sampler if it dies (every 60 s)."""
     while True:
         await asyncio.sleep(60)
-        try:
+        with contextlib.suppress(Exception):
             _ensure_station_slo_sampler()
-        except Exception:
-            pass
 
 
 def _boot_stagger_s() -> float:
@@ -2205,18 +2176,14 @@ async def _apply_station_count(new_n: int) -> None:
                 _mixed_existing = len(_existing_stacks) > 1
                 if _mixed_up and _mixed_existing:
                     for _m in managers[old_n:]:
-                        try:
+                        with contextlib.suppress(Exception):
                             _m.apply_mixed_slot()
-                        except Exception:
-                            pass
                 elif _existing_stacks:
                     _common_stack = next(iter(_existing_stacks))
                     for _m in managers[old_n:]:
-                        try:
+                        with contextlib.suppress(Exception):
                             _m._stack = _common_stack
                             _m._stack_effective = _common_stack
-                        except Exception:
-                            pass
                 if managers:
                     managers[0]._sync_stack_env({m._station: m._stack_effective for m in managers})
                 # [fix] Parallélise les compose up — 1→10 en // (gain 5-40s, 1 clic suffit)
@@ -2266,29 +2233,21 @@ async def _apply_station_count(new_n: int) -> None:
                 # un conteneur : les arrêter AVANT de restaurer la registry,
                 # sinon ils continuent à recréer leur tunnel hors registry.
                 for _orphan in (m for m in managers if m not in _snapshot):
-                    try:
+                    with contextlib.suppress(Exception):
                         await _orphan.stop()
-                    except Exception:
-                        pass
-                    try:
+                    with contextlib.suppress(Exception):
                         if hasattr(_orphan, "stop_container"):
                             await _orphan.stop_container()
-                    except Exception:
-                        pass
                 shared_state.vpn_managers = _snapshot
                 _sync_station_supervisors(shared_state)
                 pool = getattr(shared_state, "free_ip_pool", None)
                 if pool is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         pool.set_stations(_snapshot)
-                    except Exception:
-                        pass
                 watcher = getattr(shared_state, "docker_event_watcher", None)
                 if watcher is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         watcher.set_managers({m._docker_container: m for m in _snapshot})
-                    except Exception:
-                        pass
                 shared_state.vpn_manager = _snapshot[0] if _snapshot else None
                 shared_state.vpn_manager_2 = _snapshot[1] if len(_snapshot) >= 2 else None
                 raise
@@ -2320,7 +2279,7 @@ async def _apply_station_count(new_n: int) -> None:
             else:
                 _orphans = []
             for m in _orphans:
-                try:
+                with contextlib.suppress(Exception):
                     import subprocess as _sp
 
                     # [plan v10 §14.1.19] subprocess.run DIRECT dans ce handler
@@ -2333,17 +2292,13 @@ async def _apply_station_count(new_n: int) -> None:
                         timeout=10,
                         creationflags=0x08000000 if __import__("sys").platform == "win32" else 0,
                     )
-                except Exception:
-                    pass
                 _debug(f"  [vpn] orphan garde-fou rm -f {m._docker_container}")
             managers = managers[:new_n]
             shared_state.vpn_managers = managers
             _sync_station_supervisors(shared_state)
-            try:
+            with contextlib.suppress(Exception):
                 if managers:
                     managers[0]._sync_stack_env({m._station: m._stack_effective for m in managers})
-            except Exception:
-                pass
             pool = getattr(shared_state, "free_ip_pool", None)
             if pool is not None:
                 pool.set_stations(managers)
@@ -2590,7 +2545,7 @@ def _publish_live_models_event(result: dict) -> None:
     event = result.get("event") if isinstance(result.get("event"), dict) else None
     if not event:
         return
-    try:
+    with contextlib.suppress(Exception):
         from dashboard.events import get_event_manager
 
         get_event_manager().publish(
@@ -2609,8 +2564,6 @@ def _publish_live_models_event(result: dict) -> None:
                 "at": event.get("at"),
             },
         )
-    except Exception:
-        pass
 
 
 async def _process_live_models_result(result: dict) -> int:
@@ -2622,22 +2575,18 @@ async def _process_live_models_result(result: dict) -> int:
     if notified and _cfg_settings.LIVE_MODELS_NOTIFY_CLIENTS:
         created = await asyncio.to_thread(_record_live_deprecation_notices_sync, notified)
     if result.get("changed"):
-        try:
+        with contextlib.suppress(Exception):
             _event = result.get("event")
             if isinstance(_event, dict):
                 _event["notified_clients"] = int(created or 0)
-        except Exception:
-            pass
         _publish_live_models_event(result)
-        try:
+        with contextlib.suppress(Exception):
             _log(
                 f"  [live-models] ajout={len(result.get('added') or ())} "
                 f"retrait={len(result.get('removed') or ())} "
                 f"migration={len(result.get('migrated') or ())} "
                 f"notices={created} revision={result.get('revision')}"
             )
-        except Exception:
-            pass
     return created
 
 
@@ -2654,10 +2603,8 @@ async def _live_models_refresh_once(force_catalog: bool = False) -> dict:
             # Le compteur de clients notifiés est ajouté par _process ; on
             # réécrit l'état pour que le dashboard puisse l'afficher après
             # un redémarrage (rattrapage par `revision`).
-            try:
+            with contextlib.suppress(Exception):
                 _cfg_settings._save_live_models_persisted()
-            except Exception:
-                pass
         return result
 
 
@@ -2675,14 +2622,12 @@ async def _live_models_loop():
             )
             if interval < 60:
                 interval = 60
-            jitter = 0.9 + random.random() * 0.2
+            jitter = 0.9 + random.random() * 0.2  # noqa: S311
             sleep_s = interval * jitter
-            try:
+            with contextlib.suppress(Exception):
                 _cfg_live.set_next_refresh(
                     (datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=sleep_s)).isoformat()
                 )
-            except Exception:
-                pass
             await asyncio.sleep(sleep_s)
             if not _cfg_settings.LIVE_MODELS_ENABLED:
                 continue
@@ -2768,7 +2713,7 @@ def _free_gate_probe_allowed(pool, egress_ip, model: str) -> bool:
     ip = str(egress_ip or "").strip()
     if not ip:
         return True
-    try:
+    with contextlib.suppress(Exception):
         ledger = pool._get_ledger() if pool is not None else None
         if ledger is not None:
             ok, why = ledger.usable(ip, model)
@@ -2777,9 +2722,7 @@ def _free_gate_probe_allowed(pool, egress_ip, model: str) -> bool:
                 "daily-bucket-reserve",
             ):
                 return False
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         from free import ip_state as _ipst
 
         for state in _ipst.store().get_any(ip):
@@ -2788,8 +2731,6 @@ def _free_gate_probe_allowed(pool, egress_ip, model: str) -> bool:
                 and not state.reset_elapsed()
             ):
                 return False
-    except Exception:
-        pass
     return True
 
 
@@ -3000,10 +2941,8 @@ def _vpn_gate_log(level: int, msg: str, *args) -> None:
     """Journalise une décision du gate sans polluer debug.log en pytest."""
     if under_test():
         return
-    try:
+    with contextlib.suppress(Exception):
         _VPN_GATE_LOGGER.log(level, msg, *args)
-    except Exception:
-        pass
 
 
 def _vpn_gate_wait_s() -> float:
@@ -3106,7 +3045,7 @@ async def _vpn_gate_wait(timeout: float) -> None:
 
 def _vpn_gate_message() -> str:
     """Message actionnable selon l'état réel (docker down ≠ simple warmup)."""
-    try:
+    with contextlib.suppress(Exception):
         import shared_state as _ss
 
         if getattr(_ss, "docker_ready", None) is False:
@@ -3114,8 +3053,6 @@ def _vpn_gate_message() -> str:
                 "Docker daemon unavailable — free models need a tunnel. "
                 "Start Docker Desktop, then retry."
             )
-    except Exception:
-        pass
     return "VPN fleet still starting — free models need a tunnel. Retry shortly."
 
 
@@ -3222,11 +3159,11 @@ class VpnWarmupGateMiddleware:
         # bucket journalier épuisé, attendre un tunnel ne rendra pas de quota :
         # on laisse le chemin free rendre le 429 (reset 00:00 UTC) tout de
         # suite au lieu de bloquer 45 s sur le gate de warmup.
-        try:
+        with contextlib.suppress(Exception):
             import shared_state as _ss_bucket
 
             _pool_bucket = getattr(_ss_bucket, "free_ip_pool", None)
-            if _pool_bucket is not None and hasattr(_pool_bucket, "all_usable_buckets_exhausted"):
+            if _pool_bucket is not None and hasattr(_pool_bucket, "all_usable_buckets_exhausted"):  # noqa: SIM102
                 if _pool_bucket.all_usable_buckets_exhausted(model):
                     _vpn_gate_log(
                         logging.INFO,
@@ -3235,8 +3172,6 @@ class VpnWarmupGateMiddleware:
                     )
                     await self._forward(scope, receive, send, body)
                     return
-        except Exception:
-            pass
 
         # [fix 2026-11-01] Attendre un tunnel routable au lieu de rejeter au
         # premier milliseconde du boot. Le client n'a pas de retry : un 503
@@ -3490,7 +3425,7 @@ def _build_metrics_text() -> str:
     lines: list[str] = []
 
     # [021 T010] Métriques de survie de l'app.
-    try:
+    with contextlib.suppress(Exception):
         import os as _os
         import time as _time
 
@@ -3520,13 +3455,13 @@ def _build_metrics_text() -> str:
         lines.append("# HELP app_health_failures_total /health failures")
         lines.append("# TYPE app_health_failures_total counter")
         lines.append(f"app_health_failures_total {_health_fail}")
-        try:
+        with contextlib.suppress(Exception):
             from free.client_reserve import count as _reserve_count
 
             lines.append("# HELP client_reserve_ips Reserved client egress IPs")
             lines.append("# TYPE client_reserve_ips gauge")
             lines.append(f"client_reserve_ips {_reserve_count()}")
-            try:
+            with contextlib.suppress(Exception):
                 from free.client_reserve import (
                     probe_budget_remaining as _probe_budget_left,
                 )
@@ -3539,9 +3474,7 @@ def _build_metrics_text() -> str:
                 lines.append(
                     f"probe_budget_remaining {_probe_budget_left()}"
                 )
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 # [024 T318] Plancher de réserve prouvée (client_reserve ∪ ip_state).
                 from free.pool import reserve_health as _reserve_health
 
@@ -3556,10 +3489,6 @@ def _build_metrics_text() -> str:
                 lines.append(
                     f"client_reserve_below_min {1 if _rh['below_min'] else 0}"
                 )
-            except Exception:
-                pass
-        except Exception:
-            pass
         lines.append("# HELP client_429_total 429 quota returned to clients")
         lines.append("# TYPE client_429_total counter")
         lines.append(f"client_429_total {_CLIENT_429_TOTAL}")
@@ -3567,8 +3496,6 @@ def _build_metrics_text() -> str:
             lines.append(
                 f'client_429_total{{reason="{_reason}"}} {_count}'
             )
-    except Exception:
-        pass
 
     # Section VPN : extraction live shared_state (fail-soft, inchangée).
     try:
@@ -3589,11 +3516,9 @@ def _build_metrics_text() -> str:
         for m in mgrs:
             status = str(getattr(m, "status", "") or "")
             st_rows.append((f'station="{m._station}"', 1 if status == "connected" else 0))
-            try:
+            with contextlib.suppress(Exception):
                 _reason = str(getattr(m, "_degraded_reason", "") or "degraded")
                 degraded_rows.append((f'station="{m._station}",reason="{_reason}"', 1 if status == "degraded" else 0))
-            except Exception:
-                pass
             try:
                 _cool_fn = getattr(m, "_auth_cooling", None)
                 _ac = 1 if callable(_cool_fn) and _cool_fn() else 0
@@ -3859,13 +3784,13 @@ class GeoWarningMiddleware:
         # Capture current geo at request start (may be None for non-geo routes)
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
-                try:
+                with contextlib.suppress(Exception):
                     _g = _current_geo.get()
                     if _g and _g.get("via_vpn"):
                         # Build headers from context (route not available here, use stored allowed)
                         h = {}
                         # Use stored values; also fallback to _geo_headers with dummy route
-                        try:
+                        with contextlib.suppress(Exception):
                             _route = {}
                             # try to get allowed from context
                             allowed = _g.get("allowed")
@@ -3887,8 +3812,6 @@ class GeoWarningMiddleware:
                                 h["X-Geo-Model"] = str(_g["model"])
                             h["X-Geo-Warning"] = "direct incompatible — tunneled"
                             h["X-Geo-Pinned"] = "true"
-                        except Exception:
-                            pass
                         if h:
                             # Merge into existing headers (list of tuples)
                             existing = list(message.get("headers") or [])
@@ -3896,8 +3819,6 @@ class GeoWarningMiddleware:
                             for k, v in h.items():
                                 existing.append((k.lower().encode(), str(v).encode()))
                             message["headers"] = existing
-                except Exception:
-                    pass
             await send(message)
 
         await self.app(scope, receive, send_wrapper)
@@ -3947,7 +3868,7 @@ class ModelDeprecationNoticeMiddleware:
 
         async def send_wrapper(message_obj):
             if message_obj.get("type") == "http.response.start":
-                try:
+                with contextlib.suppress(Exception):
                     notice = None
                     for candidate in (
                         _current_requested_model.get(),
@@ -3969,8 +3890,6 @@ class ModelDeprecationNoticeMiddleware:
                             (b"warning", ('299 - "' + message.replace('"', "'") + '"').encode("latin-1", "replace"))
                         )
                         message_obj["headers"] = headers
-                except Exception:
-                    pass
             await send(message_obj)
 
         await self.app(scope, receive, send_wrapper)
@@ -4055,7 +3974,7 @@ def _cached_response_headers(extra=None) -> dict:
     if extra:
         headers.update(extra)
     for name, value in _tier_headers():
-        headers[name] = value
+        headers[name] = value  # noqa: PERF403
     return headers
 
 
@@ -4093,7 +4012,7 @@ class ModelTierHeaderMiddleware:
 
         async def send_wrapper(message_obj):
             if message_obj.get("type") == "http.response.start":
-                try:
+                with contextlib.suppress(Exception):
                     headers = [
                         (name, value)
                         for name, value in (message_obj.get("headers") or [])
@@ -4102,18 +4021,14 @@ class ModelTierHeaderMiddleware:
                     for name, value in _tier_headers():
                         headers.append((name.encode("latin-1"), value.encode("latin-1", "replace")))
                     message_obj["headers"] = headers
-                except Exception:
-                    pass
             await send(message_obj)
 
         try:
             await self.app(scope, receive, send_wrapper)
         finally:
             for var, token in reversed(resets):
-                try:
+                with contextlib.suppress(Exception):
                     var.reset(token)
-                except Exception:
-                    pass
 
 
 app.add_middleware(ModelTierHeaderMiddleware)
@@ -4196,11 +4111,9 @@ def _is_free_cb_endpoint(endpoint: str) -> bool:
     low = str(endpoint or "").strip().lower()
     if not low:
         return False
-    try:
+    with contextlib.suppress(Exception):
         if low == str(API_BASE_FREE).strip().lower():
             return True
-    except Exception:
-        pass
     # Couvre /inference/v1/chat/completions et /inference/v1/responses ;
     # exclut la jambe payante /inference/go/.
     return "opencode.ai/inference/" in low and "/inference/go/" not in low
@@ -4235,12 +4148,10 @@ def _cb_record_stream_success(endpoint, inp, out, tools_used):
     Best-effort : inp peut être None (estimation non résolue à ce stade) →
     succès normal. La vérité DB est assurée par _save_and_log_request.
     """
-    try:
+    with contextlib.suppress(Exception):
         if _is_suspect_tiny_output(inp, out, tools_used):
             _log(f"  WARN suspect_tiny_output: CB success ignoré pour {endpoint} (in={inp} out={out})")
             return False
-    except Exception:
-        pass
     _cb_record_success(endpoint)
     return True
 
@@ -4308,10 +4219,8 @@ from streaming.retry_until_success import RetryUntilSuccessMiddleware  # noqa: E
 
 def _note_retry_event(kind, attempt, status, size):
     """Compteur `/metrics` fail-soft : retry/success/exhausted."""
-    try:
+    with contextlib.suppress(Exception):
         _bump_misc_counter(f"retry_until_success:{kind}")
-    except Exception:
-        pass
 
 
 app.add_middleware(
@@ -4341,15 +4250,13 @@ def _request_budget_s() -> float:
         base = float(yaml_get("timeouts", "request_budget_s", 900) or 0)
     except (TypeError, ValueError):
         base = 900.0
-    try:
+    with contextlib.suppress(Exception):
         cfg = yaml_get("retry_until_success", None, {}) or {}
         if isinstance(cfg, dict) and bool(cfg.get("enabled", False)):
             wait = float(cfg.get("max_wait_s", 900) or 0)
             if wait <= 0:
                 return 0.0
             return max(base, wait + 60.0)
-    except Exception:
-        pass
     return base
 
 
@@ -4413,7 +4320,7 @@ _GEO_TRAY_THROTTLE = 60.0  # sec per model
 
 def _notify_geo_tray_throttled(msg: str, model: str | None = None):
     """Notify system tray (if GUI) + file fallback, throttled per model."""
-    try:
+    with contextlib.suppress(Exception):
         now = time.monotonic()
         key = model or "__global__"
         last = _geo_tray_last.get(key, 0)
@@ -4421,16 +4328,14 @@ def _notify_geo_tray_throttled(msg: str, model: str | None = None):
             return
         _geo_tray_last[key] = now
         # Try GUI tray if running
-        try:
+        with contextlib.suppress(Exception):
             import gui.tray as _gt
 
             if hasattr(_gt, "notify_geo"):
                 _gt.notify_geo(msg)  # type: ignore
                 return
-        except Exception:
-            pass
         # Fallback: write notification file polled by tray / dashboard SSE
-        try:
+        with contextlib.suppress(Exception):
             import json as _js
 
             p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "geo_notifications.json")
@@ -4449,16 +4354,10 @@ def _notify_geo_tray_throttled(msg: str, model: str | None = None):
             with open(p, "w", encoding="utf-8") as _f:
                 _js.dump(old, _f, ensure_ascii=False, indent=2)
             # also publish SSE for dashboard toast
-            try:
+            with contextlib.suppress(Exception):
                 from dashboard.events import get_event_manager
 
                 get_event_manager().publish("geo_warning", entry)
-            except Exception:
-                pass
-        except Exception:
-            pass
-    except Exception:
-        pass
 
 
 def _geo_headers(
@@ -4482,7 +4381,7 @@ def _geo_headers(
     """
     # Auto-enrich from ContextVar if caller didn't pass explicit via data
     if not via_vpn_while_direct:
-        try:
+        with contextlib.suppress(Exception):
             _cg = _current_geo.get()
             if _cg and _cg.get("via_vpn"):
                 via_vpn_while_direct = True
@@ -4495,8 +4394,6 @@ def _geo_headers(
                 # current_country fallback to context if not passed
                 if not current_country:
                     current_country = _cg.get("current_country")
-        except Exception:
-            pass
     try:
         resolved = _cfg_settings.resolve_geo(route) if isinstance(route, dict) else {}
     except Exception:
@@ -4633,10 +4530,8 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
     _geo_has = isinstance(route, dict) and isinstance(route.get("geo"), dict)
     _geo_enabled = bool(getattr(_cfg_settings, "GEO_ENABLED", False))
     if not (_geo_has and _geo_enabled):
-        try:
+        with contextlib.suppress(Exception):
             _current_geo.set(None)
-        except Exception:
-            pass
         return None
     _geo_mode = str(_geo_info.get("mode", "strict"))
     _geo_status = str(_geo_info.get("geo_status", "ok"))
@@ -4666,12 +4561,10 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
         if isinstance(getattr(_cfg_settings, "IP_ROTATION", None), dict)
         else False
     )
-    try:
+    with contextlib.suppress(Exception):
         import shared_state as _ss_geo
 
         _vpn_on = _vpn_on and bool(getattr(_ss_geo, "vpn_managers", None))
-    except Exception:
-        pass
     if _geo_require and not _vpn_on:
         _geo_block_total += 1
         if is_stream:
@@ -4690,7 +4583,7 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
                 },
             )
         return _geo_block_response(route, None, protocol, passthrough_451=_geo_passthrough)
-    if _geo_mode == "strict" and not _vpn_on and not _geo_require:
+    if _geo_mode == "strict" and not _vpn_on and not _geo_require:  # noqa: SIM102
         if _geo_effective is not None and isinstance(_geo_effective, set) and len(_geo_effective) > 0:
             _geo_block_total += 1
             if is_stream:
@@ -4713,7 +4606,7 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
     # manager — with N stations the first one may not be the pinned one.
     _geo_current = None
     _geo_all_countries: list[str] = []
-    try:
+    with contextlib.suppress(Exception):
         import shared_state as _ss_geo2
 
         for _m in getattr(_ss_geo2, "vpn_managers", None) or []:
@@ -4724,8 +4617,6 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
                     _geo_current = _cc  # prefer station already in effective
         if _geo_current is None and _geo_all_countries:
             _geo_current = _geo_all_countries[0]  # single-station compat fallback
-    except Exception:
-        pass
     # ── Axe A: direct-compatibility check ─────────────────────
     # If allow_direct_when_compatible is True and the residential (direct)
     # IP is already in effective_allowed, the paid forward can go direct
@@ -4769,7 +4660,7 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
                 request.state._geo_mode = _geo_mode  # type: ignore
                 request.state._geo_fallback = False  # type: ignore
                 # ContextVar for DB/headers/tray
-                try:
+                with contextlib.suppress(Exception):
                     _current_geo.set(
                         {
                             "direct_country": _direct_country_val,
@@ -4780,8 +4671,6 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
                             "model": route.get("model", "") if isinstance(route, dict) else "",
                         }
                     )
-                except Exception:
-                    pass
                 _log(
                     f"  geo: direct IP {_direct_country_val} ({_direct_ip_val}) ∈ [{_allowed_str}] → httpx direct "
                     f"allowed (no "
@@ -4793,7 +4682,7 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
             request.state._geo_via_vpn_while_direct = True  # type: ignore
             # current will be filled after pin (or keep direct as placeholder)
             request.state._geo_current = _direct_country_val  # type: ignore
-            try:
+            with contextlib.suppress(Exception):
                 _current_geo.set(
                     {
                         "direct_country": _direct_country_val,
@@ -4804,8 +4693,6 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
                         "model": route.get("model", "") if isinstance(route, dict) else "",
                     }
                 )
-            except Exception:
-                pass
         else:
             # allow_direct disabled → always tunnel, but still capture direct for warning
             try:
@@ -4824,7 +4711,7 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
             request.state._geo_model = route.get("model", "") if isinstance(route, dict) else ""  # type: ignore
             request.state._geo_via_vpn_while_direct = True  # type: ignore
             request.state._geo_force_tunnel = True  # type: ignore
-            try:
+            with contextlib.suppress(Exception):
                 _current_geo.set(
                     {
                         "direct_country": _direct_country_val,
@@ -4835,8 +4722,6 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
                         "model": route.get("model", "") if isinstance(route, dict) else "",
                     }
                 )
-            except Exception:
-                pass
     if _vpn_on and _geo_effective and isinstance(_geo_effective, set) and len(_geo_effective) > 0:
         if _geo_current and _geo_current in _geo_effective:
             request.state._geo_pinned = True  # type: ignore
@@ -4849,14 +4734,14 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
             _via = bool(getattr(request.state, "_geo_via_vpn_while_direct", False))
             if _via:
                 # enrich context var with final VPN country
-                try:
+                with contextlib.suppress(Exception):
                     _cur_g = _current_geo.get() or {}
                     _cur_g["current_country"] = _geo_current
                     _cur_g["via_vpn"] = True
                     # try to fetch VPN ip for this country
                     _vpn_ip = None
                     _station_n = None
-                    try:
+                    with contextlib.suppress(Exception):
                         import shared_state as _ss_cur
 
                         for _mm in getattr(_ss_cur, "vpn_managers", None) or []:
@@ -4864,8 +4749,6 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
                                 _vpn_ip = getattr(_mm, "current_ip", None)
                                 _station_n = getattr(_mm, "_station", None)
                                 break
-                    except Exception:
-                        pass
                     if _vpn_ip:
                         _cur_g["vpn_ip"] = _vpn_ip
                     if _station_n:
@@ -4899,15 +4782,11 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
                     try:
                         _notify_geo_tray_throttled(_msg, model=_model)
                     except Exception:
-                        try:
+                        with contextlib.suppress(Exception):
                             import gui.tray as _gt  # type: ignore
 
                             if hasattr(_gt, "notify_geo"):
                                 _gt.notify_geo(_msg)  # type: ignore
-                        except Exception:
-                            pass
-                except Exception:
-                    pass
             return None
         try:
             _probe_budget = (
@@ -4920,10 +4799,8 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
         _geo_budget = min(8.0, _probe_budget)
         _geo_ok = False
         _geo_candidates = set(_geo_effective)
-        try:
+        with contextlib.suppress(Exception):
             _geo_candidates = {c for c in _geo_candidates if _geo_breaker.get((c, 0), 0) < _geo_breaker_threshold}
-        except Exception:
-            pass
         if not _geo_candidates:
             if _geo_mode == "strict":
                 _geo_block_total += 1
@@ -4973,7 +4850,7 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
                     # actually serve the request must have its country in
                     # effective_allowed.  Strict mode must not silently
                     # fallback to prefer — re-pin or block 403.
-                    try:
+                    with contextlib.suppress(Exception):
                         import shared_state as _ss_verify
 
                         _v_pool = getattr(_ss_verify, "free_ip_pool", None)
@@ -5012,18 +4889,16 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
                                 request.state._geo_fallback = True  # type: ignore
                             else:
                                 _geo_current = _v_cc or _geo_current
-                    except Exception:
-                        pass
                     _log(f"  [geo] pin verified country={_geo_current} in effective_allowed={sorted(_geo_effective)}")
                     # If direct was incompatible, enrich context and emit warning/tray
-                    try:
+                    with contextlib.suppress(Exception):
                         _via2 = bool(getattr(request.state, "_geo_via_vpn_while_direct", False))
                         if _via2:
                             _cur2 = _current_geo.get() or {}
                             _cur2["current_country"] = _geo_current
                             _cur2["via_vpn"] = True
                             # enrich with vpn ip/station
-                            try:
+                            with contextlib.suppress(Exception):
                                 import shared_state as _ss_cur2
 
                                 for _mm2 in getattr(_ss_cur2, "vpn_managers", None) or []:
@@ -5034,18 +4909,14 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
                                 # fallback: best station
                                 if "vpn_ip" not in _cur2:
                                     _vst = None
-                                    try:
+                                    with contextlib.suppress(Exception):
                                         _vpool2 = getattr(_ss_cur2, "free_ip_pool", None)
                                         _vst = (
                                             _vpool2._best_station(set(_geo_effective)) if _vpool2 is not None else None
                                         )
-                                    except Exception:
-                                        pass
                                     if _vst:
                                         _cur2["vpn_ip"] = getattr(_vst, "current_ip", None) or getattr(_vst, "pid", "")
                                         _cur2["station"] = str(getattr(_vst, "_station", ""))
-                            except Exception:
-                                pass
                             _current_geo.set(_cur2)
                             # also keep request.state in sync for response headers
                             request.state._geo_current = _geo_current  # type: ignore
@@ -5080,15 +4951,11 @@ async def _enforce_geo_gate(route: dict, request: Request, *, is_stream: bool, p
                             try:
                                 _notify_geo_tray_throttled(_msg2, model=_model2)
                             except Exception:
-                                try:
+                                with contextlib.suppress(Exception):
                                     import gui.tray as _gt2  # type: ignore
 
                                     if hasattr(_gt2, "notify_geo"):
                                         _gt2.notify_geo(_msg2)  # type: ignore
-                                except Exception:
-                                    pass
-                    except Exception:
-                        pass
                     for c in _geo_candidates:
                         _geo_breaker.pop((c, 0), None)
                 else:
@@ -5308,12 +5175,10 @@ def _apply_identity(headers: dict, profile: dict) -> dict:
     # clé paid → 400 ; uuid quelconque → 200). setdefault : un appelant
     # avec sa propre session garde la main.
     if not any(k.lower() == "x-opencode-session" for k in out):
-        try:
+        with contextlib.suppress(Exception):
             out["x-opencode-session"] = _proxy_session_id()
-        except Exception:
-            pass
     for k, v in (profile.get("extra_headers") or {}).items():
-        out[k] = v
+        out[k] = v  # noqa: PERF403
     return out
 
 
@@ -5663,7 +5528,7 @@ def _official_free_payload(version: str | None = None) -> dict:
         mtime = os.path.getmtime(path)
     except OSError:
         mtime = 0.0
-    if _OFFICIAL_FREE_PAYLOAD is not None and _OFFICIAL_FREE_PAYLOAD_MTIME == mtime:
+    if _OFFICIAL_FREE_PAYLOAD is not None and mtime == _OFFICIAL_FREE_PAYLOAD_MTIME:
         return _OFFICIAL_FREE_PAYLOAD
     try:
         with open(path, encoding="utf-8") as f:
@@ -6893,12 +6758,10 @@ def _strict_official_chat_body(body, version: str | None = None, egress_ip: str 
         }
     if _effort_level:
         wire["reasoning_effort"] = _effort_level
-    try:
+    with contextlib.suppress(Exception):
         from app.protocol.mapping import ensure_deepseek_reasoning  # type: ignore[attr-defined]
 
         ensure_deepseek_reasoning(wire["messages"], str(wire.get("model") or ""))
-    except Exception:
-        pass
     cap = _free_max_wire_bytes()
     if cap > 0 and _quick_body_size(wire) > cap:
         wire, _ = _trim_free_wire_messages(wire, cap)
@@ -7043,7 +6906,7 @@ def _free_correlation_report(ips) -> dict:
         except Exception:
             headers = {}
         body_sha = ""
-        try:
+        with contextlib.suppress(Exception):
             wire, _forced = _free_wire_body(
                 {
                     "model": "deepseek-v4.1-flash-free",
@@ -7056,8 +6919,6 @@ def _free_correlation_report(ips) -> dict:
             body_sha = _hashlib.sha256(
                 _json.dumps(wire, sort_keys=True, ensure_ascii=False).encode()
             ).hexdigest()
-        except Exception:
-            pass
         per_ip[ip] = {
             "project": str(headers.get("x-opencode-project") or ""),
             "ua": str(headers.get("User-Agent") or ""),
@@ -7096,10 +6957,8 @@ def _free_station_correlation_report(labels) -> dict:
     # STALE au premier `verified()`, puis re-promu VERIFIED au suivant parce
     # que ses preuves (pass_blocks) sont toujours là. Sans ce tour à vide, la
     # première station auditée paraîtrait sans profil et fausserait le rapport.
-    try:
+    with contextlib.suppress(Exception):
         _station_identity_runtime(SimpleNamespace(label="__warmup__", current_ip=""))
-    except Exception:
-        pass
     per_label: dict[str, dict] = {}
     for label in labels:
         station = SimpleNamespace(label=label, current_ip="")
@@ -7163,12 +7022,10 @@ def _note_current_wire_fp(wire_body) -> str:
         fp = _wire_profile_mod.fingerprint_wire(wire_body)
     except Exception:
         return ""
-    try:
+    with contextlib.suppress(Exception):
         ctx = dict(_current_free_attempt.get() or {})
         ctx["wire_fp"] = fp
         _current_free_attempt.set(ctx)
-    except Exception:
-        pass
     return fp
 
 
@@ -7260,10 +7117,8 @@ def _free_wire_head(
         body, force_stream=True, egress_ip=_egress_ip, version=_ident_version
     )
     if station_runtime is not None:
-        try:
+        with contextlib.suppress(Exception):
             wire_body = _station_free_body(wire_body, station_runtime, body)
-        except Exception:
-            pass
     # [2026-12-12] Le chemin station reconstruit le corps depuis la capture
     # officielle APRÈS le masque de `_free_wire_body` : on rejoue donc le
     # masquage sur le corps final, une fois, pour les deux chemins.
@@ -7272,7 +7127,7 @@ def _free_wire_head(
     # stricte), pas seulement celui du corps client : c'est le seul moyen de
     # voir une perte ou un plafonnement sur le fil free. Silencieux quand la
     # demande et le wire concordent (cas courant) pour ne pas noyer debug.log.
-    try:
+    with contextlib.suppress(Exception):
         _sent_effort = wire_body.get("reasoning_effort") if isinstance(wire_body, dict) else None
         _asked_effort = body.get("reasoning_effort") if isinstance(body, dict) else None
         if _sent_effort != _asked_effort:
@@ -7280,8 +7135,6 @@ def _free_wire_head(
                 f"  [free] effort wire: demandé={_asked_effort!r} envoyé={_sent_effort!r} "
                 f"(model={wire_body.get('model') if isinstance(wire_body, dict) else '?'})"
             )
-    except Exception:
-        pass
     try:
         wire_fp = _note_current_wire_fp(wire_body) or _free_fp
     except Exception:
@@ -7441,7 +7294,7 @@ def _repaired_tool_arguments(arguments: str) -> str:
         try:
             if isinstance(_json_loads(cand), dict):
                 return cand
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     return ""
 
@@ -7473,7 +7326,7 @@ def _infer_tool_name_from_arguments(arguments, tools) -> str:
                 complete = _parsed
                 keys = set(_parsed)
                 break
-        except Exception:
+        except Exception:  # noqa: S112
             continue
 
     candidates: list[dict] = []
@@ -7499,7 +7352,7 @@ def _infer_tool_name_from_arguments(arguments, tools) -> str:
         exact = [e for e in satisfied or candidates if e["required"] == keys]
         if len(exact) == 1:
             return exact[0]["name"]
-    if not keys:
+    if not keys:  # noqa: SIM102
         # N'inférer un outil sans argument que sur un flux vide ou un ``{}``
         # complet : un fragment encore incomplet ne prouve rien.
         if not args.strip() or isinstance(complete, dict):
@@ -8172,19 +8025,15 @@ def _mint_oc_id(prefix: str, direction: str = "descending", ts_ms: int | None = 
 def _per_ip_identity_enabled() -> bool:
     """Kill-switch : `PER_IP_IDENTITY=0` ou `ip_rotation.per_ip_identity:false`
     restaure les singletons globaux (comportement pré-vault)."""
-    try:
+    with contextlib.suppress(Exception):
         if os.getenv("PER_IP_IDENTITY", "1").strip() in ("0", "false", "False", ""):
             return False
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         v = yaml_get("ip_rotation", "per_ip_identity", True)
         if isinstance(v, bool):
             return v
         if isinstance(v, str) and v.strip().lower() in ("0", "false", "no"):
             return False
-    except Exception:
-        pass
     return True
 
 
@@ -8228,12 +8077,10 @@ def _free_session_id(egress_ip: str | None = None) -> str:
     historique (sondes discovery, tests, repli).
     """
     if egress_ip and _per_ip_identity_enabled():
-        try:
+        with contextlib.suppress(Exception):
             _v = _ip_vault()
             if _v is not None:
                 return _v.session_for(egress_ip, None)
-        except Exception:
-            pass
     global _FREE_SESSION_CACHE, _FREE_SESSION_TS
     now = time.time()
     if _FREE_SESSION_CACHE and (now - _FREE_SESSION_TS) < _FREE_SESSION_ROTATE_S:
@@ -8277,12 +8124,10 @@ def _free_request_msg_id(egress_ip: str | None = None) -> str:
     `id.ts`-exact. Sans IP : comportement historique stable-par-tâche.
     """
     if egress_ip and _per_ip_identity_enabled():
-        try:
+        with contextlib.suppress(Exception):
             _v = _ip_vault()
             if _v is not None:
                 return _v.new_msg(egress_ip)
-        except Exception:
-            pass
     mid = _free_msg_id.get()
     if not mid:
         mid = _mint_oc_id("msg", "ascending")
@@ -8307,12 +8152,10 @@ def _conversation_session_id(key: str | None, egress_ip: str | None = None) -> s
     partagent jamais un `ses_`, même sur la même conversation proxy).
     """
     if egress_ip and _per_ip_identity_enabled():
-        try:
+        with contextlib.suppress(Exception):
             _v = _ip_vault()
             if _v is not None:
                 return _v.session_for(egress_ip, key)
-        except Exception:
-            pass
     if not key or not isinstance(key, str):
         return _free_session_id(egress_ip if egress_ip and _per_ip_identity_enabled() else None)
     try:
@@ -8335,13 +8178,11 @@ def _body_conversation_key(body) -> str | None:
     Seul signal stable-par-conversation disponible côté proxy : le client
     Claude Code / chat n'en porte pas (repli global dans ce cas).
     """
-    try:
+    with contextlib.suppress(Exception):
         if isinstance(body, dict):
             conv = body.get("conversation")
             if isinstance(conv, str) and conv:
                 return conv
-    except Exception:
-        pass
     return None
 
 
@@ -8429,18 +8270,14 @@ def _official_free_headers(
         if parsed.netloc:
             out["Host"] = parsed.netloc
         out["Accept-Encoding"] = _OPENCODE_ACCEPT_ENCODING
-    try:
+    with contextlib.suppress(Exception):
         from free.impersonation import apply_spec
 
         out = apply_spec(out, session, spec_version)
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         from free.console_auth import apply_console_auth
 
         out = apply_console_auth(out)
-    except Exception:
-        pass
     return out
 
 def _probe_ms_iso() -> str:
@@ -8497,7 +8334,7 @@ def _free_probe_dispatch(url: str, headers: dict, payload: bytes) -> tuple:
         for _k, _v in (headers or {}).items():
             _cmd += ["-H", f"{_k}: {_v}"]
         _cmd += ["--data-binary", payload.decode("utf-8", "replace")]
-        _cp = _subprocess.run(_cmd, capture_output=True, text=True, timeout=timeout + 5, creationflags=_flags)
+        _cp = _subprocess.run(_cmd, capture_output=True, text=True, timeout=timeout + 5, creationflags=_flags)  # noqa: S603
         out = _cp.stdout or ""
         body, _, code = out.rpartition("FreeProbeStatus:")
         try:
@@ -8528,7 +8365,7 @@ def _free_probe_recently_ok(model_ids: list, seconds: float) -> set:
                 _chunk = ids[i : i + 50]
                 _q = ",".join("?" * len(_chunk))
                 _rows = _conn_probe.execute(
-                    "SELECT DISTINCT free_model FROM free_model_usage "
+                    "SELECT DISTINCT free_model FROM free_model_usage "  # noqa: S608
                     f"WHERE status = 200 AND timestamp >= ? AND free_model IN ({_q})",
                     [_since, *_chunk],
                 ).fetchall()
@@ -8543,7 +8380,7 @@ _PROBE_RESULTS_LIMIT = 300  # bornage mémoire de l'état results (observability
 
 def _free_probe_control_id(exclude: set | None = None) -> str | None:
     """Id free connu pour distinguer un 429 global d'un 429 ciblé."""
-    try:
+    with contextlib.suppress(Exception):
         free_models = set(getattr(_cfg_settings, "FREE_MODELS", set()) or ())
         excluded = {str(mid) for mid in (exclude or ())}
         for preferred in ("big-pickle", "mimo-v2.6-flash-free", "glm-5.3-flash-free"):
@@ -8552,8 +8389,6 @@ def _free_probe_control_id(exclude: set | None = None) -> str | None:
         for mid in sorted(free_models):
             if mid not in excluded and "jev" not in str(mid).lower():
                 return str(mid)
-    except Exception:
-        pass
     return None
 
 
@@ -8686,10 +8521,8 @@ def _free_probe_gate(announced: set, known: set, api_base_free: str) -> tuple:
         }
         return accepted, state
     except Exception as e:
-        try:
+        with contextlib.suppress(Exception):
             _debug(f"  [free-probe] gate FAILED: {type(e).__name__}: {e}")
-        except Exception:
-            pass
         return None, None
 
 
@@ -8790,9 +8623,8 @@ def _free_probe_new_worker(ids: list[str]) -> None:
                 if not_before:
                     if now < not_before:
                         continue
-                elif verdict in ("not_free", "dead") and age < cfg["dead_ttl_s"]:
-                    continue
-                elif verdict == "unknown" and age < cfg["recheck_interval_s"]:
+                elif (verdict in ("not_free", "dead") and age < cfg["dead_ttl_s"]
+                      or verdict == "unknown" and age < cfg["recheck_interval_s"]):
                     continue
             pending.append(mid)
         if not pending:
@@ -8861,21 +8693,17 @@ def _free_probe_new_worker(ids: list[str]) -> None:
                 f"  [free-probe-new] promus={len(accepted)} {sorted(accepted)}"
             )
     except Exception as e:
-        try:
+        with contextlib.suppress(Exception):
             _debug(f"  [free-probe-new] FAILED: {type(e).__name__}: {e}")
-        except Exception:
-            pass
     finally:
         with _FREE_PROBE_NEW_LOCK:
             _FREE_PROBE_NEW_ACTIVE.difference_update(ids)
 
 
 # DI G4 : l'hôte settings lit ``._FREE_PROBE_GATE`` à l'appel (jamais l'inverse).
-try:
+with contextlib.suppress(Exception):
     _cfg_settings._FREE_PROBE_GATE = _free_probe_gate
     _cfg_settings._FREE_PROBE_NEW = _free_probe_new_candidates
-except Exception:
-    pass
 
 
 _PAID_SESSION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "_paid_session_id")
@@ -8946,12 +8774,10 @@ def _enrich_paid_wire_headers(headers: dict, endpoint: str = "", conversation_ke
         if "x-opencode-project" not in lowered:
             out["x-opencode-project"] = _OPENCODE_PROJECT
         if "x-opencode-session" not in lowered:
-            try:
+            with contextlib.suppress(Exception):
                 out["x-opencode-session"] = (
                     _conversation_session_id(conversation_key) if conversation_key else _paid_session_id()
                 )
-            except Exception:
-                pass
         _aff = out.get("x-opencode-session") if isinstance(out.get("x-opencode-session"), str) else ""
         # Affinité v2 : `x-session-affinity` + `X-Session-Id` = même affinité.
         if _aff:
@@ -8967,10 +8793,8 @@ def _enrich_paid_wire_headers(headers: dict, endpoint: str = "", conversation_ke
             if isinstance(_sid, str) and _sid:
                 out["x-opencode-session-id"] = _sid
         if "x-opencode-request" not in lowered:
-            try:
+            with contextlib.suppress(Exception):
                 out["x-opencode-request"] = _free_request_msg_id()
-            except Exception:
-                pass
         return out
     except Exception:
         return headers
@@ -8994,10 +8818,8 @@ def _is_connect_error(e: Exception) -> bool:
         # False par défaut — sinon la classification dépend de l'historique
         # d'appels (vrai en prod où _ensure a toujours tourné avant, faux
         # en appel direct). Fail-soft : absent → False comme avant.
-        try:
+        with contextlib.suppress(Exception):
             _ensure_curl_cffi()
-        except Exception:
-            pass
     if _curl_err is None or not isinstance(e, _curl_err.RequestsError):
         return False
     try:
@@ -9045,14 +8867,12 @@ _STATION_PROFILE_MTIME = 0.0
 
 
 def _station_identity_enabled() -> bool:
-    try:
+    with contextlib.suppress(Exception):
         raw = os.getenv("FREE_STATION_IDENTITY", "").strip().lower()
         if raw in ("1", "true", "yes", "on"):
             return True
         if raw in ("0", "false", "no", "off"):
             return False
-    except Exception:
-        pass
     try:
         return bool(yaml_get("free", "station_identity", False))
     except Exception:
@@ -9157,14 +8977,12 @@ def _workspace_path_masking_enabled() -> bool:
     retour est inactif. Le reste de l'identité de station (headers, UA,
     session) n'est pas affecté.
     """
-    try:
+    with contextlib.suppress(Exception):
         raw = os.getenv("FREE_WORKSPACE_PATH_MASKING", "").strip().lower()
         if raw in ("1", "true", "yes", "on"):
             return True
         if raw in ("0", "false", "no", "off"):
             return False
-    except Exception:
-        pass
     try:
         return bool(yaml_get("free", "workspace_path_masking", True))
     except Exception:
@@ -9308,12 +9126,10 @@ def _set_free_path_map(body, station_runtime, egress_ip: str = "") -> None:
     # Alias Windows pour la racine de STATION seulement (une par station) :
     # une jonction par IP ferait grossir C:\workspace sans borne.
     if base_fake and real_root:
-        try:
+        with contextlib.suppress(Exception):
             from free.station_identity import ensure_workspace_alias
 
             ensure_workspace_alias(base_fake, real_root)
-        except Exception:
-            pass
 
 
 def _note_static_egress_ok(station, status) -> None:
@@ -9323,7 +9139,7 @@ def _note_static_egress_ok(station, status) -> None:
     les endpoints statiques n'avaient pas de succès enregistré, donc leur
     provider restait à `min_samples` sans preuve positive. Fail-soft total.
     """
-    try:
+    with contextlib.suppress(Exception):
         if station is None:
             return
         sid = int(getattr(station, "_station", 0) or 0)
@@ -9336,8 +9152,6 @@ def _note_static_egress_ok(station, status) -> None:
         pool = _free_ip_pool
         if pool is not None and hasattr(pool, "_note_egress_outcome"):
             pool._note_egress_outcome(station, 200)
-    except Exception:
-        pass
 
 
 async def _do_free_request_curl_cffi(
@@ -9386,13 +9200,11 @@ async def _do_free_request_curl_cffi(
         # Mode direct : l'égress est l'IP publique de la machine, pas la
         # station VPN encore connectée. Sans cela, l'identité (vault, wire,
         # pool TLS) serait calibrée sur une IP qui ne reçoit pas la requête.
-        try:
+        with contextlib.suppress(Exception):
             if _free_proxy_mode() == "direct":
                 _direct_egress = await _free_direct_egress_ip()
                 if _direct_egress:
                     _egress_ip = _direct_egress
-        except Exception:
-            pass
     _egress_ip = (_egress_ip or "").strip() or None
     _station_runtime = None
     if _station_identity_enabled() and station is not None:
@@ -9415,7 +9227,7 @@ async def _do_free_request_curl_cffi(
     # [T322] Le wire est « conforme » si l'identité de station est active et
     # qu'un profil vérifié a construit les en-têtes/corps. Sinon un 429 ne
     # prouve rien sur le quota : il sera classé format_429.
-    try:
+    with contextlib.suppress(Exception):
         if _station_identity_enabled():
             _free_format_ok.set(
                 _station_runtime is not None
@@ -9423,8 +9235,6 @@ async def _do_free_request_curl_cffi(
             )
         else:
             _free_format_ok.set(True)
-    except Exception:
-        pass
     # [023 T220] Tête + corps + admission wire en un seul point (refus local
     # en mode `convert` avant tout egress ; `observe` journalise seulement).
     _head = _free_wire_head(
@@ -9564,10 +9374,8 @@ async def _do_free_request_curl_cffi(
             try:
                 _forced_lines = [ln async for ln in resp.aiter_lines()]
             finally:
-                try:
+                with contextlib.suppress(Exception):
                     await resp.aclose()
-                except Exception:
-                    pass
             await pool.checkin(slot)
             # [fix 2026-10-24] Refus upstream en JSON brut (429/400/5xx) :
             # le collecteur SSE ne comprend que les trames `data:` — sans ce
@@ -9655,10 +9463,8 @@ async def _revalidate_public_proxies(
                 status = int(getattr(response, "status_code", 0) or 0)
                 close = getattr(response, "aclose", None)
                 if callable(close):
-                    try:
+                    with contextlib.suppress(Exception):
                         await close()
-                    except Exception:
-                        pass
                 return str(getattr(endpoint, "pid", "") or ""), status
             except Exception:
                 return str(getattr(endpoint, "pid", "") or ""), 0
@@ -9723,14 +9529,12 @@ def _has_free_leg(model_id: str) -> bool:
     DI) : lit SES globales À L'APPEL pour que les seams de test
     (``FREE_MODEL_MAP`` patché, ``FREE_MODELS``) continuent de couler.
     """
-    try:
+    with contextlib.suppress(Exception):
         # [audit 2026-10-30] Homonym/auto candidates count as a free leg
         # too; the old check only saw explicit map/suffix entries, so a
         # paid id with a live ``X-free`` homonym was classified paid.
         if _resolve_free_model(model_id):
             return True
-    except Exception:
-        pass
     try:
         return bool(
             _classify_has_free_leg(
@@ -9750,11 +9554,9 @@ def _compaction_is_free_class(model_id: str) -> bool:
     Délégué fin vers ``app.compaction.classify.is_free_class`` : même classe
     free → résumeur free ; sinon résumeur payant.
     """
-    try:
+    with contextlib.suppress(Exception):
         if _resolve_free_model(model_id):
             return True
-    except Exception:
-        pass
     try:
         return bool(
             _classify_is_free_class(
@@ -9770,12 +9572,10 @@ def _compaction_is_free_class(model_id: str) -> bool:
 
 def _compaction_class_policy() -> str:
     """Politique de classe du résumeur (config live, défaut auto)."""
-    try:
+    with contextlib.suppress(Exception):
         _p = get_server_compaction("class_policy", "auto")
         if isinstance(_p, str) and _p.strip().lower() in ("auto", "free_only", "paid_only"):
             return _p.strip().lower()
-    except Exception:
-        pass
     return "auto"
 
 
@@ -9807,7 +9607,7 @@ def _compaction_summarizer_plan_full(model_id, override=None, *, endpoint=None, 
         )
     except Exception:
         return model_id, endpoint, protocol, api, False, None
-    try:
+    with contextlib.suppress(Exception):
         _pol = _compaction_class_policy()
         if _pol == "free_only" and not _free:
             # Force free si la conversation a une jambe free ; sinon inchangé
@@ -9829,8 +9629,6 @@ def _compaction_summarizer_plan_full(model_id, override=None, *, endpoint=None, 
                 return _retry
         elif _pol == "paid_only" and _free:
             return _m, _ep, _pr, _ap, False, _seed
-    except Exception:
-        pass
     return _m, _ep, _pr, _ap, _free, _seed
 
 
@@ -9940,14 +9738,12 @@ _PROACTIVE_HEADERS = (
 
 
 def _proactive_session_key(request, model_id: str) -> str:
-    try:
+    with contextlib.suppress(Exception):
         headers = getattr(request, "headers", None) or {}
         for name in _PROACTIVE_HEADERS:
             value = headers.get(name)
             if value:
                 return f"{str(value)[:200]}|{model_id}"
-    except Exception:
-        pass
     return ""
 
 
@@ -10009,7 +9805,7 @@ def _proactive_cache_get(key: str, messages) -> dict | None:
 
 
 def _proactive_cache_put(key: str, messages, condensed) -> None:
-    try:
+    with contextlib.suppress(Exception):
         if not key or not isinstance(condensed, list) or not condensed:
             return
         raw_tail = condensed[1:]
@@ -10030,8 +9826,6 @@ def _proactive_cache_put(key: str, messages, condensed) -> None:
             "last_hash": _message_fingerprint(messages, covered - 1),
             "expires": time.monotonic() + _PROACTIVE_TTL,
         }
-    except Exception:
-        pass
 
 
 #: `RESERVE_MIN` officiel (`compaction.ts`).
@@ -10066,12 +9860,10 @@ def _proactive_buffer(ctx: int, configured: int = 0) -> int:
 
 def _proactive_free_leg(model_id: str) -> str:
     """Cible free explicite d'un modèle (sans effet de bord de round-robin)."""
-    try:
+    with contextlib.suppress(Exception):
         target = _effective_free_model_map().get(model_id)
         if isinstance(target, str) and target.strip():
             return target.strip()
-    except Exception:
-        pass
     mid = str(model_id or "").strip()
     return mid if mid.endswith("-free") else ""
 
@@ -10173,12 +9965,10 @@ async def _maybe_proactive_condense(
                         free_trigger = False
         ctx = _ctx_limit(model_id)
         if free_leg:
-            try:
+            with contextlib.suppress(Exception):
                 free_ctx = _ctx_limit(free_leg)
                 if free_ctx:
                     ctx = min(ctx, free_ctx) if ctx else free_ctx
-            except Exception:
-                pass
         threshold = 0
         estimate = 0
         if free_trigger:
@@ -10196,11 +9986,9 @@ async def _maybe_proactive_condense(
             threshold = ctx - buffer
             if threshold <= 0:
                 return None
-            try:
+            with contextlib.suppress(Exception):
                 if len(body_bytes or b"") < threshold * 2:
                     return None
-            except Exception:
-                pass
             estimate = int(_estimate_input_tokens(body) or 0)
             if estimate < threshold:
                 return None
@@ -10437,11 +10225,9 @@ async def _handle_chat_gemini(
     req_in = int(usage.get("prompt_tokens") or 0)
     req_out = int(usage.get("completion_tokens") or 0)
     cached = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
-    try:
+    with contextlib.suppress(Exception):
         _update_token_usage(model_id, req_in, req_out, cached)
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         await _save_and_log_request(
             req_id,
             model_id,
@@ -10460,8 +10246,6 @@ async def _handle_chat_gemini(
             request_body=request_body,
             response_body=chat_resp,
         )
-    except Exception:
-        pass
     if is_stream:
         return Response(
             content=_chat_sse_from_completion(chat_resp, model_id),
@@ -10550,7 +10334,7 @@ async def _handle_messages_gemini(
         original_model,
         tool_aliases=build_tool_alias_map(body.get("tools")),
     )
-    try:
+    with contextlib.suppress(Exception):
         _update_token_usage(model_id, req_in, req_out, cached)
         await _save_and_log_request(
             req_id,
@@ -10570,8 +10354,6 @@ async def _handle_messages_gemini(
             request_body=request_body,
             response_body=chat_resp,
         )
-    except Exception:
-        pass
     return JSONResponse(status_code=200, content=anthro_resp)
 
 
@@ -10617,7 +10399,7 @@ async def _handle_responses_gemini(
     req_in = int(usage.get("prompt_tokens") or 0)
     req_out = int(usage.get("completion_tokens") or 0)
     cached = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
-    try:
+    with contextlib.suppress(Exception):
         _update_token_usage(model_id, req_in, req_out, cached)
         await _save_and_log_request(
             req_id,
@@ -10637,8 +10419,6 @@ async def _handle_responses_gemini(
             request_body=request_body,
             response_body=chat_resp,
         )
-    except Exception:
-        pass
     resp_obj = openai_chat_to_responses(chat_resp, original_model)
     if is_stream:
         sse = responses_stream_sse(
@@ -10785,15 +10565,11 @@ async def _try_free_with_tiny_retry(send_body, headers, protocol, model_id, *, f
             return result
     except Exception:
         return result
-    try:
+    with contextlib.suppress(Exception):
         _log(f"  [compaction] tiny_output in={_in} out={_out} ({_actual!r}) → 1 refetch station fraîche")
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         _st = _free_attempt_station()
         _set_free_cooldown(_actual, 60, _st)
-    except Exception:
-        pass
     try:
         result2 = await _try_free_model_first(
             send_body, headers, protocol, model_id, forced_pool=forced_pool, req_id=req_id
@@ -10969,11 +10745,9 @@ async def _buffered_compaction_stream(
         if not text:
             # Vide : laisser le live (machinerie empty existante) trancher.
             return None
-        try:
+        with contextlib.suppress(Exception):
             _update_token_usage(_log_model, req_in, req_out, cache, _extract_cache_creation_tokens(usage))
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             await _save_and_log_request(
                 req_id,
                 _log_model,
@@ -10994,12 +10768,8 @@ async def _buffered_compaction_stream(
                 response_body=final,
                 free_model_ip=_free_ip or None,
             )
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             _log(f"  [compaction] buffered stream {porte} model={_log_model!r} in={req_in} out={req_out}")
-        except Exception:
-            pass
         if porte == "messages":
             events = _compact_anthropic_sse(
                 text,
@@ -11113,15 +10883,13 @@ async def _hedged_fetch(cands, body: dict, headers: dict, endpoint: str, forced_
     stagger = max(0.0, min(2.0, stagger))
     # [v10 §12.1.2/Lot 5] hedge_delay PER-MODEL optionnel + jitter ±20 % :
     # les modèles rapides haussent le seuil trop tard sinon.
-    try:
+    with contextlib.suppress(Exception):
         _pmap = getattr(_free_ip_pool, "_free_parallel_hedge_delay_ms_per_model", None)
         _model_name = str(body.get("model") or body.get("original_model") or "")
         if isinstance(_pmap, dict) and _pmap:
             _base_ms = float(_pmap.get(_model_name, _pmap.get("default", stagger * 1000.0)) or 0.0)
             stagger = max(0.0, min(2.0, _base_ms / 1000.0))
-        stagger *= random.uniform(0.8, 1.2)  # jitter ±20 %
-    except Exception:
-        pass
+        stagger *= random.uniform(0.8, 1.2)  # jitter ±20 %  # noqa: S311
 
     # helper to fetch one candidate
     async def _one(station):
@@ -11242,15 +11010,13 @@ async def _hedged_fetch(cands, body: dict, headers: dict, endpoint: str, forced_
                         await t
                     except asyncio.CancelledError:
                         pass
-                    except Exception:
+                    except Exception:  # noqa: S110
                         pass
                     # [audit 2026-10-30] The loser already sent its request.
-                    try:
+                    with contextlib.suppress(Exception):
                         _ln = getattr(_free_ip_pool, "note_hedge_loser", None)
                         if callable(_ln) and _loser_st is not None:
                             _ln(_loser_st)
-                    except Exception:
-                        pass
         # no winner <400 : filet = la première erreur HTTP reçue (comportement
         # historique préservé en dernier recours), sinon raise.
         # [PLAN-corrections-429 G5] le filet ne s'applique que si AUCUN <400
@@ -11262,11 +11028,9 @@ async def _hedged_fetch(cands, body: dict, headers: dict, endpoint: str, forced_
             # [v10 §14.1.5] la compta hedge ne compte que les VRAIS wins :
             # une réponse >=400 ne consomme pas le quota du perdant-sans-le-savoir.
             if getattr(winner_resp, "status_code", 500) < 400:
-                try:
+                with contextlib.suppress(Exception):
                     if _free_ip_pool and hasattr(_free_ip_pool, "note_hedge_winner"):
                         _free_ip_pool.note_hedge_winner(winner_station, primary=primary)
-                except Exception:
-                    pass
                 # [PLAN-corrections-429 G5] les perdantes ayant complété avec
                 # un 429 sont bad-markées individuellement (cooldown et/ou
                 # rotation selon on_429_action) — la gagnante continue de servir.
@@ -11281,7 +11045,7 @@ async def _hedged_fetch(cands, body: dict, headers: dict, endpoint: str, forced_
                                 _free_model_429, _ra429, stations=[_st429], forced_pool=forced_pool, body=_b429
                             )
             # need to ensure free_ip / identity context for downstream logging
-            try:
+            with contextlib.suppress(Exception):
                 ip = getattr(winner_station, "current_ip", None) or getattr(winner_station, "pid", "") or ""
                 prof = _current_free_identity(winner_station)
                 try:
@@ -11296,8 +11060,6 @@ async def _hedged_fetch(cands, body: dict, headers: dict, endpoint: str, forced_
                         "instance": _w_inst,
                     }
                 )
-            except Exception:
-                pass
             return winner_resp, winner_station
         # no winner: all failed
         if last_exc is not None:
@@ -11308,10 +11070,8 @@ async def _hedged_fetch(cands, body: dict, headers: dict, endpoint: str, forced_
         for t in list(tasks.keys()):
             if t is not winner_task and not t.done():
                 t.cancel()
-                try:
+                with contextlib.suppress(Exception):
                     await t
-                except Exception:
-                    pass
 
 
 def _curl_proxy_url(proxy_url: str | None) -> str | None:
@@ -11492,7 +11252,7 @@ class _CurlCffiStreamResponse:
             self._ttfb_ms = max(0, int((time.monotonic() - self._ttfb_ctx[1]) * 1000.0))
         except Exception:
             self._ttfb_ms = None
-        try:
+        with contextlib.suppress(Exception):
             import shared_state as _ss_lat
 
             eng = getattr(_ss_lat, "latency_engine", None)
@@ -11508,12 +11268,10 @@ class _CurlCffiStreamResponse:
             ip = self._free_ip or str((_current_free_attempt.get() or {}).get("ip") or "")
             eng.record_request(sid, ip, ttfb_ms, model, self.status_code)
             _record_station_quality(station, ip, ttfb_ms, self.status_code, model=model)
-        except Exception:
-            pass
 
     def _record_first_byte_timeout(self) -> None:
         """Compte l'échec dans la qualité (statut 504) sans compter un TTFB."""
-        try:
+        with contextlib.suppress(Exception):
             if not self._ttfb_ctx:
                 return
             station = self._ttfb_ctx[0]
@@ -11529,8 +11287,6 @@ class _CurlCffiStreamResponse:
                 latency=False,
                 model=str(self._ttfb_ctx[2] or ""),
             )
-        except Exception:
-            pass
 
     async def _next_chunk(self, it):
         """Prochain chunk, avec watchdog sur le PREMIER octet uniquement.
@@ -11637,10 +11393,8 @@ class _CurlCffiStreamResponse:
             self._slot_token = None
             pool = self._slot_pool
             if token is not None and pool is not None and hasattr(pool, "release_model_slot"):
-                try:
+                with contextlib.suppress(Exception):
                     pool.release_model_slot(token)
-                except Exception:
-                    pass
 
 
 class _FreeTunnelFailure(Exception):
@@ -11792,11 +11546,9 @@ def _direct_fallback_allowed() -> bool:
     (ou refus strict). Défaut False = comportement historique. En mode
     vpn/socks5 le repli direct n'existe déjà pas (fail-closed natif).
     """
-    try:
+    with contextlib.suppress(Exception):
         if bool((IP_ROTATION or {}).get("enforce_vpn_only", False)):
             return False
-    except Exception:
-        pass
     return True
 
 
@@ -11972,10 +11724,8 @@ def _release_free_model_slot(token) -> None:
         return
     pool = _free_ip_pool
     if pool is not None and hasattr(pool, "release_model_slot"):
-        try:
+        with contextlib.suppress(Exception):
             pool.release_model_slot(token)
-        except Exception:
-            pass
 
 
 def _stream_hedge_enabled() -> bool:
@@ -12013,10 +11763,8 @@ class _ReplayStreamResponse:
             yield line
 
     async def aclose(self):
-        try:
+        with contextlib.suppress(Exception):
             await self._resp.aclose()
-        except Exception:
-            pass
 
 
 @asynccontextmanager
@@ -12097,10 +11845,8 @@ async def _open_free_stream_hedged(
                 break
             return {"ok": first is not None, "station": station, "ctx": ctx, "resp": resp, "first": first}
         except BaseException:
-            try:
+            with contextlib.suppress(Exception):
                 await ctx.__aexit__(None, None, None)
-            except Exception:
-                pass
             raise
 
     winner = None
@@ -12127,7 +11873,7 @@ async def _open_free_stream_hedged(
             for t in done:
                 try:
                     r = t.result()
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
                 seen.append(r)
                 if r["ok"] and winner is None:
@@ -12137,24 +11883,18 @@ async def _open_free_stream_hedged(
         for t in pending:
             t.cancel()
         for t in pending:
-            try:
+            with contextlib.suppress(BaseException):
                 seen.append(await t)
-            except BaseException:
-                pass
         for r in seen:
             if winner is not None and r is winner:
                 continue
-            try:
+            with contextlib.suppress(Exception):
                 await r["resp"].aclose()
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 await r["ctx"].__aexit__(None, None, None)
-            except Exception:
-                pass
         if winner is None:
             raise _FreeTunnelFailure(cands[0], RuntimeError("hedge: aucun flux gagnant"))
-        try:
+        with contextlib.suppress(Exception):
             note = getattr(pool, "note_hedge_winner", None)
             if callable(note):
                 note(winner["station"], cands[0])
@@ -12163,9 +11903,7 @@ async def _open_free_stream_hedged(
                 for _c in cands:
                     if _c.get("station") is not winner.get("station"):
                         loser_note(_c.get("station"))
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             _current_free_attempt.set(
                 {
                     "station": winner["station"],
@@ -12173,13 +11911,9 @@ async def _open_free_stream_hedged(
                     "hedged": True,
                 }
             )
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             if getattr(pool, "socks5_mode", False):
                 pool.pin_socks5_conversation(_free_affinity_key(body), winner["station"])
-        except Exception:
-            pass
         _debug(
             f"  [free-stream] hedge gagné par station "
             f"{getattr(winner['station'], '_station', '?')} (stagger={stagger:.1f}s)"
@@ -12187,14 +11921,10 @@ async def _open_free_stream_hedged(
         yield _ReplayStreamResponse(winner["resp"], winner["first"])
     finally:
         if winner is not None:
-            try:
+            with contextlib.suppress(Exception):
                 await winner["resp"].aclose()
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 await winner["ctx"].__aexit__(None, None, None)
-            except Exception:
-                pass
 
 
 @asynccontextmanager
@@ -12218,17 +11948,15 @@ async def _open_via_pool(endpoint, body, headers, *, is_stream=False, forced_poo
     proxy_url = None
     station = None
     if forced_pool is not None and _free_ip_pool is not None:
-        try:
+        with contextlib.suppress(Exception):
             # Geo path: pick best station whose country ∈ forced_pool, regardless of proxy_mode
             st = _free_ip_pool._best_station(forced_pool)
             if st is not None and getattr(st, "socks5_url", None):
                 # ensure still usable (status check already in _best_station)
                 proxy_url = st.socks5_url
                 station = st
-        except Exception:
-            pass
     if not proxy_url and _free_ip_pool is not None:
-        try:
+        with contextlib.suppress(Exception):
             # [audit 2026-10-30] This is the PAID geo-forwarding path. It used
             # to call on_request(), which increments the free quota counter,
             # feeds free ip_stats and can trigger an IP rotation: paid traffic
@@ -12237,8 +11965,6 @@ async def _open_via_pool(endpoint, body, headers, *, is_stream=False, forced_poo
             if st is not None and getattr(st, "socks5_url", None):
                 proxy_url = st.socks5_url
                 station = st
-        except Exception:
-            pass
     if not proxy_url and _vpn_manager and getattr(_vpn_manager, "socks5_url", None):
         proxy_url = _vpn_manager.socks5_url
         station = _vpn_manager
@@ -12331,10 +12057,8 @@ async def _open_via_pool(endpoint, body, headers, *, is_stream=False, forced_poo
         ) from e
     finally:
         if resp is not None:
-            try:
+            with contextlib.suppress(Exception):
                 await resp.aclose()
-            except Exception:
-                pass
 
 
 # Cache for public IP to avoid flooding ipify.org. [47]: the probe must
@@ -12380,15 +12104,13 @@ async def _get_direct_ip() -> str:
     bypassing any active VPN tunnel — used by _direct_country() to
     resolve the residential egress IP regardless of VPN state.
     """
-    try:
+    with contextlib.suppress(Exception):
         # [plan-perf Lot 1] Client partagé « direct » — cette sonde contourne
         # volontairement tout tunnel actif.
         resp = await _role_client("direct").get("https://api.ipify.org", timeout=5)
         ip = resp.text.strip()
         if ip:
             return ip
-    except Exception:
-        pass
     return "unknown"
 
 
@@ -12403,12 +12125,10 @@ async def _free_direct_egress_ip() -> str:
     """
     now = time.monotonic()
     for _cache in (_direct_ip_cache, _direct_country_cache):
-        try:
+        with contextlib.suppress(Exception):
             _ip = str(_cache.get("ip") or "")
             if _ip and now - float(_cache.get("ts") or 0.0) < 60:
                 return _ip
-        except Exception:
-            pass
     _ip = ""
     try:
         # Sonde réseau seulement hors tests (hermétisme : aucune I/O réelle
@@ -12420,17 +12140,12 @@ async def _free_direct_egress_ip() -> str:
     if not _ip or _ip == "unknown":
         try:
             _pub = _public_ip_cache
-            if _pub.get("ip") and not _pub.get("via_tunnel"):
-                _ip = str(_pub["ip"])
-            else:
-                _ip = ""
+            _ip = str(_pub["ip"]) if _pub.get("ip") and not _pub.get("via_tunnel") else ""
         except Exception:
             _ip = ""
     if _ip and _ip != "unknown":
-        try:
+        with contextlib.suppress(Exception):
             _direct_ip_cache.update(ip=_ip, ts=now)
-        except Exception:
-            pass
         return _ip
     return ""
 
@@ -12478,7 +12193,7 @@ async def _direct_country() -> str:
             country = _vpn_normalize_country(raw)
         else:
             # Fallback: ipinfo
-            try:
+            with contextlib.suppress(Exception):
                 r2 = await _client.get(f"https://ipinfo.io/{current_ip}/country", timeout=5)
                 raw2 = r2.text.strip()
                 if raw2 and len(raw2) <= 4:
@@ -12486,8 +12201,6 @@ async def _direct_country() -> str:
                     country = _vpn_normalize_country(raw2)
                 elif raw2:
                     country = _vpn_normalize_country(raw2)
-            except Exception:
-                pass
     except Exception:
         country = "unknown"
     if country and country.lower() != "unknown":
@@ -12568,12 +12281,10 @@ def _free_cooldown_key(free_model: str, station=None) -> str:
         # l'IP réelle (normalisée /64 pour IPv6), avec repli label avant probe.
         ip = str(getattr(vpn, "current_ip", "") or "").strip()
         if ip and ip != "unknown" and not ip.startswith("socks5:"):
-            try:
+            with contextlib.suppress(Exception):
                 from free.quota_ledger import server_ip_key
 
                 ip = server_ip_key(ip)
-            except Exception:
-                pass
             return f"{free_model}|{ip}"
         return f"{free_model}|socks5:{vpn.pid}"
     ip = vpn.current_ip if (vpn and vpn.current_ip) else "direct"
@@ -12603,14 +12314,12 @@ def _free_429_provider_retry_seconds(retry_after: str = "", body=None) -> float 
         if 0 < v <= _FREE_COOLDOWN_MAX:
             return v
     if body:
-        try:
+        with contextlib.suppress(Exception):
             from core.errors import parse_body_retry_seconds as _parse_body_retry
 
             _bv = _parse_body_retry(body)
             if _bv is not None and 0 < _bv <= _FREE_COOLDOWN_MAX:
                 return float(_bv)
-        except Exception:
-            pass
     return None
 
 
@@ -12645,14 +12354,12 @@ def _free_429_cooldown_seconds(retry_after: str = "", body=None) -> float:
         if 0 < v <= _FREE_COOLDOWN_MAX:
             return _capped(v)
     if body:
-        try:
+        with contextlib.suppress(Exception):
             from core.errors import parse_body_retry_seconds as _parse_body_retry
 
             _bv = _parse_body_retry(body)
             if _bv is not None:
                 return _capped(_bv)
-        except Exception:
-            pass
     return _FREE_429_DEFAULT
 
 
@@ -12663,15 +12370,13 @@ def _free_bucket_retry_after(free_model: str, fallback: str = "") -> str:
     précis que le dernier header vu (surtout si la dernière tentative était
     un 429 transitoire ou une autre IP). Fail-open : fallback tel quel.
     """
-    try:
+    with contextlib.suppress(Exception):
         pool = _free_ip_pool
         if pool is not None and hasattr(pool, "quota_bucket_reset"):
             reset_at = pool.quota_bucket_reset(free_model)
             if reset_at:
                 secs = int(max(1.0, float(reset_at) - time.time()))
                 return str(secs)
-    except Exception:
-        pass
     return str(fallback or "")
 
 
@@ -12702,27 +12407,21 @@ def _known_free_model(model_id: str) -> bool:
     mid = str(model_id or "").strip().lower()
     if not mid:
         return False
-    try:
+    with contextlib.suppress(Exception):
         if _cfg_live.is_removed(mid):
             return False
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         if mid in (getattr(_cfg_settings, "FREE_MODELS", None) or set()):
             return True
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         if mid in (MODELS or {}):
             return str(mid).endswith("-free")
-    except Exception:
-        pass
     return False
 
 
 def _free_candidates_for(paid_model: str) -> list:
     """Liste des modèles free AUTORISÉS pour ``paid_model`` (config + politique)."""
-    try:
+    with contextlib.suppress(Exception):
         cands = (IP_ROTATION or {}).get("free_model_candidates") or {}
         lst = cands.get(paid_model)
         if isinstance(lst, list) and lst:
@@ -12732,8 +12431,6 @@ def _free_candidates_for(paid_model: str) -> list:
                 if ms and _free_target_allowed(paid_model, ms):
                     out.append(ms)
             return out
-    except Exception:
-        pass
     return []
 
 
@@ -12790,16 +12487,16 @@ def _free_min_retry_after(models) -> str:
                     for st in stations:
                         try:
                             keys.append(_free_cooldown_key(m, st))
-                        except Exception:
+                        except Exception:  # noqa: S112
                             continue
                     if not keys:
                         keys.append(_free_cooldown_key(m, None))
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
                 for k in keys:
                     try:
                         exp = float(_free_model_cooldowns.get(k, 0.0) or 0.0)
-                    except Exception:
+                    except Exception:  # noqa: S112
                         continue
                     if exp > now:
                         rem = exp - now
@@ -12807,15 +12504,13 @@ def _free_min_retry_after(models) -> str:
                             best = rem
         # [reliability P0] Un backoff modèle global est un vrai délai de
         # reprise : le Retry-After doit le refléter, pas rester vide.
-        try:
+        with contextlib.suppress(Exception):
             _pool = _free_ip_pool
             if _pool is not None and hasattr(_pool, "model_global_remaining"):
                 for m in models or []:
                     _rem = float(_pool.model_global_remaining(m) or 0.0)
                     if _rem > 0 and (best is None or _rem < best):
                         best = _rem
-        except Exception:
-            pass
         if best is None:
             return ""
         try:
@@ -12848,12 +12543,10 @@ async def _wait_for_fresh_free(models, timeout_s: float = 45.0, poll_s: float = 
     # journalier épuisé : attendre 45 s une rotation qui échoue ne rend pas de
     # quota et bloque le client. On rend False tout de suite ; la prochaine
     # requête profitera d'une IP fraîche si une rotation aboutit entre-temps.
-    try:
-        if pool is not None and hasattr(pool, "all_usable_buckets_exhausted"):
+    with contextlib.suppress(Exception):
+        if pool is not None and hasattr(pool, "all_usable_buckets_exhausted"):  # noqa: SIM102
             if models and all(pool.all_usable_buckets_exhausted(m) for m in models):
                 return False
-    except Exception:
-        pass
     # Nudge ciblé : seules les stations mortes pour cette chaîne (les
     # saines gardent leur bonne IP — une rotation leur ferait perdre un
     # bucket vivant + coûterait un AUTH NordVPN pour rien).
@@ -12877,21 +12570,17 @@ async def _wait_for_fresh_free(models, timeout_s: float = 45.0, poll_s: float = 
                         if hasattr(pool, "model_ip_bad") and pool.model_ip_bad(m, st):
                             _dead_here = True
                             break
-                    except Exception:
+                    except Exception:  # noqa: S112
                         continue
                 if not _dead_here:
-                    try:
+                    with contextlib.suppress(Exception):
                         if not pool._station_usable(st, exclude_approaching=False):
                             _dead_here = True
-                    except Exception:
-                        pass
             except Exception:
                 _dead_here = False
             if _dead_here:
-                try:
+                with contextlib.suppress(Exception):
                     pool._launch_rotation(st)
-                except Exception:
-                    pass
     try:
         import time as _t
 
@@ -12899,15 +12588,13 @@ async def _wait_for_fresh_free(models, timeout_s: float = 45.0, poll_s: float = 
     except Exception:
         return False
     while True:
-        try:
+        with contextlib.suppress(Exception):
             for m in models or []:
                 try:
                     if not _free_stations_exhausted(m):
                         return True
                 except Exception:
                     return True
-        except Exception:
-            pass
         try:
             remaining = deadline - _t.monotonic()
         except Exception:
@@ -12990,7 +12677,7 @@ def _resolve_free_model(paid_model: str):
     except Exception:
         has_stations = False
     if has_stations:
-        try:
+        with contextlib.suppress(Exception):
             if _free_stations_exhausted(pick):
                 for alt in _free_candidate_chain(paid_model, pick):
                     if alt == pick:
@@ -12999,19 +12686,15 @@ def _resolve_free_model(paid_model: str):
                         if not _free_stations_exhausted(alt):
                             _debug(f"  [free] failover resolve {pick!r} (trial-mort) → {alt!r} pour {paid_model!r}")
                             return alt
-                    except Exception:
+                    except Exception:  # noqa: S112
                         continue
-        except Exception:
-            pass
     return pick
 
 
 def _note_free_429(model: str) -> None:
     """Compteur `free_429_by_model` (PC-5) : le 429 suit le modèle."""
-    try:
+    with contextlib.suppress(Exception):
         _free_429_by_model[model] = int(_free_429_by_model.get(model, 0)) + 1
-    except Exception:
-        pass
 
 
 # ── [ALIGNEMENT 2026-10-20] Incidents « flux amont vide » ────────────────────
@@ -13036,13 +12719,11 @@ def _note_empty_stream(model: str, leg: str = "paid") -> None:
     pool, égress) et risquerait d'inventer une valeur — un compteur faux est
     pire qu'un compteur grossier.
     """
-    try:
+    with contextlib.suppress(Exception):
         key = f"{str(leg or '?')}|{str(model or '?')}"
         if key not in _EMPTY_STREAM_INCIDENTS and len(_EMPTY_STREAM_INCIDENTS) >= _EMPTY_STREAM_MAX_KEYS:
             return  # borne dure : on préfère perdre une clé rare à une fuite
         _EMPTY_STREAM_INCIDENTS[key] = int(_EMPTY_STREAM_INCIDENTS.get(key, 0)) + 1
-    except Exception:
-        pass
 
 
 def empty_stream_stats() -> dict:
@@ -13173,10 +12854,8 @@ def _trial_dead_stations(free_model: str) -> set:
         pool = _free_ip_pool
         stations = list(getattr(pool, "_stations", None) or [])
         if pool is not None and getattr(pool, "socks5_mode", False):
-            try:
+            with contextlib.suppress(Exception):
                 stations += list(pool._socks5_enabled_eps() or [])
-            except Exception:
-                pass
     except Exception:
         return set()
     dead = set()
@@ -13196,7 +12875,7 @@ def _trial_dead_stations(free_model: str) -> set:
                 )
             ):
                 dead.add(st)
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     return dead
 
@@ -13250,40 +12929,32 @@ def _record_station_quality(
         return
     if sid < 1:
         return
-    try:
+    with contextlib.suppress(Exception):
         from free.quality import get_quality_registry
 
         get_quality_registry().observe(sid, str(ip or "unknown"), float(duration_ms), status, latency=latency)
-    except Exception:
-        pass
     try:
         code = int(status or 0)
     except (TypeError, ValueError):
         code = 0
     if model and 200 <= code < 300:
-        try:
+        with contextlib.suppress(Exception):
             pool = _free_ip_pool
             if pool is not None and hasattr(pool, "note_model_ip"):
                 pool.note_model_ip(model, station, code, ip=str(ip or "unknown"))
-        except Exception:
-            pass
-    try:
+    with contextlib.suppress(Exception):
         import shared_state as _ss_q
 
         for sup in getattr(_ss_q, "station_supervisors", None) or []:
             if int(getattr(sup, "station", -1)) != sid:
                 continue
-            try:
+            with contextlib.suppress(Exception):
                 code = int(status) if status is not None else 0
                 if 200 <= code < 500:
                     sup.record_success()
                 elif code >= 500:
                     sup.record_failure()
-            except Exception:
-                pass
             break
-    except Exception:
-        pass
 
 
 def _record_free_completion(
@@ -13308,7 +12979,7 @@ def _record_free_completion(
     if sid < 1:
         return
     host = server_host or getattr(station, "_current_host", None) or getattr(station, "current_host", None)
-    try:
+    with contextlib.suppress(Exception):
         from free.quality import get_quality_registry
 
         get_quality_registry().observe_completion(
@@ -13320,15 +12991,11 @@ def _record_free_completion(
             stop_reason=stop_reason,
             server_host=host,
         )
-    except Exception:
-        pass
     # Rotation anticipée qualité : après la mesure, jamais avant.
-    try:
+    with contextlib.suppress(Exception):
         pool = _free_ip_pool
         if pool is not None and hasattr(pool, "on_quality_completion"):
             pool.on_quality_completion(station, str(ip or "unknown"), success=success)
-    except Exception:
-        pass
 
 
 def _free_egress_candidates(pool=None) -> list:
@@ -13360,7 +13027,7 @@ def _free_egress_candidates(pool=None) -> list:
             try:
                 if pool._station_usable(station, exclude_approaching=False):
                     _add(station)
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
     include_socks = bool(selected & {"warp", "proxies"}) or bool(
         getattr(pool, "socks5_mode", False)
@@ -13385,7 +13052,7 @@ def _free_egress_candidates(pool=None) -> list:
                 if callable(usable) and not usable(endpoint, exclude_approaching=False):
                     continue
                 _add(endpoint)
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
     return out
 
@@ -13420,7 +13087,7 @@ def _free_stations_exhausted(free_model: str) -> bool:
             ):
                 continue
             return False
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     return True
 
@@ -13460,11 +13127,9 @@ def _free_preflight_retry_after(model_id: str, *, min_wait: float = 5.0) -> floa
         return None
     # [2026-11-01] En mode direct, le ledger VPN ne doit pas bloquer le
     # preflight : l'IP résidentielle/mobile a son propre bucket, hors pool.
-    try:
+    with contextlib.suppress(Exception):
         if _free_proxy_mode() == "direct":
             return None
-    except Exception:
-        pass
     pool = _free_ip_pool
     if pool is None or not getattr(pool, "enabled", False):
         return None
@@ -13478,32 +13143,26 @@ def _free_preflight_retry_after(model_id: str, *, min_wait: float = 5.0) -> floa
     # reset du ledger est la vérité (minuit UTC), plus précise que le
     # cooldown modèle-global (garde anti-churn) ou un Retry-After transitoire.
     # On le vérifie AVANT `_mg` et avant le bypass « rotation en vol ».
-    try:
+    with contextlib.suppress(Exception):
         if hasattr(pool, "all_usable_buckets_exhausted") and pool.all_usable_buckets_exhausted(base):
             _br = pool.quota_bucket_reset(base) if hasattr(pool, "quota_bucket_reset") else None
             if _br:
                 return max(float(min_wait), float(_br) - time.time())
-    except Exception:
-        pass
     # Un bucket frais (IP neuve) prime sur le cooldown modèle-global : ce
     # dernier ne doit pas masquer une station déjà servable.
-    try:
+    with contextlib.suppress(Exception):
         if not _free_stations_exhausted(base):
             return None
-    except Exception:
-        pass
     # [fix 2026-11-01] Limite modèle globale : à vérifier AVANT la liste des
     # stations « chaudes » ET avant le bypass « rotation en vol ». Quand tous
     # les egress sont déjà 429 pour ce modèle, `stations` est vide et une
     # rotation ne peut rien changer : l'ancien ordre rendait None, ouvrait le
     # flux SSE puis renvoyait un empty stream au client officiel. On doit
     # renvoyer un vrai 429 lisible.
-    try:
+    with contextlib.suppress(Exception):
         _mg = pool.model_global_remaining(base) if hasattr(pool, "model_global_remaining") else 0.0
         if _mg > 0:
             return max(float(min_wait), _mg)
-    except Exception:
-        pass
     try:
         if getattr(pool, "any_rotation_in_flight", lambda: False)():
             return None
@@ -13527,13 +13186,11 @@ def _free_preflight_retry_after(model_id: str, *, min_wait: float = 5.0) -> floa
     for m in chain:
         for st in stations:
             _ip_block = 0.0
-            try:
+            with contextlib.suppress(Exception):
                 if hasattr(pool, "model_bucket_usable") and not pool.model_bucket_usable(m, st):
                     _br = pool.quota_bucket_reset(m) if hasattr(pool, "quota_bucket_reset") else None
                     waits.append(max(1.0, float(_br) - time.time()) if _br else float(min_wait))
                     continue
-            except Exception:
-                pass
             try:
                 if hasattr(pool, "model_ip_block_remaining"):
                     _ip_block = pool.model_ip_block_remaining(m, st)
@@ -13544,14 +13201,12 @@ def _free_preflight_retry_after(model_id: str, *, min_wait: float = 5.0) -> floa
             # [audit 2026-10-30] A transient cooldown (5xx / "Endpoint is
             # unavailable") is not a quota exhaustion. The old preflight
             # reported a fake 429 "quota exhausted" for it.
-            try:
+            with contextlib.suppress(Exception):
                 _key = _free_cooldown_key(m, st)
                 with _free_cooldown_lock:
                     _scope = _free_cooldown_scope.get(_key, "")
                 if _scope == "transient":
                     return None
-            except Exception:
-                pass
             waits.append(max(_free_cooldown_remaining(m, st), _ip_block))
     if not waits:
         return None
@@ -13566,21 +13221,17 @@ def _free_preflight_response(wait_s: float, *, anthropic: bool):
     reason = _client_429_reason()
     _count_client_429(reason)
     msg = "Free quota exhausted on all VPN stations."
-    try:
+    with contextlib.suppress(Exception):
         if wait_s >= 1:
             msg += f" Retry in {int(wait_s)}s."
-    except Exception:
-        pass
     if anthropic:
         resp = _anthropic_error(429, msg, "rate_limit_error", reason=reason)
     else:
         resp = _openai_error(429, msg, "rate_limit_error", reason=reason)
-    try:
+    with contextlib.suppress(Exception):
         resp.headers["X-Free-Reason"] = reason
         if wait_s >= 1:
             resp.headers["Retry-After"] = str(int(wait_s))
-    except Exception:
-        pass
     return resp
 
 
@@ -13774,11 +13425,9 @@ def _mark_free_stations_429(
                 )
             except TypeError:
                 # Doubles/tests à l'ancienne signature.
-                try:
+                with contextlib.suppress(Exception):
                     pool.note_model_ip(free_model, station, 429)
-                except Exception:
-                    pass
-            except Exception:
+            except Exception:  # noqa: S110
                 pass
         try:
             _mg = pool.model_global_remaining(free_model)
@@ -13792,10 +13441,8 @@ def _mark_free_stations_429(
             for station in stations:
                 if station is None:
                     continue
-                try:
+                with contextlib.suppress(Exception):
                     _set_free_cooldown(free_model, min(max(1.0, _mg), 30.0), station, scope="transient")
-                except Exception:
-                    pass
             return
     seen = set()
     for station in stations:
@@ -13813,11 +13460,9 @@ def _mark_free_stations_429(
                     _cd_secs = max(_cd_secs, _td)
             # Une IP à 0 succès est mauvaise, pas "quota consommé" : on ne
             # l'écarte pas 13 h, on la remplace et on la reteste après TTL.
-            try:
+            with contextlib.suppress(Exception):
                 if pool is not None and hasattr(pool, "model_ip_bad") and pool.model_ip_bad(free_model, station):
                     _cd_secs = min(_cd_secs, 120.0)
-            except Exception:
-                pass
         else:
             _cd_secs = min(_free_429_cooldown_seconds(retry_after), 30.0)
         # [2026-11-06] Le plafond s'applique APRÈS le `max` trial-mort (6 h par
@@ -13874,10 +13519,8 @@ def _free_failover_exhausted(free_model: str, retry_after: str = "", stations=No
     for station in cands:
         if station is None:
             continue
-        try:
+        with contextlib.suppress(Exception):
             _set_free_cooldown(free_model, secs, station)
-        except Exception:
-            pass
     _log(
         f"  FREE {free_model!r} FAILOVER-CASCADE: épuisement compte présumé → cooldown {secs:.0f}s "
         f"sur {len([s for s in cands if s is not None])} station(s)"
@@ -13897,20 +13540,16 @@ def _register_failover_exhausted_cb(free_model_getter=None) -> None:
         return
 
     def _cb(station, free_model=""):
-        try:
+        with contextlib.suppress(Exception):
             model = free_model
             if not model and callable(free_model_getter):
                 model = free_model_getter() or ""
             if not model:
                 return
             _free_failover_exhausted(str(model), "", stations=[station])
-        except Exception:
-            pass
 
-    try:
+    with contextlib.suppress(Exception):
         pool.set_failover_exhausted_cb(_cb)
-    except Exception:
-        pass
 
 
 def _on_free_429_stream(
@@ -13974,18 +13613,14 @@ def _free_usage_ip(station=None) -> str:
         # Renvoyer l'IP d'une station encore connectée fausserait le ledger
         # et le vault d'identités (bucket free différent de l'IP réelle).
         for _cache in (_direct_ip_cache, _direct_country_cache):
-            try:
+            with contextlib.suppress(Exception):
                 _ip = str(_cache.get("ip") or "")
                 if _ip and time.monotonic() - float(_cache.get("ts") or 0.0) < 600:
                     return _ip
-            except Exception:
-                pass
-        try:
+        with contextlib.suppress(Exception):
             _pub = _public_ip_cache
             if _pub.get("ip") and not _pub.get("via_tunnel"):
                 return str(_pub["ip"])
-        except Exception:
-            pass
         return ""
     if vpn is not None and getattr(vpn, "pid", None):
         # [Axe 3.1] Static SOCKS5 proxy: no docker IP to report — its
@@ -14034,14 +13669,12 @@ def _free_retry_delay_seconds(attempt: int) -> float:
     même-corps/même-délai sont corrélables entre egress. Bornes inchangées
     ([0, 2.0] : aucun surcoût de latence structurel).
     """
-    try:
+    with contextlib.suppress(Exception):
         if under_test():
             return 0.0
-    except Exception:
-        pass
     try:
         base = max(0.0, min(2.0, 0.5 * max(1, int(attempt))))
-        return max(0.0, min(2.0, base * random.uniform(0.7, 1.3)))
+        return max(0.0, min(2.0, base * random.uniform(0.7, 1.3)))  # noqa: S311
     except Exception:
         return 0.5
 
@@ -14094,7 +13727,7 @@ async def _free_responses_body_object(resp) -> dict:
         if callable(aiter):
             try:
                 async for ligne in aiter():
-                    lignes.append(ligne)
+                    lignes.append(ligne)  # noqa: PERF401
             except Exception as err:  # noqa: BLE001
                 _debug(f"  [free] collecte du flux SSE impossible: {err}")
         if lignes:
@@ -14109,13 +13742,11 @@ def _mark_requested_model(model_id: str) -> None:
     ``ROUTES`` ; les appels suivants (modèle routé, cible free) ne doivent pas
     écraser ce que le client a réellement demandé.
     """
-    try:
+    with contextlib.suppress(Exception):
         if _current_requested_model.get() is None:
             _current_requested_model.set(str(model_id))
         if _current_requested_tier.get() is None:
             _current_requested_tier.set(_model_tier_for(str(model_id)).get("tier"))
-    except Exception:
-        pass
 
 
 def _mark_actual_free(free_model: str, *, response=None, transport_response=None) -> None:
@@ -14129,13 +13760,11 @@ def _mark_actual_free(free_model: str, *, response=None, transport_response=None
                     _station_evidence.record(station, tunnel, free_model)
             except (TypeError, ValueError):
                 pass
-    try:
+    with contextlib.suppress(Exception):
         _current_actual_tier.set("free")
         _current_actual_model.set(str(free_model or ""))
         if _current_requested_tier.get() == "paid":
             _current_fallback.set("paid_to_free")
-    except Exception:
-        pass
 
 
 def _mark_stream_start(model_id: str) -> None:
@@ -14154,11 +13783,9 @@ def _mark_stream_start(model_id: str) -> None:
     if free_model:
         _mark_actual_free(free_model)
         return
-    try:
+    with contextlib.suppress(Exception):
         _current_actual_tier.set("paid")
         _current_actual_model.set(str(model_id))
-    except Exception:
-        pass
 
 
 def _mark_actual_stream(use_free: bool, body, resp) -> None:
@@ -14168,7 +13795,7 @@ def _mark_actual_stream(use_free: bool, body, resp) -> None:
     retomber sur le payant, qui posera son propre tier. On ne marque donc que
     les réponses 200.
     """
-    try:
+    with contextlib.suppress(Exception):
         if int(getattr(resp, "status_code", 0) or 0) != 200:
             return
         actual = str((body or {}).get("model") or "") or None
@@ -14181,8 +13808,6 @@ def _mark_actual_stream(use_free: bool, body, resp) -> None:
             _current_actual_tier.set("paid")
             if _current_free_attempted.get():
                 _current_fallback.set("free_to_paid")
-    except Exception:
-        pass
 
 
 def _official_cli_fast_path_applies(
@@ -14238,7 +13863,7 @@ async def _official_cli_free_attempt(body, free_model):
             # Right after a restart the health probes are still pending and
             # station_usable is false even though a real 200 is recorded for
             # this exact IP/model. Trust the ledger proof.
-            try:
+            with contextlib.suppress(Exception):
                 ledger = pool._get_ledger()
                 for item in stations:
                     ip = str(getattr(item, "current_ip", "") or "")
@@ -14247,8 +13872,6 @@ async def _official_cli_free_attempt(body, free_model):
                     ok, _why = ledger.usable(ip, free_model)
                     if ok:
                         usable.append(item)
-            except Exception:
-                pass
         if usable:
             station = usable[0]
     if station is None:
@@ -14474,18 +14097,16 @@ def _check_datapolicy_guard(resp, account_alias: str = "") -> str | None:
 
 def _fallback_ctx_trim() -> None:
     """Borne la taille des registres C1/O2 (plus vieilles entrées d'abord)."""
-    try:
+    with contextlib.suppress(Exception):
         while len(_FALLBACK_CTX) > _FALLBACK_CTX_MAX:
             _FALLBACK_CTX.pop(next(iter(_FALLBACK_CTX)), None)
         while len(_FALLBACK_CTX_LAST) > _FALLBACK_CTX_MAX:
             _FALLBACK_CTX_LAST.pop(next(iter(_FALLBACK_CTX_LAST)), None)
-    except Exception:
-        pass
 
 
 def _fallback_ctx_push(req_id, free_model, free_status) -> None:
     """Enregistre la jambe free au moment du swap free→paid (C1)."""
-    try:
+    with contextlib.suppress(Exception):
         if not req_id:
             return
         _FALLBACK_CTX[str(req_id)] = {
@@ -14493,8 +14114,6 @@ def _fallback_ctx_push(req_id, free_model, free_status) -> None:
             "free_status": int(free_status) if free_status is not None else "?",
         }
         _fallback_ctx_trim()
-    except Exception:
-        pass
 
 
 def _fallback_ctx_pop(req_id):
@@ -14705,15 +14324,13 @@ def _log_fallback(req_id, leg, free_model, free_status, paid_model, account_alia
     Le tag [fallback] commun rend le fallback requêtable en un grep.
     [O3] + incrément du compteur proxy_fallback_total par cause.
     """
-    try:
+    with contextlib.suppress(Exception):
         _alias = f" account={account_alias}" if account_alias else ""
         _debug(
             f"  [fallback] req_id={req_id} leg={leg} free {free_model!r} "
             f"free_status={free_status} → paid {paid_model!r}{_alias}"
         )
         _bump_fallback_counter("free_to_paid", _fallback_cause(free_status))
-    except Exception:
-        pass
 
 
 def _status_word(code) -> str:
@@ -14775,14 +14392,12 @@ async def _do_request_with_retry(endpoint, body, headers, protocol, retry_on_429
     """
     # [Tier headers] La jambe payante est celle qui part ici ; si une tentative
     # free a échoué juste avant, le client voit le repli free→paid.
-    try:
+    with contextlib.suppress(Exception):
         _current_actual_tier.set("paid")
         if isinstance(body, dict):
             _current_actual_model.set(str(body.get("model") or "") or None)
         if _current_free_attempted.get():
             _current_fallback.set("free_to_paid")
-    except Exception:
-        pass
     # ── Orphan guard (defense in depth) ──
     # Garde chaînage : vers /responses avec previous_response_id/conversation,
     # l'appariement vit côté serveur — aucun filtrage (pas d'amputation).
@@ -14887,10 +14502,8 @@ async def _do_request_with_retry(endpoint, body, headers, protocol, retry_on_429
             continue
         finally:
             if _ttfb_fc is not None:
-                try:
+                with contextlib.suppress(Exception):
                     await _ttfb_fc.aclose()
-                except Exception:
-                    pass
 
         elapsed_ms = (time.monotonic() - t0) * 1000
         _debug(
@@ -14920,18 +14533,14 @@ async def _do_request_with_retry(endpoint, body, headers, protocol, retry_on_429
         # si toutes les clés sont surchargées).
         if retry_on_429 and resp.status_code == 529 and len(API_KEYS) > 1:
             failed_key = _key_from_headers(headers, protocol)
-            try:
+            with contextlib.suppress(Exception):
                 _key_pauser.pause_key(failed_key, 60, "529 Overloaded (temporary)")
-            except Exception:
-                pass
             alt = _find_alternative_key(failed_key)
             if alt:
                 _debug(f"  ⟳ 529 failover: {failed_key[:8]}… → alias={alt.get('alias', '?')}")
                 _log("  529 overloaded on key, retrying with alternative key")
-                try:
+                with contextlib.suppress(Exception):
                     _bump_failover_counter("paid", "overloaded_529", "alt_key")
-                except Exception:
-                    pass
                 headers = _get_auth_headers(protocol, entry=alt)
                 continue
 
@@ -15416,14 +15025,9 @@ async def _safe_aread(resp, timeout: float = 4.0) -> bytes:
         _b = await asyncio.wait_for(resp.aread(), timeout=timeout)
     except Exception:
         _b = b""
-    if isinstance(_b, (bytes, bytearray)):
-        _data = bytes(_b)
-    else:
-        _data = str(_b or "").encode("utf-8", "replace")
-    try:
+    _data = bytes(_b) if isinstance(_b, (bytes, bytearray)) else str(_b or "").encode("utf-8", "replace")
+    with contextlib.suppress(Exception):
         resp._oc_read_body = _data
-    except Exception:
-        pass
     return _data
 
 
@@ -15462,7 +15066,7 @@ def _persist_free_400_wire(req_id, free_model, tag, wire_body, status=400) -> st
         _keys: list = []
         _types: dict = {}
         _sizes: dict = {}  # int (compteurs) et str (extraits ≤80c) — debug only
-        try:
+        with contextlib.suppress(Exception):
             if isinstance(wire_body, dict):
                 _keys = sorted(wire_body.keys())
                 _inp = wire_body.get("input")
@@ -15471,7 +15075,7 @@ def _persist_free_400_wire(req_id, free_model, tag, wire_body, status=400) -> st
 
                     _types = dict(_Ct(it.get("type", "?") if isinstance(it, dict) else "?" for it in _inp))
                     _sizes["n_input"] = len(_inp)
-                    try:
+                    with contextlib.suppress(Exception):
                         _sizes["reasoning_items"] = sum(
                             1 for it in _inp if isinstance(it, dict) and it.get("type") == "reasoning"
                         )
@@ -15481,8 +15085,6 @@ def _persist_free_400_wire(req_id, free_model, tag, wire_body, status=400) -> st
                         _sizes["fn_output"] = sum(
                             1 for it in _inp if isinstance(it, dict) and it.get("type") == "function_call_output"
                         )
-                    except Exception:
-                        pass
                 _tools = wire_body.get("tools")
                 if isinstance(_tools, list):
                     _sizes["n_tools"] = len(_tools)
@@ -15496,19 +15098,15 @@ def _persist_free_400_wire(req_id, free_model, tag, wire_body, status=400) -> st
                     "stream_options",
                 ):
                     if _k in wire_body:
-                        try:
+                        with contextlib.suppress(Exception):
                             _sizes[_k] = str(wire_body.get(_k))[:80]
-                        except Exception:
-                            pass
-        except Exception:
-            pass
         _debug(
             f"  [free-400-wire] req_id={req_id} leg=free {free_model!r} "
             f"status={status} ({tag}) sha={_sha} wire_bytes={len(_raw)} "
             f"keys={_keys} input_types={_types} sizes={_sizes}"
         )
         if _raw:
-            try:
+            with contextlib.suppress(Exception):
                 _fn = os.path.join(LOG_DIR, f"free400_{str(req_id).replace('/', '_')}.json")
                 # C1 : le dump disque ne persiste pas les ses_/msg_ en clair
                 # (le sha reste calculé sur le wire brut pour corrélation).
@@ -15518,8 +15116,6 @@ def _persist_free_400_wire(req_id, free_model, tag, wire_body, status=400) -> st
                     _scrubbed = _raw
                 with open(_fn, "wb") as _fh:
                     _fh.write(_scrubbed)
-            except Exception:
-                pass
         return _sha
     except Exception:
         return ""
@@ -15553,7 +15149,7 @@ async def _free_stream_refuse_bytes(
     except Exception:
         _cap = ""
     _debug(f"  [free-400-stream] req_id={req_id} leg=free {free_model!r} status={_status} body={_cap[:512]!r}")
-    try:
+    with contextlib.suppress(Exception):
         import logging as _logging
 
         _logging.getLogger("vpn_gate").warning(
@@ -15562,8 +15158,6 @@ async def _free_stream_refuse_bytes(
             free_model,
             _cap[:512],
         )
-    except Exception:
-        pass
     _retry_after = (resp.headers.get("retry-after", "") or "").strip()
     # [fix faux-429 stream] Miroir de free_refusal_response (non-stream) : on ne
     # brandit « quota épuisé » que pour un VRAI quota (motif dans le corps).
@@ -15618,10 +15212,8 @@ async def _free_stream_refuse_bytes(
     # [V8.1] Le client verra 200 (le flux SSE est déjà ouvert) ; la métrique doit
     # voir le vrai statut amont. Sans ça, `/api/free-health` déclarait
     # `jev-1.13-free` servi alors que l'amont le refusait à chaque appel.
-    try:
+    with contextlib.suppress(Exception):
         _current_free_refusal.set((free_model, int(_status)))
-    except Exception:
-        pass
     return await _stream_error_response(
         req_id,
         free_model,
@@ -15667,12 +15259,10 @@ async def _free_429_stream_decision(free_model, resp, _attempt, forced_pool, tra
         # [fix quota-vs-breaker] Marque la tentative comme quota 429 : le
         # prochain _open_free_stream(fresh_station=True) transmettra
         # rate_limited=True au pool (pas de faux signal timeout corrélé).
-        try:
+        with contextlib.suppress(Exception):
             _att = dict(_current_free_attempt.get() or {})
             _att["rate_limited"] = True
             _current_free_attempt.set(_att)
-        except Exception:
-            pass
         _log_free_model_usage(
             track_model,
             free_model,
@@ -16003,11 +15593,9 @@ def _note_sse_abort(exc: BaseException) -> None:
     portaient aucune trace. Ce rappel est branché sur tous les points d'appel de
     la pompe (``on_error=``).
     """
-    try:
+    with contextlib.suppress(Exception):
         _log(f"  upstream stream aborted: {type(exc).__name__}: {exc}")
         _debug(f"  [sse] upstream read error → {type(exc).__name__}: {exc}")
-    except Exception:
-        pass
 
 
 # Erreurs protocolaires émises par la pompe quand le flux amont meurt en cours de
@@ -16047,11 +15635,9 @@ def _stream_error_detail(status, payload, *, is_compaction: bool = False) -> tup
             markers = get_server_compaction("overflow_markers", None)
         except Exception:
             markers = None
-        try:
+        with contextlib.suppress(Exception):
             if _is_overflow(status, text, markers):
                 return (text.strip()[:1000] or f"HTTP {status}", "invalid_request_error")
-        except Exception:
-            pass
     return (f"HTTP {status}", "api_error")
 
 
@@ -16186,13 +15772,11 @@ def _extract_tool_names(body: dict) -> list:
 
 def _install_client_tool_schemas(body) -> None:
     """Pose les schémas client (noms + clé de chemin) pour le middleware SSE."""
-    try:
+    with contextlib.suppress(Exception):
         from streaming.tool_paths import set_client_tool_schemas
 
         tools = body.get("tools") if isinstance(body, dict) else None
         set_client_tool_schemas(tools if isinstance(tools, list) else [])
-    except Exception:
-        pass
 
 
 # ── Web Search / Web Fetch Handler (v3.3) ───────────────────────────────
@@ -16227,9 +15811,7 @@ def _is_tool_choice_auto(body: dict) -> bool:
         return True
     if tc == "auto" or tc == "any":
         return True
-    if isinstance(tc, dict) and tc.get("type") in ("auto", "any"):
-        return True
-    return False
+    return bool(isinstance(tc, dict) and tc.get("type") in ("auto", "any"))
 
 
 
@@ -16351,13 +15933,13 @@ def _is_web_tool_native(model_id: str) -> bool:
     if model_id in _ALLOW:
         return True
     # capabilities live
-    try:
+    with contextlib.suppress(Exception):
         cfg = get_model_config(model_id)
         caps = cfg.get("capabilities") if isinstance(cfg, dict) else None
         if isinstance(caps, dict) and caps.get("web-search"):
             return True
         # also check dashboard/quota capabilities if available
-        try:
+        with contextlib.suppress(Exception):
             from dashboard.quota import get_model_capabilities_for_all
 
             # [fix mypy 26/08 - vrai bug] l'appel sans argument levait
@@ -16368,10 +15950,6 @@ def _is_web_tool_native(model_id: str) -> bool:
                 mc: Any = all_caps.get(model_id, {})
                 if isinstance(mc, dict) and mc.get("web-search"):
                     return True
-        except Exception:
-            pass
-    except Exception:
-        pass
     return False
 
 
@@ -16497,13 +16075,11 @@ def _extract_fetch_url(body: dict) -> str:
             for tc in msg.get("tool_calls", []):
                 fn = tc.get("function", {})
                 if _normalize_tool_name(fn) == "web_fetch":
-                    try:
+                    with contextlib.suppress(Exception):
                         args = json.loads(fn.get("arguments", "{}"))
                         url = args.get("url", "")
                         if isinstance(url, str) and url.strip().startswith("http"):
                             return url.strip()
-                    except Exception:
-                        pass
     # fallback: last user message http
     for msg in reversed(body.get("messages", []) or []):
         if msg.get("role") == "user":
@@ -16849,7 +16425,7 @@ def _responses_output_has_visible_content(obj: dict) -> bool:
         itype = item.get("type")
         if itype == "message":
             for part in item.get("content") or []:
-                if isinstance(part, dict) and part.get("type") in ("output_text", "text"):
+                if isinstance(part, dict) and part.get("type") in ("output_text", "text"):  # noqa: SIM102
                     if part.get("text"):
                         return True
             if isinstance(item.get("text"), str) and item["text"]:
@@ -17123,14 +16699,12 @@ def _clamp_native_output_limit(body: dict, model_id: str) -> dict:
     on NATIVE passthrough bodies (Chat->Chat, Anthropic->Anthropic). The
     conversion paths already called _set_output_token_limit; a native client
     could send max_tokens=500000 and bypass both limits."""
-    try:
+    with contextlib.suppress(Exception):
         from config.limits import clamp_output_token_limit as _clamp
 
         for _key in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
             if _key in body:
                 body[_key] = _clamp(body[_key], model_id)
-    except Exception:
-        pass
     return body
 
 
@@ -17266,7 +16840,7 @@ async def _canary_probe_once(probe: str, path: str, model: str, timeout_s: float
     ok, detail, status_code = False, "", None
     chunks: list[str] = []
     try:
-        async with httpx.AsyncClient(timeout=timeout_s) as client:
+        async with httpx.AsyncClient(timeout=timeout_s) as client:  # noqa: SIM117
             async with client.stream("POST", f"http://127.0.0.1:{PORT}{path}", json=payload) as resp:
                 status_code = resp.status_code
                 async for chunk in resp.aiter_text():
@@ -17284,12 +16858,10 @@ async def _canary_probe_once(probe: str, path: str, model: str, timeout_s: float
     except Exception as exc:  # noqa: BLE001 — une sonde ne casse jamais le proxy
         ok, detail = False, f"{type(exc).__name__}: {str(exc)[:120]}"
     latency_ms = (time.monotonic() - started) * 1000.0
-    try:
+    with contextlib.suppress(Exception):
         from observability import canary as _canary_mod
 
         _canary_mod.record(probe, ok, latency_ms=latency_ms, detail=detail)
-    except Exception:
-        pass
     return {"ok": ok, "ms": round(latency_ms, 1), "detail": detail, "status": status_code}
 
 
@@ -17303,7 +16875,7 @@ async def _canary_cycle(model_override: str = "") -> dict:
     # tempête AUTH ça aggrave le throttling NordVPN. Verdict degraded SANS
     # trafic (la récupération reste détectée : dès qu'un cooldown expire, la
     # prochaine sonde repasse par le réseau).
-    try:
+    with contextlib.suppress(Exception):
         _cf = _resolve_free_model(model) or model
         _chain = _free_candidate_chain(model, _cf)
         _pool_ok = bool(
@@ -17328,8 +16900,6 @@ async def _canary_cycle(model_override: str = "") -> dict:
                 }
             _debug(f"  [canary] cycle skipped (trial-dead) {model!r}")
             return {"model": model, "probes": out}
-    except Exception:
-        pass
     out = {}
     for probe, path in (
         ("free.messages", "/v1/messages"),
@@ -17472,7 +17042,7 @@ def _free_post_rotation_probe(endpoint) -> bool:
             # Alimente le ledger avec le résultat réel : une IP fraîche
             # mais déjà épuisée pour ce modèle ne doit pas être comptée
             # « with_quota » jusqu'à la première requête client.
-            try:
+            with contextlib.suppress(Exception):
                 if _free_ip_pool is not None and _last_model:
                     if status == 429:
                         # [2026-12-13 — contrat provider] Aucun Retry-After
@@ -17500,8 +17070,6 @@ def _free_post_rotation_probe(endpoint) -> bool:
                         )
                     elif 200 <= status < 300:
                         _free_ip_pool.note_model_ip(_last_model, endpoint, 200)
-            except Exception:
-                pass
             if status == 429 and _last_model:
                 # Quota réel du modèle sur ce bloc : inutile d'insister sur
                 # la même IP, la rotation doit essayer un autre /64.
@@ -17527,13 +17095,11 @@ def _free_post_rotation_probe(endpoint) -> bool:
             f"  [post-rotation-probe] {label}: échec après {max_attempts} essai(s) "
             f"(status={getattr(evidence, 'status', '?')})"
         )
-        try:
+        with contextlib.suppress(Exception):
             if _free_ip_pool is not None:
                 per = _free_ip_pool._per_station(endpoint)
                 per["bad_until"] = time.monotonic() + 120.0
                 per["bad_cause"] = "post_rotation_probe"
-        except Exception:
-            pass
         return False
     except Exception as exc:
         _log(f"  [post-rotation-probe] erreur: {type(exc).__name__}: {exc}")
@@ -17565,10 +17131,8 @@ def _trial_dead_managed_labels() -> set[str]:
             ip = key.split("|", 1)[1].strip()
             if not ip or ip.startswith("socks5:"):
                 continue
-            try:
+            with contextlib.suppress(Exception):
                 ip = server_ip_key(ip)
-            except Exception:
-                pass
             wanted.add(ip)
         if not wanted:
             return labels
@@ -17641,18 +17205,14 @@ async def _free_prewarm_once() -> bool:
         r = await slot.sess.get(url, timeout=(5, 15))
         close = getattr(r, "aclose", None)
         if close is not None:
-            try:
+            with contextlib.suppress(Exception):
                 await close()
-            except Exception:
-                pass
         return True
     except Exception:
         return False
     finally:
-        try:
+        with contextlib.suppress(Exception):
             await p.checkin(slot)
-        except Exception:
-            pass
 
 
 async def _station_quality_probe_loop() -> None:
@@ -17718,7 +17278,7 @@ def _reconcile_free_ledger_once(db_path: str) -> int:
                     "WHERE ip=? ORDER BY tested_at DESC LIMIT 1",
                     (ip,),
                 ).fetchone()
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
             if not row or int(row[0] or 0) != 200:
                 continue
@@ -17734,7 +17294,7 @@ def _reconcile_free_ledger_once(db_path: str) -> int:
             try:
                 ledger.note_result(ip, None, 200)
                 cleared += 1
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
     finally:
         conn.close()
@@ -17811,11 +17371,9 @@ async def _station_egress_probe_loop() -> None:
                     continue
                 ok = bool(res.get("ok"))
                 cause = None if ok else f"probe-{res.get('error') or '?'}"
-                try:
+                with contextlib.suppress(Exception):
                     if pool is not None and hasattr(pool, "note_station_probe"):
                         pool.note_station_probe(mgr, ok, cause=cause)
-                except Exception:
-                    pass
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -17904,7 +17462,7 @@ def _health_status_reasons(
     if not upstream_ok:
         raisons.append("upstream unreachable")
     for endpoint in open_breakers or ():
-        raisons.append(f"circuit open: {endpoint}")
+        raisons.append(f"circuit open: {endpoint}")  # noqa: PERF401
     for cle, info in (pauses or {}).items():
         info = info if isinstance(info, dict) else {}
         motif = info.get("reason") or "?"
@@ -17942,10 +17500,8 @@ async def health(detail: str = "lite"):
             return False, str(e)
         finally:
             if _ro is not None:
-                try:
+                with contextlib.suppress(Exception):
                     _ro.close()
-                except Exception:
-                    pass
 
     db_ok, db_error = await asyncio.to_thread(_health_probe)
     if not db_ok:
@@ -18070,7 +17626,7 @@ async def health(detail: str = "lite"):
                             "interval_s": _w.get("interval"),
                         }
                     )
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
             payload["watchdog"] = _wd_rows
         except Exception:
@@ -18089,7 +17645,7 @@ async def health(detail: str = "lite"):
         # déjà mais n'était rendu qu'en Prometheus sur une liste fermée de séries :
         # les clés `leg_ms:*` n'y apparaissaient pas. Ici on les expose telles
         # quelles, avec n / p50 / p95, pour répondre à « quel modèle est lent ».
-        try:
+        with contextlib.suppress(Exception):
             _leg_series = {
                 _k: {"n": int(_v[0]), "p50_ms": round(float(_v[1]), 1), "p95_ms": round(float(_v[2]), 1)}
                 for _k, _v in (_latency_snapshot() or {}).items()
@@ -18101,7 +17657,7 @@ async def health(detail: str = "lite"):
                 # percentiles pour savoir si « c'est lent ». La cible du plan est
                 # p50 < 4 s et p95 < 12 s ; une série jeune reste `unknown`
                 # (moins de 5 mesures ne fait pas une médiane).
-                try:
+                with contextlib.suppress(Exception):
                     from observability.slo import evaluate as _slo_evaluate
 
                     # [2026-10-25] Cibles pilotées par la config : la série
@@ -18114,14 +17670,10 @@ async def health(detail: str = "lite"):
                     _slo_targets = yaml_get("observability", "slo_targets", None)
                     _slo_by_model = yaml_get("observability", "slo_targets_by_model", None)
                     payload["slo"] = _slo_evaluate(_leg_series, targets=_slo_targets, targets_by_model=_slo_by_model)
-                except Exception:
-                    pass
-        except Exception:
-            pass
         # [V8.2] Canary : « la jambe répond-elle vraiment ? ». Verdict par sonde,
         # avec `failing` après trois échecs consécutifs. Un canary qui ne lit que
         # le statut aurait déclaré `jev-1.13-free` sain pendant toute la panne.
-        try:
+        with contextlib.suppress(Exception):
             from observability import canary as _canary_mod
 
             _canary_state = _canary_mod.snapshot()
@@ -18135,8 +17687,6 @@ async def health(detail: str = "lite"):
                 )
                 payload["status"] = status
                 payload["status_reasons"] = raisons
-        except Exception:
-            pass
     return payload
 
 
@@ -18168,7 +17718,7 @@ async def circuit_breakers_reset(request: Request):
         return {"reset": target, "status": cb.get_status()}
     # Reset all
     count = 0
-    for _endpoint, cb in _circuit_breakers.items():
+    for cb in _circuit_breakers.values():
         cb.record_success()
         count += 1
     _log(f"  CIRCUIT BREAKERS RESET: all ({count} endpoints)")
@@ -18300,14 +17850,12 @@ async def api_drift():
         # On n'annote qu'avec des succès — `jev-1.13-free` a été « observé »
         # pendant des heures en échouant à chaque fois, ce qui n'est pas une
         # preuve de service.
-        try:
+        with contextlib.suppress(Exception):
             from observability.drift import annotate as _drift_annotate
             from observability.metrics import leg_ok_models as _leg_ok_models
 
             _observed = _leg_ok_models()
             sections = [_drift_annotate(section, _observed) for section in sections]
-        except Exception:
-            pass
         payload = _drift_summarise(sections)
         payload["snapshot_at"] = generated_at
         return payload
@@ -18348,7 +17896,7 @@ async def api_free_egress_diag():
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
     # [feature 007] Expose l'état park/reset du dernier scan de rotation.
-    try:
+    with contextlib.suppress(Exception):
         _scan = {
             str(item.get("label") or ""): item
             for item in (pool.rotation_scan() if hasattr(pool, "rotation_scan") else [])
@@ -18357,8 +17905,6 @@ async def api_free_egress_diag():
             item = _scan.get(str(row.get("label") or ""), {})
             for key in ("parked", "reset_at", "next_probe_at"):
                 row[key] = item.get(key)
-    except Exception:
-        pass
     try:
         dead = sorted(str(getattr(st, "label", getattr(st, "_station", "?"))) for st in _trial_dead_stations(model))
     except Exception:
@@ -18447,23 +17993,19 @@ async def api_free_egress_diag():
 async def api_reset_free_cooldowns():
     """Reset opérationnel des cooldowns (model, IP) et bad-marks socks5."""
     cleared = 0
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with _free_cooldown_lock:
             cleared = len(_free_model_cooldowns)
             _free_model_cooldowns.clear()
             _free_cooldown_scope.clear()
-    except Exception:
-        pass
     pool = _free_ip_pool
     if pool is not None:
-        try:
+        with contextlib.suppress(Exception):
             for endpoint in pool._socks5_enabled_eps():
                 per = pool._per_station(endpoint)
                 per["bad_until"] = 0.0
                 per["bad_cause"] = ""
                 per["consec_429"] = 0
-        except Exception:
-            pass
     _log(f"  [free] cooldowns reset ({cleared} clés)")
     return {"ok": True, "cleared": cleared}
 
@@ -18640,7 +18182,7 @@ async def _probe_unproven_managed_endpoints(
             continue
         try:
             ok, why = ledger.usable(raw, model)
-        except Exception:
+        except Exception:  # noqa: S112
             continue
         if ok or why != "unproven":
             continue
@@ -18678,7 +18220,7 @@ async def _probe_unproven_managed_endpoints(
             continue
         status = _idle_probe_outcome_status(outcome)
         if status:
-            try:
+            with contextlib.suppress(Exception):
                 kwargs = {
                     "ip": egress or None,
                     "body": getattr(outcome, "body", None) or None,
@@ -18698,8 +18240,6 @@ async def _probe_unproven_managed_endpoints(
                         _ra_idle = None
                     kwargs["retry_after"] = _ra_idle if (_ra_idle or 0) > 0 else None
                 pool.note_model_ip(model, ep, status, **kwargs)
-            except Exception:
-                pass
         results.append(
             {
                 "label": label,
@@ -18913,14 +18453,12 @@ def _connection_probe_models(pool) -> list[str]:
     from free.egress_probes import DEFAULT_PROBE_MODEL
 
     candidates: list[str] = []
-    try:
+    with contextlib.suppress(Exception):
         getter = getattr(pool, "_station_status_model", None)
         if callable(getter):
             picked = getter()
             if picked:
                 candidates.append(str(picked).strip().lower())
-    except Exception:
-        pass
     candidates.append(DEFAULT_PROBE_MODEL)
     out: list[str] = []
     for mid in candidates:
@@ -18976,7 +18514,7 @@ async def _prove_connected_stations_once(
                 or (mgr.get_status() or {}).get("vpn_status")
                 or ""
             ).strip().lower()
-        except Exception:
+        except Exception:  # noqa: S112
             continue
         if station <= 0 or status not in ("connected", "degraded"):
             continue
@@ -19036,10 +18574,8 @@ async def _prove_connected_stations_once(
                 continue
             proof = _idle_probe_outcome_status(outcome)
             if proof == 200:
-                try:
+                with contextlib.suppress(Exception):
                     _se.record(mgr, identity, mid)
-                except Exception:
-                    pass
             elif proof == 0:
                 # Échec local (timeout, profil non vérifié, trame d'erreur) :
                 # ce n'est pas un verdict amont. On espace le prochain essai
@@ -19091,7 +18627,7 @@ async def _prove_connected_stations_once(
                                 f"sur {identity.ip} (modèle {mid})"
                             ),
                         )
-            try:
+            with contextlib.suppress(Exception):
                 if pool is not None and proof:
                     kwargs = {
                         "ip": identity.ip,
@@ -19127,12 +18663,8 @@ async def _prove_connected_stations_once(
                         # reste exclue « probing » juste après sa preuve.
                         _msok = getattr(pool, "mark_station_ok", None)
                         if callable(_msok):
-                            try:
+                            with contextlib.suppress(Exception):
                                 _msok(mgr, cause="reprobe-200", model=mid, ip=identity.ip)
-                            except Exception:
-                                pass
-            except Exception:
-                pass
             probed.append(
                 {
                     "station": station,
@@ -19217,7 +18749,7 @@ def _free_quota_states(limit: int = 200) -> list:
                         "retry_at": _eta.isoformat(timespec="seconds") + "Z",
                     }
                 )
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         out.sort(key=lambda e: float(str(e.get("retry_in_s") or 0)))
         return out[: max(1, int(limit))]
@@ -19404,7 +18936,7 @@ async def free_chain_status():
         try:
             with open(os.path.join(logs, name), encoding="utf-8") as handle:
                 total = max(total, len(json.load(handle) or []))
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     next_candidate = None
     sweep: dict = {}
@@ -19721,7 +19253,7 @@ async def free_quota_mark(request: Request):
             # The scanner just proved a real 200 through this tunnel. Do NOT
             # call health_check() here: it can mark/disconnect a tunnel that is
             # actually up, and the scan already has the authoritative answer.
-            try:
+            with contextlib.suppress(Exception):
                 mgr._current_ip = ip
                 mgr._status = "connected"
                 mgr._egress_state = "tunnel_up_full"
@@ -19744,7 +19276,7 @@ async def free_quota_mark(request: Request):
                 if transport in ("wireguard", "openvpn-udp", "openvpn-tcp"):
                     # The chain owns the real bind; keep the manager's status
                     # in sync so dashboard/transport_effective do not lie.
-                    try:
+                    with contextlib.suppress(Exception):
                         if transport.startswith("openvpn"):
                             mgr._stack_effective = "openvpn"
                             proto = transport.split("-", 1)[1]
@@ -19756,21 +19288,13 @@ async def free_quota_mark(request: Request):
                         else:
                             mgr._stack_effective = "wireguard"
                         mgr._transport_effective = transport
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 pool.mark_station_ok(mgr, cause="scan-200", model=model, ip=ip)
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 station_usable = bool(pool.station_usable(mgr, model=model))
                 model_usable = (
                     bool(pool.model_usable(model, mgr)) if model else station_usable
                 )
-            except Exception:
-                pass
     return {
         "ok": True,
         "ip": ip,
@@ -19850,7 +19374,7 @@ async def free_discovery_refresh(request: Request):
             )
         added = await asyncio.to_thread(_cfg_settings._ensure_free_models_sync)
         _rl[ip] = time.monotonic()
-        try:
+        with contextlib.suppress(Exception):
             from dashboard.events import get_event_manager
 
             get_event_manager().publish(
@@ -19860,8 +19384,6 @@ async def free_discovery_refresh(request: Request):
                     "source": _cfg_settings._FREE_DISCOVERY_STATE.get("source", "none"),
                 },
             )
-        except Exception:
-            pass
     return {
         "refreshed": True,
         "added": int(added or 0),
@@ -19994,13 +19516,11 @@ def _model_capabilities(model_id: str, cfg: dict, entry: dict | None) -> dict:
 def _release_epoch(meta: dict, fallback: int) -> int:
     raw = meta.get("release_date") if isinstance(meta, dict) else None
     if isinstance(raw, str) and raw.strip():
-        try:
+        with contextlib.suppress(Exception):
             dt = datetime.datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=datetime.UTC)
             return int(dt.timestamp())
-        except Exception:
-            pass
     return fallback
 
 
@@ -20405,7 +19925,7 @@ class ServerManager:
         import socket as _socket
 
         h = str(host or "").strip()
-        if h not in ("0.0.0.0", "::", ""):
+        if h not in ("0.0.0.0", "::", ""):  # noqa: S104
             return None
         try:
             sock = _socket.socket(_socket.AF_INET6, _socket.SOCK_STREAM)
@@ -20413,18 +19933,14 @@ class ServerManager:
             return None
         try:
             sock.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
-            try:
+            with contextlib.suppress(AttributeError, OSError):
                 sock.setsockopt(_socket.IPPROTO_IPV6, _socket.IPV6_V6ONLY, 0)
-            except (AttributeError, OSError):
-                pass
             sock.bind(("::", int(port), 0, 0))
             sock.listen(128)
             return sock
         except OSError:
-            try:
+            with contextlib.suppress(Exception):
                 sock.close()
-            except Exception:
-                pass
             return None
 
     def __init__(self, app, host, port):
@@ -20445,12 +19961,10 @@ class ServerManager:
 
         # [021 T004] Le guard socket recrée le serveur dans le processus au
         # lieu de tuer l'app. Fallback vers le superviseur après 3 échecs.
-        try:
+        with contextlib.suppress(Exception):
             from observability.socket_guard import set_restart_callback
 
             set_restart_callback(self.restart)
-        except Exception:
-            pass
 
         with self._lock:
             if self.is_running:
@@ -20514,14 +20028,12 @@ class ServerManager:
                 # [021 T004/T005] Le socket d'écoute peut être invalidé par un
                 # changement réseau (WinError 64). Le guard sort volontairement
                 # pour que le superviseur relance en ~2 s.
-                try:
+                with contextlib.suppress(Exception):
                     from observability.socket_guard import (
                         install_server_patch as _install_socket_guard,
                     )
 
                     _install_socket_guard()
-                except Exception:
-                    pass
                 server = Server(config)
                 thread = threading.Thread(
                     target=server.run,
@@ -20644,7 +20156,7 @@ class ServerManager:
     def is_listening(self, timeout=0.3) -> bool:
         """True si le port TCP accepte une connexion (sonde locale)."""
         host = (self.host or "").strip()
-        if host in ("", "0.0.0.0", "*"):
+        if host in ("", "0.0.0.0", "*"):  # noqa: S104
             host = "127.0.0.1"
         elif host == "::":
             host = "::1"
@@ -20712,18 +20224,16 @@ class ServerManager:
         # AttributeError dans le thread de restart, qui mourait silencieusement
         # et le processus restait sur l'ancien code.
         for stream in (sys.stdout, sys.stderr):
-            try:
+            with contextlib.suppress(Exception):
                 if stream is not None:
                     stream.flush()
-            except Exception:
-                pass
         # pythonw sibling sur Windows : execv remplace l'image courante ;
         # si le service tournait sous python.exe console, jamais de fenêtre
         # pythonw. argv[0] suit le nouvel exécutable.
         from core.process import python_executable as _py_hidden
 
         _exe = _py_hidden()
-        os.execv(_exe, [_exe] + list(sys.argv[1:]))
+        os.execv(_exe, [_exe] + list(sys.argv[1:]))  # noqa: S606
 
 
 # ── Mono-instance lock [CRITIC(7)] ────────────────────────────────────
@@ -20764,15 +20274,13 @@ if __name__ == "__main__":
     # [Console Windows] La console hérite souvent de cp1252 : tout print d'un
     # contenu modèle (emoji, ✓, →, CJK) levait UnicodeEncodeError 'charmap'.
     # Convention repo (scripts/*) : stdout/stderr en UTF-8 avec replace.
-    try:
+    with contextlib.suppress(Exception):
         _reconf_out = getattr(sys.stdout, "reconfigure", None)
         if callable(_reconf_out):
             _reconf_out(encoding="utf-8", errors="replace")
         _reconf_err = getattr(sys.stderr, "reconfigure", None)
         if callable(_reconf_err):
             _reconf_err(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
 
     parser = argparse.ArgumentParser(description="OpenCode Proxy")
     parser.add_argument("--no-gui", action="store_true", help="Force terminal mode (no system tray)")
@@ -20828,18 +20336,14 @@ if __name__ == "__main__":
     # Signal handler for clean shutdown on SIGINT/SIGTERM
     def _shutdown_handler(signum, frame):
         _log(f"Signal {signum} received, shutting down...")
-        try:
+        with contextlib.suppress(Exception):
             mgr.stop()
-        except Exception:
-            pass
         _db_flush()
         sys.exit(0)
 
     signal.signal(signal.SIGINT, _shutdown_handler)
-    try:
+    with contextlib.suppress(OSError, AttributeError):  # SIGTERM absent sous Windows
         signal.signal(signal.SIGTERM, _shutdown_handler)
-    except (OSError, AttributeError):
-        pass  # SIGTERM not available on Windows
 
     # ── [Phase 7 plan boot] GUI d'abord, serveur en fond ──────────────
     # Historique : mgr.start() bloquait ici (attente du socket, jusqu'à 5 s)
@@ -20890,8 +20394,6 @@ if __name__ == "__main__":
             _debug(f"  [FATAL] traceback:\n{_traceback.format_exc()}")
         finally:
             _debug("  [main] cleaning up after terminal loop exit...")
-            try:
+            with contextlib.suppress(Exception):
                 mgr.stop()
-            except Exception:
-                pass
             _db_flush()

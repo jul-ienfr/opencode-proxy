@@ -59,6 +59,4 @@ def under_test() -> bool:
     # PYTEST_CURRENT_TEST is set — now check the explicit escape hatch.
     if _env_forces_production_paths():
         return False
-    if _yaml_forces_production_paths():
-        return False
-    return True
+    return not _yaml_forces_production_paths()

@@ -130,20 +130,14 @@ def is_overflow(status_code, body_text, markers=None) -> bool:
             isinstance(m, str) and m.strip() for m in markers
         )
         if custom:
-            for m in _norm_markers(markers):
-                if m in low:
-                    return True
-            return False
+            return any(m in low for m in _norm_markers(markers))
         if any(pattern.search(body_text) for pattern in _OVERFLOW_EXCLUSIONS):
             return False
         if any(pattern.search(body_text) for pattern in _OFFICIAL_OVERFLOW_PATTERNS):
             return True
         # Filet de compatibilité : marqueurs historiques non couverts par les
         # regex officielles (configs/tests existants).
-        for m in _DEFAULT_OVERFLOW_MARKERS:
-            if m in low:
-                return True
-        return False
+        return any(m in low for m in _DEFAULT_OVERFLOW_MARKERS)
     except Exception:
         return False
 

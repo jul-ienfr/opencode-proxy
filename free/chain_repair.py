@@ -6,6 +6,7 @@ and the rules are testable without Docker or a station.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -22,8 +23,8 @@ def pid_alive(pid: int) -> bool:
         return False
     try:
         if os.name == "nt":
-            result = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            result = subprocess.run(  # noqa: S603
+                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],  # noqa: S607
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -66,14 +67,12 @@ def acquire_lock(
     """One chain per lock path; a dead owner releases the lock."""
 
     if path.exists():
-        try:
+        with contextlib.suppress(Exception):
             data = json.loads(path.read_text(encoding="utf-8"))
             pid = int(data.get("pid") or 0)
             age = now() - float(data.get("ts") or 0.0)
             if pid_alive_fn(pid) and age < 3600.0:
                 return False
-        except Exception:
-            pass
     path.write_text(
         json.dumps({"pid": os.getpid(), "ts": now()}),
         encoding="utf-8",
@@ -85,16 +84,12 @@ def release_lock(path: Path, *, pid: int | None = None) -> None:
     """Delete the lock only when it belongs to this process."""
 
     owner = os.getpid() if pid is None else int(pid)
-    try:
+    with contextlib.suppress(Exception):
         data = json.loads(path.read_text(encoding="utf-8"))
         if int(data.get("pid") or 0) != owner:
             return
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         path.unlink(missing_ok=True)
-    except Exception:
-        pass
 
 
 def exhausted_egress(

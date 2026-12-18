@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 from pathlib import Path
@@ -32,7 +33,7 @@ def _read_content(resp, timeout_s: float = 8.0) -> tuple[str, bool]:
     deadline = time.monotonic() + timeout_s
     text = ""
     error_frame = False
-    try:
+    with contextlib.suppress(Exception):
         for chunk in resp.iter_content(chunk_size=4096):
             text += chunk.decode("utf-8", "replace")
             if '"error"' in text:
@@ -41,8 +42,6 @@ def _read_content(resp, timeout_s: float = 8.0) -> tuple[str, bool]:
                 break
             if time.monotonic() > deadline:
                 break
-    except Exception:
-        pass
     return text, error_frame
 
 
@@ -134,10 +133,8 @@ def main() -> int:
                     ProfileEvidence(block=proxy, status=status, content_ok=False),
                 )
                 print(f"{profile.profile_id} {proxy}: {status} reject")
-            try:
+            with contextlib.suppress(Exception):
                 resp.close()
-            except Exception:
-                pass
         state = registry.profiles[profile.profile_id]
         print(
             f"{profile.profile_id}: status={state.status} "

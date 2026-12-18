@@ -8,6 +8,7 @@ tunnel at import time.
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 from typing import Any, Protocol
@@ -99,12 +100,10 @@ class RegistryStationAdapter:
 
 
 def first_probe_model(config: dict[str, Any]) -> str:
-    try:
+    with contextlib.suppress(Exception):
         models = config["ip_registry"]["allocator"]["probe_models"]
         if isinstance(models, list) and models:
             return str(models[0])
-    except Exception:
-        pass
     return "deepseek-v4.1-flash-free"
 
 

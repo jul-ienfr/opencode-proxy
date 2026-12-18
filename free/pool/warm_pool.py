@@ -7,6 +7,7 @@ qualification aveugle, pour la garder testable hors du `FreeIPPool`.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import time
 
@@ -56,15 +57,13 @@ def consume_warm_pool_entry(
             except Exception:
                 age = 0.0
             action = "serve" if age <= float(max_age_s) else "reprobe"
-            try:
+            with contextlib.suppress(Exception):
                 _del = _sqlite3.connect(path)
                 try:
                     _del.execute("DELETE FROM warm_pool WHERE ip = ?", (ip_s,))
                     _del.commit()
                 finally:
                     _del.close()
-            except Exception:
-                pass
             return {
                 "action": action,
                 "ip": ip_s,

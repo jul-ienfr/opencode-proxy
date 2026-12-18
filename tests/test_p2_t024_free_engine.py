@@ -95,7 +95,7 @@ def test_free_engine_does_not_import_opencode():
             if isinstance(node, ast.Import):
                 if any(alias.name == "opencode" or alias.name.startswith("opencode.") for alias in node.names):
                     offenders.append(f"{path.name}:{node.lineno}")
-            elif isinstance(node, ast.ImportFrom) and node.module:
+            elif isinstance(node, ast.ImportFrom) and node.module:  # noqa: SIM102
                 if node.module == "opencode" or node.module.startswith("opencode."):
                     offenders.append(f"{path.name}:{node.lineno}")
     assert offenders == [], offenders

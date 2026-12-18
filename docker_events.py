@@ -14,6 +14,7 @@ to its 10 s poll).
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -56,21 +57,15 @@ class DockerEventWatcher:
             return
         self._stopped = True
         self._task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await self._task
-        except asyncio.CancelledError:
-            pass
         proc = self._proc
         self._proc = None
         if proc is not None:
-            try:
+            with contextlib.suppress(Exception):
                 proc.kill()
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 await proc.wait()
-            except Exception:
-                pass
         self._task = None
 
     @property
@@ -120,10 +115,8 @@ class DockerEventWatcher:
                 logger.debug("[docker-events] read loop ended: %s", e)
             finally:
                 self._proc = None
-                try:
+                with contextlib.suppress(Exception):
                     proc.kill()
-                except Exception:
-                    pass
             # Stream ended — retry after a pause (docker daemon restart etc).
             try:
                 await asyncio.sleep(5)
@@ -176,16 +169,12 @@ class DockerEventWatcher:
         # [prancy-unicorn Phase1/2] invalidate VPN status cache so the next
         # /api/vpn-status probe is not served stale for 2 s after a container
         # event (health, die, start).
-        try:
+        with contextlib.suppress(Exception):
             mgr._last_status_refresh_at = 0  # type: ignore[attr-defined]
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             from dashboard.api import _stats_cache as _dac  # type: ignore
 
             _dac.invalidate("ip_stats")
-        except Exception:
-            pass
         # Real-time dashboard push (coalesced on the SSE side).
         payload = {
             "container": name,

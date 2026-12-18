@@ -65,7 +65,7 @@ def test_probed_cache_persists_only_accepted_verdicts(monkeypatch, tmp_path):
     assert set(data["models"]) == {"future-free"}
     assert data["models"]["future-free"]["verdict"] == "limited"
     assert data["models"]["future-free"]["checked_epoch"] == 123.0
-    assert cs._PROBED_FREE_IDS == {"future-free"}
+    assert {"future-free"} == cs._PROBED_FREE_IDS
 
 
 def test_forget_probed_model_removes_it_from_cache(monkeypatch, tmp_path):
@@ -83,7 +83,7 @@ def test_forget_probed_model_removes_it_from_cache(monkeypatch, tmp_path):
     removed = cs.forget_probed_free_models(["dead-free"])
 
     assert removed == 1
-    assert cs._PROBED_FREE_IDS == set()
+    assert set() == cs._PROBED_FREE_IDS
     assert json.loads(target.read_text(encoding="utf-8"))["models"] == {}
     assert cs._FREE_DISCOVERY_STATE["probe"]["results"] == {}
 
@@ -128,7 +128,7 @@ def test_worker_promotes_an_alive_candidate_and_persists_it(monkeypatch, tmp_pat
 
     oc._free_probe_new_worker(["future-auto"])
 
-    assert cs.FREE_MODELS == {"future-auto"}
+    assert {"future-auto"} == cs.FREE_MODELS
     assert cs.FREE_MODEL_POOL == ["future-auto"]
     assert cs._FREE_DISCOVERY_STATE["probe"]["summary"] == {"limited": 1}
     assert target.exists()

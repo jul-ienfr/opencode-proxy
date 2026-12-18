@@ -8,6 +8,7 @@ non rattrap├®e ou un segfault ne laisse aucune trace. Ce module installe
 
 from __future__ import annotations
 
+import contextlib
 import faulthandler
 import os
 import sys
@@ -26,7 +27,7 @@ def crash_log_path(root: str | None = None) -> str:
 
 
 def _write(kind: str, exc_type, exc, tb, path: str) -> None:
-    try:
+    with contextlib.suppress(Exception):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(
@@ -35,24 +36,18 @@ def _write(kind: str, exc_type, exc, tb, path: str) -> None:
             )
             fh.write("".join(traceback.format_exception(exc_type, exc, tb)))
             fh.flush()
-    except Exception:
-        pass
 
 
 def install(root: str | None = None) -> str:
     """Installe faulthandler + excepthooks. Retourne le chemin du journal."""
     path = crash_log_path(root)
-    try:
+    with contextlib.suppress(Exception):  # pragma: no cover — pythonw sans stderr
         faulthandler.enable()
-    except Exception:  # pragma: no cover ÔÇö pythonw sans stderr
-        pass
 
     def _excepthook(exc_type, exc, tb):
         _write("uncaught", exc_type, exc, tb, path)
-        try:
+        with contextlib.suppress(Exception):
             sys.__excepthook__(exc_type, exc, tb)
-        except Exception:
-            pass
 
     def _thread_excepthook(args):
         _write(

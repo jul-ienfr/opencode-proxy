@@ -63,9 +63,7 @@ def _media_token_cost(block: dict) -> int:
     payload = ""
     _src_raw = block.get("source")
     _src: dict = _src_raw if isinstance(_src_raw, dict) else {}
-    if btype == "image":
-        payload = _src.get("data") or _src.get("url") or ""
-    elif btype == "document":
+    if btype == "image" or btype == "document":
         payload = _src.get("data") or _src.get("url") or ""
     elif btype == "file":
         _fobj_raw = block.get("file")
@@ -234,7 +232,7 @@ def estimate_input_tokens(
                 if isinstance(_summary, list):
                     for part in _summary:
                         if isinstance(part, dict):
-                            chunks.append(str(part.get("text", "")))
+                            chunks.append(str(part.get("text", "")))  # noqa: PERF401
                 elif isinstance(_summary, str):
                     chunks.append(_summary)
             content = item.get("content")

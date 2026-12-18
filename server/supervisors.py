@@ -28,8 +28,8 @@ def lock_pid_alive(lock_path: Path) -> bool:
         if sys.platform == "win32":
             # tasklist écrit en page de code OEM : décoder les octets de façon
             # tolérante (le mode UTF-8 de Python ferait échouer text=True).
-            r = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            r = subprocess.run(  # noqa: S603
+                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],  # noqa: S607
                 capture_output=True,
                 timeout=5,
                 creationflags=0x08000000,
@@ -44,7 +44,7 @@ def lock_pid_alive(lock_path: Path) -> bool:
 
 def spawn_detached(args: list[str], cwd: str) -> None:
     """Lance un superviseur détaché, sans console visible sous Windows."""
-    subprocess.Popen(
+    subprocess.Popen(  # noqa: S603
         list(args),
         cwd=str(cwd),
         stdout=subprocess.DEVNULL,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import shutil
@@ -143,7 +144,7 @@ def register_vpn_diagnostic_routes(
             }
         docker = await asyncio.to_thread(docker_diag)
         wsl2 = {"available": False}
-        try:
+        with contextlib.suppress(Exception):
             # run_hidden force CREATE_NO_WINDOW même si l'appelant a injecté
             # no_window_flag=0 : le diag ne doit jamais ouvrir de fenêtre.
             flags = int(no_window_flag or 0) | (CREATE_NO_WINDOW if CREATE_NO_WINDOW else 0)
@@ -155,8 +156,6 @@ def register_vpn_diagnostic_routes(
                 )
             )
             wsl2["available"] = result.returncode == 0
-        except Exception:
-            pass
         openvpn = {"available": False, "path": None}
         ovpn_path = shutil.which("openvpn")
         if ovpn_path:

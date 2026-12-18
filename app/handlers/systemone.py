@@ -7,6 +7,8 @@ oc.* conservés). Ré-enregistrement des routes dans la façade (opencode.py).
 
 from __future__ import annotations
 
+import contextlib
+
 # ruff: noqa: F821, F841  # noms de la façade injectés par le proxy runtime
 from typing import Any
 
@@ -137,7 +139,7 @@ async def _systemone_free_via_pool(endpoint: str, body: dict, headers: dict, for
             # pool_ok ⇒ pool non-None (assert de typage, sans effet runtime) ;
             # un vieux double sans le paramètre lève TypeError → couvert par le except
             # ci-dessous (repli direct/fail-closed, jamais de crash).
-            assert pool is not None
+            assert pool is not None  # noqa: S101 — garde de typage, pool_ok implique non-None
             try:
                 _, station = await pool.on_request(
                     forced_pool, model=free_model, conversation_key=_free_affinity_key(body)
@@ -204,11 +206,9 @@ async def _systemone_free_via_pool(endpoint: str, body: dict, headers: dict, for
                             free_ip = winner.current_ip
                         elif winner is not None and getattr(winner, "pid", None):
                             free_ip = winner.pid
-                        try:
+                        with contextlib.suppress(Exception):
                             if winner is not None and getattr(pool, "socks5_mode", False):
                                 pool.pin_socks5_conversation(_free_affinity_key(body), winner)
-                        except Exception:
-                            pass
                         _hedge_done = True
                         _debug(
                             f"  [systemone-free] hedge winner station {getattr(winner, '_station', '?')} "
@@ -350,12 +350,10 @@ async def _systemone_free_via_pool(endpoint: str, body: dict, headers: dict, for
                     raise _free_admission_refusal(e) from e
                 _debug(f"  [systemone-free] tunnel error (station {getattr(attempt, '_station', '?')}): {e}")
                 _last_tunnel_exc = e
-                try:
+                with contextlib.suppress(Exception):
                     _dly = _free_retry_delay_seconds(_free_used)
                     if _dly > 0:
                         await asyncio.sleep(_dly)
-                except Exception:
-                    pass
                 continue
             if attempt.current_ip:
                 free_ip = attempt.current_ip
@@ -432,12 +430,10 @@ async def _systemone_free_via_pool(endpoint: str, body: dict, headers: dict, for
                 )
                 if _free_used < free_max:
                     resp = None
-                    try:
+                    with contextlib.suppress(Exception):
                         _dly = _free_retry_delay_seconds(_free_used)
                         if _dly > 0:
                             await asyncio.sleep(_dly)
-                    except Exception:
-                        pass
                     continue
                 break  # 429 final → relayé tel quel (vrai 429 amont)
             if 500 <= _code <= 599 and _free_used < free_max:
@@ -462,12 +458,10 @@ async def _systemone_free_via_pool(endpoint: str, body: dict, headers: dict, for
                     f"retry station fraîche (essai {_free_used + 1}/{free_max})"
                 )
                 resp = None
-                try:
+                with contextlib.suppress(Exception):
                     _dly = _free_retry_delay_seconds(_free_used)
                     if _dly > 0:
                         await asyncio.sleep(_dly)
-                except Exception:
-                    pass
                 continue
             break  # 200, 429 final ou autre statut → relayé tel quel
         if resp is not None:
@@ -480,14 +474,10 @@ async def _systemone_free_via_pool(endpoint: str, body: dict, headers: dict, for
                 # best-effort pour que free_status=429 persiste (ctx O2 + log
                 # fallback) — le VRAI 429 amont est relayé tel quel par le
                 # handler (jamais de 429 fabriqué).
-                try:
+                with contextlib.suppress(Exception):
                     _fallback_ctx_push(req_id, free_model, 429)
-                except Exception:
-                    pass
-                try:
+                with contextlib.suppress(Exception):
                     _log_fallback(req_id, "free→refuse", free_model, 429, paid_model)
-                except Exception:
-                    pass
             if _final_code == 200 and _hedge_done:
                 # Succès hedge (boucle séquentielle sautée, son log d'usage
                 # in-loop ne tourne pas) : même log d'usage que le 200
@@ -532,18 +522,12 @@ async def _systemone_free_via_pool(endpoint: str, body: dict, headers: dict, for
                     status_code=429,
                 )
         _dead_ms = int((time.monotonic() - t0) * 1000)
-        try:
+        with contextlib.suppress(Exception):
             _fallback_ctx_push(req_id, free_model, 502)
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             _log_fallback(req_id, "free→refuse", free_model, 502, paid_model)
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             _set_free_cooldown(free_model, 60, station)
-        except Exception:
-            pass
         try:
             import shared_state as _ss_lat_dead
 
@@ -634,12 +618,10 @@ async def _systemone_free_via_pool(endpoint: str, body: dict, headers: dict, for
         # Retry-After est l'équivalent parité — mais jamais de seconde vague
         # si le cooldown direct est déjà actif (check AVANT de poser le
         # cooldown de ce 429, sinon le check serait trivialement vrai).
-        try:
+        with contextlib.suppress(Exception):
             if _free_cooldown_active(free_model, station=_direct_station):
                 _log(f"  FREE {free_model!r} RATE LIMITED (429) direct → cooldown actif, relai sans retry")
                 break
-        except Exception:
-            pass
         _current_free_attempt.set({"ip": "direct", "identity": "", "station": None})
         # [fix rotation-storm] stations=[] = compteur seul (jamais de rotation
         # sur ce site) ; le corps sert à poser un cooldown honnête — transitoire
@@ -648,14 +630,10 @@ async def _systemone_free_via_pool(endpoint: str, body: dict, headers: dict, for
             _b429_direct = (getattr(resp, "text", "") or "")[:2000]
         except Exception:
             _b429_direct = ""
-        try:
+        with contextlib.suppress(Exception):
             _mark_free_stations_429(free_model, _ra, stations=[], body=_b429_direct)
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             _set_free_cooldown(free_model, _free_429_cooldown_seconds(_ra), station=_direct_station)
-        except Exception:
-            pass
         _log(f"  FREE {free_model!r} RATE LIMITED (429) direct → {'retry après Retry-After' if _dt == 0 else 'relai'}")
         if _dt > 0:
             break
@@ -665,11 +643,9 @@ async def _systemone_free_via_pool(endpoint: str, body: dict, headers: dict, for
         if _parsed_wait is None:
             break  # pas de Retry-After exploitable → on relaie le vrai 429
         _wait = _parsed_wait
-        try:
+        with contextlib.suppress(Exception):
             if under_test():
                 _wait = 0.0
-        except Exception:
-            pass
         if _wait > 0:
             await asyncio.sleep(_wait)
     return resp
@@ -918,15 +894,11 @@ async def systemone(request: Request):
             _update_token_usage(free_first_model, req_in, req_out, 0)
             return JSONResponse(status_code=200, content=data)
         # Échec free : refus (strict_free, zéro paid) ou repli paid.
-        try:
+        with contextlib.suppress(Exception):
             _fallback_ctx_push(req_id, free_first_model, free_status_before_paid or 502)
-        except Exception:
-            pass
         if IP_ROTATION.get("strict_free", False):
-            try:
+            with contextlib.suppress(Exception):
                 _log_fallback(req_id, "free→refuse", free_first_model, free_status_before_paid or 502, model_id)
-            except Exception:
-                pass
             if free_resp is not None:
                 try:
                     err_content = _json_loads(free_resp.content)
@@ -1005,10 +977,8 @@ async def systemone(request: Request):
                 status_code=(free_err.status_code if free_err else 502),
                 content={"error": str(free_err or "free leg failed")},
             )
-        try:
+        with contextlib.suppress(Exception):
             _log_fallback(req_id, "free→paid", free_first_model, free_status_before_paid or 502, model_id)
-        except Exception:
-            pass
         try:
             entry = get_next_api_key()
         except AllKeysPausedError:

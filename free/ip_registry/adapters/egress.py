@@ -56,7 +56,7 @@ def host_public_ip(*, urls: tuple[str, ...] = IP_URLS, timeout_s: float = 5.0) -
         try:
             with opener.open(url, timeout=max(1.0, float(timeout_s))) as response:
                 text = response.read(128).decode("utf-8", "replace").strip()
-        except Exception:
+        except Exception:  # noqa: S112
             continue
         if _valid_ip(text):
             return text
@@ -165,7 +165,7 @@ class StationEgress:
                         {"http": proxy, "https": proxy},
                         self._timeout_s,
                     )
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
                 text = str(value or "").strip()
                 if self._accept(text):
@@ -188,7 +188,7 @@ class StationEgress:
         for url in self._urls:
             try:
                 value = await asyncio.to_thread(self._docker_exec, int(station), url, self._timeout_s)
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
             text = str(value or "").strip()
             if self._accept(text):
@@ -215,8 +215,8 @@ class StationEgress:
         if not key:
             return ""
         try:
-            proc = subprocess.run(
-                [
+            proc = subprocess.run(  # noqa: S603
+                [  # noqa: S607
                     "docker",
                     "exec",
                     _container_name(station),
@@ -267,8 +267,8 @@ class StationEgress:
 
     @staticmethod
     def _docker_exec_get(station: int, url: str, timeout: float) -> str:
-        proc = subprocess.run(
-            [
+        proc = subprocess.run(  # noqa: S603
+            [  # noqa: S607
                 "docker",
                 "exec",
                 _container_name(station),

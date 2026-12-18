@@ -9,6 +9,7 @@ station adapter.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -136,10 +137,8 @@ class CutoverService:
         )
 
     async def _rollback(self, target: CutoverTarget) -> None:
-        try:
+        with contextlib.suppress(Exception):
             await self._call(self.ports.rollback, target)
-        except Exception:
-            pass
 
     def _finish(
         self,

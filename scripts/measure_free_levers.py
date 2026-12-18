@@ -19,6 +19,7 @@ Sortie : code 0 si les deux requêtes rendent 200 avec contenu, 1 sinon.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import urllib.error
 import urllib.request
@@ -63,9 +64,7 @@ def _has_content(body: str) -> bool:
         return False
     if data.get("output"):
         return bool(json.dumps(data["output"]).strip("[] \n"))
-    if data.get("content"):
-        return True
-    return False
+    return bool(data.get("content"))
 
 
 def _report(label: str, status: int, body: str) -> bool:
@@ -81,13 +80,11 @@ def _env_file_flag(name: str) -> str:
     Le script tourne dans son propre process : lire `os.environ` afficherait
     son état à lui, pas celui du proxy. On lit donc le fichier.
     """
-    try:
+    with contextlib.suppress(Exception):
         for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
             key, _, value = line.partition("=")
             if key.strip() == name:
                 return value.strip() or "0"
-    except Exception:
-        pass
     return "0"
 
 

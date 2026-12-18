@@ -4,6 +4,7 @@ Protocol mapping — OpenAI→Anthropic, requête/ réponse Anthropic, signature
 Découpe de app.protocol.mapping (T213).
 """
 
+import contextlib
 import hashlib
 import json
 import re
@@ -206,10 +207,8 @@ def strip_synthetic_thinking(body: dict) -> int:
     # assistant message with content:[] (reasoning-only turn). Anthropic
     # rejects empty content in 400, so re-filter the emptied messages.
     if stripped:
-        try:
+        with contextlib.suppress(Exception):
             body["messages"] = filter_empty_anthropic_messages(body.get("messages") or [])
-        except Exception:
-            pass
     return stripped
 
 
@@ -623,12 +622,10 @@ def openai_to_anthropic_request(oai_body: dict) -> dict:
     # (remplace le pis-aller `text:""` qui partait en 400). Garde : si tout est
     # vide, on conserve l'original (un `messages: []` serait pire).
     if not _PARITY_DISABLED:
-        try:
+        with contextlib.suppress(Exception):
             _filtered = filter_empty_anthropic_messages(anthro_messages)
             if _filtered:
                 anthro_messages = _filtered
-        except Exception:
-            pass
 
     result = {
         "model": oai_body.get("model", ""),

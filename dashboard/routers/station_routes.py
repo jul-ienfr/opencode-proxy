@@ -223,7 +223,7 @@ def build_reconcile_plan(
             endpoints = []
     desired.extend(WarpProvider(endpoints).specs())
     for endpoint in endpoints:
-        actual.append(
+        actual.append(  # noqa: PERF401
             ActualSlot(
                 provider="warp",
                 slot_id=0,

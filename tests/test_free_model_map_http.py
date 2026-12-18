@@ -142,7 +142,7 @@ def test_free_model_map_replaces_map_in_place(ctx):
     resp = _post(fast, {"free_model_map": posted})
 
     assert resp["ok"] is True
-    assert st.FREE_MODEL_MAP == posted, "whole-map replacement"
+    assert posted == st.FREE_MODEL_MAP, "whole-map replacement"
     assert st.FREE_MODEL_MAP is api.config_settings.FREE_MODEL_MAP, "the shared dict was mutated in place (no rebind)"
 
 

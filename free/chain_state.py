@@ -13,6 +13,7 @@ repair loop.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import time
@@ -105,10 +106,8 @@ def load_json_state(path: Path, default: Any = None) -> Any:
     except Exception:
         return default
     if _write_row(db, namespace, value):
-        try:
+        with contextlib.suppress(OSError):
             path.replace(path.with_name(path.name + ".migrated"))
-        except OSError:
-            pass
     return value
 
 
@@ -120,10 +119,8 @@ def save_json_state(path: Path, value: Any) -> bool:
     namespace = path.stem
     if _write_row(db, namespace, value):
         return True
-    try:
+    with contextlib.suppress(Exception):
         _write_json_fallback(path, value)
-    except Exception:
-        pass
     return False
 
 

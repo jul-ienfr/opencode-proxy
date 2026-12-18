@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 
@@ -211,10 +212,8 @@ def test_mapping_failure_rolls_back_the_cursor(tmp_path):
     def explode(_conn, _station, _event):
         raise RuntimeError("mapping failed")
 
-    try:
+    with contextlib.suppress(RuntimeError):
         ingest_control_events(STATION, events, apply=explode, db_path=db_path)
-    except RuntimeError:
-        pass
 
     assert load_control_cursor(STATION, db_path=db_path) == 0
     assert rows(db_path, "SELECT station, seq FROM control_events") == []

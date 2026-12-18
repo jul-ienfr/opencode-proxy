@@ -19,6 +19,7 @@ Exemples :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sqlite3
 import subprocess
@@ -128,7 +129,7 @@ def wait_egress_local(station: int, timeout_s: float) -> str:
     port = 1079 + station
     deadline = now() + timeout_s
     while now() < deadline:
-        try:
+        with contextlib.suppress(Exception):
             result = subprocess.run(
                 ["curl.exe", "-s", "-m", "6", "--socks5", f"127.0.0.1:{port}", "https://api.ipify.org"],
                 capture_output=True,
@@ -138,8 +139,6 @@ def wait_egress_local(station: int, timeout_s: float) -> str:
             ip = (result.stdout or "").strip()
             if ip.count(".") == 3:
                 return ip
-        except Exception:
-            pass
         time.sleep(3)
     return ""
 

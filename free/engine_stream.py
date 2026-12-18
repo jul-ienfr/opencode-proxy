@@ -5,7 +5,8 @@ Corps déplacé verbatim ; globales liées via ``free._engine_runtime``.
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import contextlib
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 # ruff: noqa: F821, F841  # noms de la façade injectés par le proxy runtime
@@ -142,12 +143,10 @@ async def _open_free_stream(
         return
     # [PLAN_CORRECTION_FAUX_429 Lot B2] delai court plafonne avant re-tentative free (fresh_station)
     if use_free and fresh_station and not count_request:
-        try:
+        with contextlib.suppress(Exception):
             _b2 = _free_retry_delay_seconds(1)
             if _b2 > 0:
                 await asyncio.sleep(_b2)
-        except Exception:
-            pass
     _debug(
         f"  [free-stream] _open_free_stream called: use_free={use_free} pool={_free_ip_pool is not None} "
         f"pool_enabled={_free_ip_pool.enabled if _free_ip_pool else False}"
@@ -337,7 +336,7 @@ async def _open_free_stream(
                     _ident_version = str((_inst_snap or {}).get("version") or "")
                 # [T322] Voir _do_free_request_curl_cffi : un 429 sur un wire
                 # sans profil vérifié est un format_429, pas un quota.
-                try:
+                with contextlib.suppress(Exception):
                     if _station_identity_enabled():
                         _free_format_ok.set(
                             _station_runtime is not None
@@ -345,8 +344,6 @@ async def _open_free_stream(
                         )
                     else:
                         _free_format_ok.set(True)
-                except Exception:
-                    pass
                 # [023 T220] Tête + corps + admission wire en un seul point.
                 _head = _free_wire_head(
                     body,
@@ -462,7 +459,7 @@ async def _open_free_stream(
                 # comme le chemin non-stream (station_evidence.record vérifie
                 # ensuite que l'identité n'a pas changé). La preuve n'est
                 # écrite qu'à la première trame SSE avec contenu.
-                try:
+                with contextlib.suppress(Exception):
                     _ev_identity = (
                         _station_evidence.tunnel_identity(station)
                         if station is not None
@@ -478,8 +475,6 @@ async def _open_free_stream(
                         if _ev_model:
                             wrapped._evidence_ctx = (station, _ev_identity, _ev_model)
                             wrapped.station_tunnel = (station, _ev_identity, _ev_model)
-                except Exception:
-                    pass
                 # IP de l'attempt (pré-rotation) : la qualité et la mesure de
                 # débit doivent rester attachées à l'IP qui a réellement servi.
                 try:
@@ -510,13 +505,11 @@ async def _open_free_stream(
                     yield wrapped
                 finally:
                     if _stream_station is not None and hasattr(_stream_station, "note_free_stream_end"):
-                        try:
+                        with suppress(Exception):
                             _stream_station.note_free_stream_end()
-                        except Exception:
-                            pass
                     if _free_ip_pool is not None and hasattr(_free_ip_pool, "unregister_stream"):
                         _free_ip_pool.unregister_stream(station, asyncio.current_task())
-                    try:
+                    with contextlib.suppress(Exception):
                         # [P0 2026-11-10] Fermer le WRAPPER, pas la réponse brute :
                         # c'est lui qui rend le jeton de concurrence (modèle, IP).
                         # Fermer `resp` seul laissait le slot orphelin à chaque
@@ -525,8 +518,6 @@ async def _open_free_stream(
                             await _wrapped_stream.aclose()
                         else:
                             await resp.aclose()
-                    except Exception:
-                        pass
                     # pooled session stays open (don't close)
                 return
             except Exception as e:
@@ -544,11 +535,9 @@ async def _open_free_stream(
                     return
                 # [reliability P0] Ne jamais laisser un jeton de concurrence
                 # orphelin si l'ouverture échoue avant le yield.
-                try:
+                with contextlib.suppress(Exception):
                     if _wrapped_stream is not None:
                         await _wrapped_stream.aclose()
-                except Exception:
-                    pass
                 _release_free_model_slot(_slot_token)
                 _slot_token = None
                 # [plan 18/08 §1a] a REAL connection failure (dead SOCKS5
@@ -668,10 +657,8 @@ async def _open_free_stream(
         try:
             yield _dwrapped
         finally:
-            try:
+            with suppress(Exception):
                 await _dresp.aclose()
-            except Exception:
-                pass
         return
     # [Axe A] Paid request with forced tunnel: route through VPN pool when
     # geo gate set _geo_force_tunnel=True (direct IP not in allowed set).
@@ -722,10 +709,8 @@ async def _open_free_stream(
                             timeout=_ttfb_watchdog_timeout_s(),
                         )
                     except TimeoutError as _te:
-                        try:
+                        with suppress(Exception):
                             await _stream_ctx.__aexit__(TimeoutError, _te, None)
-                        except Exception:
-                            pass
                         raise _TTFBWatchdogTimeout(
                             f"TTFB watchdog : headers muets après {_ttfb_watchdog_timeout_s():.3g}s"
                         ) from _te
@@ -740,10 +725,8 @@ async def _open_free_stream(
                 _mark_actual_stream(False, body, resp)
                 yield resp
             finally:
-                try:
+                with suppress(Exception):
                     await _stream_ctx.__aexit__(None, None, None)
-                except Exception:
-                    pass
             return
         except _TTFBWatchdogTimeout as _we:
             if _ttfb_stage >= 2:
@@ -769,7 +752,5 @@ async def _open_free_stream(
             continue
         finally:
             if _ttfb_fc is not None:
-                try:
+                with suppress(Exception):
                     await _ttfb_fc.aclose()
-                except Exception:
-                    pass

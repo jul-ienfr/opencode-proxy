@@ -43,6 +43,7 @@ no DB write (free-usage logging no-op'd).
 """
 
 import asyncio
+import contextlib
 import json
 
 import pytest
@@ -105,10 +106,8 @@ def assert_no_paid_artifacts(label, headers, body=""):
         _ok_uas = set()
     _ok_uas.add(oc._OPENCODE_OFFICIAL_UA)
     _ok_uas.add("opencode/latest/2.4.1/cli")
-    try:
+    with contextlib.suppress(Exception):
         _ok_uas.add(oc._OPENCODE_OFFICIAL_UA_RESPONSES)
-    except Exception:
-        pass
     assert ua in _ok_uas, f"{label}: official per-IP UA expected (one of {sorted(_ok_uas)}), got {ua!r}"
     # [ALIGNEMENT 2026-10-20] Wire officiel 1.19.3 — identité de session portée
     # par x-opencode-session-id / x-session-affinity / x-session-id, quartet
@@ -324,15 +323,13 @@ def free_cfg(monkeypatch):
         "hedge_delay_ms": 300,
         "hedge_max_attempts": 1,
     }
-    try:
+    with contextlib.suppress(Exception):
         import config.settings as _st
 
         _st.FREE_PARALLEL.clear()
         _st.FREE_PARALLEL.update(_st._normalize_free_parallel(oc.IP_ROTATION["free_parallel"]))
         if hasattr(oc, "_free_ip_pool") and oc._free_ip_pool and hasattr(oc._free_ip_pool, "update_config"):
             oc._free_ip_pool.update_config(oc.IP_ROTATION)
-    except Exception:
-        pass
     yield
     for k, v in saved.items():
         if v is None:
@@ -341,18 +338,14 @@ def free_cfg(monkeypatch):
             # restore dict copy to avoid aliasing
             oc.IP_ROTATION[k] = dict(v) if isinstance(v, dict) else v
     # also sync settings mirror and pool if free_parallel changed
-    try:
+    with contextlib.suppress(Exception):
         import config.settings as _st
 
         _st.FREE_PARALLEL.clear()
         _st.FREE_PARALLEL.update(_st._normalize_free_parallel(oc.IP_ROTATION.get("free_parallel", {})))
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         if oc._free_ip_pool and hasattr(oc._free_ip_pool, "update_config"):
             oc._free_ip_pool.update_config(oc.IP_ROTATION)
-    except Exception:
-        pass
 
 
 def _free_body():

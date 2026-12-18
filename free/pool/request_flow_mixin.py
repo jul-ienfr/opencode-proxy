@@ -12,6 +12,8 @@ if TYPE_CHECKING:
     from free.pool import Socks5Endpoint
     from vpn.manager import VPNManager
 
+import contextlib
+
 from free.pool._runtime import get_runtime
 
 
@@ -63,7 +65,7 @@ class RequestFlowMixin:
             # [P0 2026-11-14] In `vpn` mode the WARP endpoints are not the
             # egress: scanning and rotating them on every request only spammed
             # `[warp-rotate] on_request` and added network churn.
-            try:
+            with contextlib.suppress(Exception):
                 # [P1 2026-11-20] T130 — pas de log par requête : 23 598
                 # lignes `[warp-rotate]` mesurées dans le debug.log. On ne
                 # journalise qu'au CHANGEMENT d'état, en DEBUG.
@@ -79,8 +81,6 @@ class RequestFlowMixin:
                         _wr_state[1],
                     )
                 self.rotate_exhausted_managed()
-            except Exception:
-                pass
 
         # Backward-compatible launch wrappers: tests/doubles historically
         # expose _launch_rotation(station)/_kick_connect(station) only.
@@ -172,10 +172,8 @@ class RequestFlowMixin:
             ep = self._socks5_fallback_next(excluded)
             if ep is not None:
                 if not ep.egress_ip:
-                    try:
+                    with contextlib.suppress(Exception):
                         await asyncio.to_thread(ep.refresh_egress, 6.0)
-                    except Exception:
-                        pass
                 logger.info(
                     "[free-ip] no usable docker station - SOCKS5 fallback %s", ep.pid
                 )
@@ -191,10 +189,8 @@ class RequestFlowMixin:
             ep = self._https_next(excluded)
             if ep is not None:
                 if not ep.egress_ip:
-                    try:
+                    with contextlib.suppress(Exception):
                         await asyncio.to_thread(ep.refresh_egress, 6.0)
-                    except Exception:
-                        pass
                 logger.info("[free-ip] no usable docker station — HTTPS fallback %s", ep.pid)
                 self._socks5_current = ep
                 return ep.socks5_url, ep
@@ -265,12 +261,12 @@ class RequestFlowMixin:
                                 per["ip_stats"][ip]["requests"] += 1
                                 return station.socks5_url, station
                             break
-                    except Exception:
+                    except Exception:  # noqa: S112
                         continue
                 # [fiabilisation 05/09] refus geo explicite : quelles stations
                 # existent et pourquoi aucune ne passe (évite le « 1 routable »
                 # incompréhensible côté client — voir usability_report).
-                try:
+                with contextlib.suppress(Exception):
                     _states = ",".join(
                         f"{getattr(s, '_station', '?')}:{getattr(s, 'status', '?')}" for s in self._stations
                     )
@@ -279,8 +275,6 @@ class RequestFlowMixin:
                         sorted(forced_pool) if forced_pool else None,
                         _states,
                     )
-                except Exception:
-                    pass
                 return None, None
             if station is None:
                 return None, None
@@ -325,10 +319,7 @@ class RequestFlowMixin:
                     # hot-loop). The throttled kick (last_connect_attempt /
                     # _connect_retry_interval) paces rotation attempts; the
                     # request still passes to `other` with zero wait.
-                    if self._rotation_threshold(station, model) <= 1:
-                        _queued = _kick(station)
-                    else:
-                        _queued = _rot(station)
+                    _queued = _kick(station) if self._rotation_threshold(station, model) <= 1 else _rot(station)
                     if self._is_spare(other):
                         self._spare_promoted = True
                     # [P0 2026-11-20] Marquer `_draining` seulement si une
@@ -394,7 +385,7 @@ class RequestFlowMixin:
             self._plan_proactive_rotation(model, station)
             # [roadmap] Rotation proactive pilotée par le score mesuré :
             # seulement après N scores bas consécutifs, et en arrière-plan.
-            try:
+            with contextlib.suppress(Exception):
                 _sel = getattr(self, "selector", None)
                 if _sel is not None and _sel.enabled and _sel.should_rotate(station):
                     # [audit 2026-10-30] Quality-driven rotation must obey the
@@ -402,7 +393,7 @@ class RequestFlowMixin:
                     _blocked = False
                     _eng = getattr(self, "latency_engine", None)
                     if _eng is not None:
-                        try:
+                        with contextlib.suppress(Exception):
                             if getattr(_eng, "paused", False):
                                 _blocked = True
                             if time.monotonic() < float(getattr(_eng, "_global_paused_until", 0.0) or 0.0):
@@ -412,22 +403,16 @@ class RequestFlowMixin:
                                     int(station._station), len(self._stations)
                                 )
                                 _blocked = not _ok
-                        except Exception:
-                            pass
                     if _blocked or self._fleet_slow_lane():
                         # Upstream globalement lent / maintenance : tourner ne
                         # répare rien et consommerait une IP.
-                        try:
+                        with contextlib.suppress(Exception):
                             station._quality_low_count = 0
-                        except Exception:
-                            pass
                     else:
                         self._launch_rotation(
                             station,
                             forced_pool=getattr(station, "_geo_forced_pool", None),
                         )
-            except Exception:
-                pass
             # Track activity for opportune update timing
             station.note_free_request()
             # Track stats for the current station IP
@@ -437,11 +422,9 @@ class RequestFlowMixin:
             _ip_stats = per["ip_stats"]
             if ip not in _ip_stats:
                 if len(_ip_stats) >= 200:
-                    try:
+                    with contextlib.suppress(Exception):
                         _oldest = next(iter(_ip_stats))
                         _ip_stats.pop(_oldest, None)
-                    except Exception:
-                        pass
                 _ip_stats[ip] = {
                     "requests": 0,
                     "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -498,22 +481,18 @@ class RequestFlowMixin:
             raise RotationFailed("connect_next n'a retourné aucune IP")
         # [audit-rotation] Ligne d'arrivée (jointure avec la ligne QUOTA de
         # on_quota_exhausted par n° de station) : old → new.
-        try:
+        with contextlib.suppress(Exception):
             logger.info(
                 "[free-ip] ROTATED station %s %s → %s",
                 getattr(station, "_station", "?"),
                 getattr(station, "current_ip", "?"),
                 new_ip,
             )
-        except Exception:
-            pass
         per = self._per_station(station)
         per["request_count"] = 0
-        try:
+        with contextlib.suppress(Exception):
             station._quality_low_count = 0
             station._server_load = None
-        except Exception:
-            pass
         # [PLAN-corrections-429 G4] IP fraîche = nouveau bucket → reset
         # du compteur cascade (les 429 précédents portaient sur l'ancien).
         per["consec_429"] = 0
@@ -529,13 +508,13 @@ class RequestFlowMixin:
         # d'un bucket peut-être épuisé — désormais chaque IP fraîche part
         # avec un client neuf (zéro AUTH NordVPN, zéro requête amont).
         # Best-effort, jamais de raise (la rotation a déjà réussi).
-        try:
+        with contextlib.suppress(Exception):
             from free.identities import get_vault as _get_identity_vault
 
             _vv = _get_identity_vault()
             if _vv is not None and hasattr(_vv, "rotate_installation"):
                 _new_face = _vv.rotate_installation(new_ip)
-                try:
+                with contextlib.suppress(Exception):
                     logger.info(
                         "[free-ip] station %s virgin client for %s (%s/%s gen %s)",
                         getattr(station, "_station", "?"),
@@ -544,58 +523,42 @@ class RequestFlowMixin:
                         (_new_face or {}).get("client"),
                         (_new_face or {}).get("generation"),
                     )
-                except Exception:
-                    pass
-        except Exception:
-            pass
         # [plan v10 §3.6.5 Lot 3] warm-up post-rotation : reset consecutive_slow
         # du superviseur + note rotation au moteur (anti-flap/global_degraded).
-        try:
+        with contextlib.suppress(Exception):
             eng = getattr(self, "latency_engine", None)
             if eng is not None:
                 eng._note_rotation(int(station._station))
-                try:
+                with contextlib.suppress(Exception):
                     eng.on_rotation_done(int(station._station), str(new_ip))
-                except Exception:
-                    pass
             import shared_state as _ss
 
             for sup in getattr(_ss, "station_supervisors", None) or []:
                 if sup.station == station._station:
                     sup.on_ip_finalized(new_ip)
                     break
-        except Exception:
-            pass
         # [audit-2026-10-24 Phase0] swap-and-close curl pools post-rotation :
         # l'ancien wrapper opencode._flush_curl_pools_for_proxy n'était jamais
         # appelé → +1-3s systématique 1er POST post-rotation. Callback injecté
         # par l'hôte (pas d'import cycle), fail-soft.
-        try:
+        with contextlib.suppress(Exception):
             _flush_cb = getattr(self, "_post_rotation_flush_cb", None)
             if callable(_flush_cb):
-                try:
+                with contextlib.suppress(Exception):
                     _proxy_url = getattr(station, "http_proxy_url", None)
                     if callable(_proxy_url):
                         _proxy_url = _proxy_url()
                     elif _proxy_url is None:
                         _proxy_url = getattr(station, "_proxy_url", None)
                     _flush_cb(_proxy_url)
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             self.save_pool_state(force=True)
-        except Exception:
-            pass
         # [roadmap] Pré-chauffage de la nouvelle IP : un GET statique évite
         # de payer le handshake à la première requête d'inférence.
-        try:
+        with contextlib.suppress(Exception):
             warm = getattr(self, "_post_rotation_prewarm_cb", None)
             if callable(warm):
                 asyncio.create_task(warm())
-        except Exception:
-            pass
         return new_ip
 
     # ── [phase 1] Événement amont (429 corrélés) ────────────────
@@ -690,11 +653,9 @@ class RequestFlowMixin:
             except Exception:
                 kinds = {"429"}
             distinct = set()
-            try:
+            with contextlib.suppress(Exception):
                 for e in log:
                     distinct.add((e[1], e[2]))
-            except Exception:
-                pass
             try:
                 distinct_sids = {e[1] for e in log}
             except Exception:
@@ -828,13 +789,10 @@ class RequestFlowMixin:
             # si c'est la dernière station (le bad-mark C1, lui, peut être
             # sauté). Le rotateur est single-flight par label.
             if getattr(ep, "managed", False):
-                try:
+                with contextlib.suppress(Exception):
                     self._request_warp_rotation(ep, "rate_limit")
-                except Exception:
-                    pass
-            if action in ("cooldown", "both"):
-                if self._socks5_any_other(ep):
-                    self._apply_bad_mark(ep, "rate_limit")
+            if action in ("cooldown", "both") and self._socks5_any_other(ep):
+                self._apply_bad_mark(ep, "rate_limit")
             return
         if self._vpn.proxy_mode != "vpn":
             return
@@ -858,14 +816,11 @@ class RequestFlowMixin:
         # d'amont. L'y inclure déclarait un événement après 3 stations
         # épuisées et gelait toutes les rotations 180 s (quota « permanent »).
         if not quota:
-            try:
+            with contextlib.suppress(Exception):
                 self._note_upstream_429(station)
-            except Exception:
-                pass
-        if action in ("cooldown", "both") and quota:
-            if self.dual_station:
-                if self._any_other_usable(station, model=getattr(self, "_last_model", None)):
-                    self._apply_bad_mark(station, "rate_limit")
+        if action in ("cooldown", "both") and quota and self.dual_station:  # noqa: SIM102
+            if self._any_other_usable(station, model=getattr(self, "_last_model", None)):
+                self._apply_bad_mark(station, "rate_limit")
         if action in ("rotate", "both") and quota:
             if self._upstream_event_active():
                 # Événement amont : l'IP neuve serait rejetée aussi — on ne
@@ -883,7 +838,7 @@ class RequestFlowMixin:
                 # [audit-rotation] Une ligne par rotation quota : station, IP
                 # AVANT rotation, cause. L'IP APRÈS est loggée par switch_ip à
                 # l'arrivée (join des deux lignes par n° de station).
-                try:
+                with contextlib.suppress(Exception):
                     logger.info(
                         "[free-ip] QUOTA station %s ip=%s cause=quota-429 action=%s — "
                         "rotation enfilée (autres stations intactes)",
@@ -891,8 +846,6 @@ class RequestFlowMixin:
                         getattr(station, "current_ip", "?"),
                         action,
                     )
-                except Exception:
-                    pass
                 # [2026-11-01] A Compose-pinned station must not self-rotate:
                 # restarting the same server usually returns the same egress
                 # (three failed attempts, ~20 s each, delayed client requests).
@@ -954,7 +907,7 @@ class RequestFlowMixin:
         # le callback est poussé, jamais tiré. Succès/rotation fraîche =
         # reset (voir note_hedge_winner + switch_ip) ; même IP répétée =
         # compteur inchangé (même bucket).
-        try:
+        with contextlib.suppress(Exception):
             if (
                 # [audit 2026-10-30] Only a REAL quota 429 may feed the
                 # account-exhausted cascade. A transient 429 ("Endpoint is
@@ -977,12 +930,8 @@ class RequestFlowMixin:
                     per["consec_429_ips"] = []
                     cb = getattr(self, "_failover_exhausted_cb", None)
                     if callable(cb):
-                        try:
+                        with contextlib.suppress(Exception):
                             cb(station)
-                        except Exception:
-                            pass
-        except Exception:
-            pass
 
     def set_failover_exhausted_cb(self, cb) -> None:
         """[PLAN-corrections-429 G4] Enregistre le callback "épuisement
@@ -1069,7 +1018,7 @@ class RequestFlowMixin:
             return None, None
         await self.ensure_connected()
         if failed is not None:
-            if self.dual_station:
+            if self.dual_station:  # noqa: SIM102
                 if self._any_other_usable(failed, model=getattr(self, "_last_model", None)):
                     self._apply_bad_mark(failed, "rate_limit" if rate_limited else "timeout")
             # [fiab 09/09 phase 2] alimente le breaker corrélé AVANT d'agir
@@ -1081,10 +1030,8 @@ class RequestFlowMixin:
             # quota : ce n'est pas un timeout tunnel, et l'alimenter gelait
             # les rotations nécessaires au renouvellement d'IP.
             if not rate_limited:
-                try:
+                with contextlib.suppress(Exception):
                     self._note_upstream_timeout(failed)
-                except Exception:
-                    pass
             # [plan-perf Lot 2] URGENT (-1) : ce retry sert une requête qui
             # attend déjà (budget rotation_wait_timeout) — il passe devant
             # les rotations de fond 429 en attente (pas de préemption des
@@ -1121,14 +1068,12 @@ class RequestFlowMixin:
         # station really sends an upstream request and must consume its own
         # quota slot. The old comment ("the failed attempt already consumed
         # its slot") was true only for the failed station, not for this one.
-        try:
+        with contextlib.suppress(Exception):
             per = self._per_station(st)
             async with self._pool_pick_lock:
                 per["request_count"] = int(per.get("request_count", 0) or 0) + 1
             self._dirty_state = True
             st.note_free_request()
-        except Exception:
-            pass
         return st.socks5_url, st
 
     def _socks5_healthy_others(self, target) -> int:
@@ -1140,13 +1085,11 @@ class RequestFlowMixin:
         for ep in self._socks5_enabled_eps():
             if ep is target:
                 continue
-            try:
+            with contextlib.suppress(Exception):
                 per = self._per_station(ep)
                 bu = per.get("bad_until")
                 if bu and now < float(bu) and not per.get("degraded_override"):
                     continue
-            except Exception:
-                pass
             count += 1
         return count
 
@@ -1188,7 +1131,7 @@ class RequestFlowMixin:
             # proxies morts. Sans elle, une vague de lenteur bad-markait tous
             # les endpoints et le proxy tombait à 1-2 candidats. On ne touche
             # pas au log 429/rotation : la rotation quota reste libre.
-            try:
+            with contextlib.suppress(Exception):
                 now = time.monotonic()
                 log = self._socks5_timeout_log
                 log.append(
@@ -1213,22 +1156,18 @@ class RequestFlowMixin:
                     )
                     # Pas de bad-mark de flotte, mais CE proxy ne doit pas être
                     # re-striké à chaque requête : cooldown court local.
-                    try:
+                    with contextlib.suppress(Exception):
                         _per_ep = self._per_station(target)
                         _per_ep["bad_until"] = now + float(
                             getattr(self, "_socks5_timeout_cooldown_s", 120.0)
                             or 120.0
                         )
-                    except Exception:
-                        pass
                     return
-            except Exception:
-                pass
             # [fiab 2026-11-06] Plancher de redondance : ne jamais bad-mark
             # au point de laisser moins de 3 endpoints sains (ou n-1 si la
             # flotte est plus petite). Évite l'effondrement à 1-2 candidats
             # sous une vague de lenteur qui dépasse la fenêtre corrélée.
-            try:
+            with contextlib.suppress(Exception):
                 _enabled = self._socks5_enabled_eps()
                 _floor = min(3, max(1, len(_enabled) - 1))
                 _healthy = self._socks5_healthy_others(target)
@@ -1241,8 +1180,6 @@ class RequestFlowMixin:
                         _floor,
                     )
                     return
-            except Exception:
-                pass
             if self._socks5_any_other(target):
                 self._apply_bad_mark(target, "timeout")
             return
@@ -1285,8 +1222,6 @@ class RequestFlowMixin:
             # 20 s, ni refresh d'ancre repair) → le tunnel est vraiment
             # mort côté requête → signal timeout corrélé. Mode vpn
             # uniquement (la branche socks5 est sortie plus haut).
-            try:
+            with contextlib.suppress(Exception):
                 self._note_upstream_timeout(station)
-            except Exception:
-                pass
         station.arm_egress_watchdog()

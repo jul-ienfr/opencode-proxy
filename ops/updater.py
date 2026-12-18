@@ -12,6 +12,7 @@ best-effort sur l'image précédente.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 from typing import Any
@@ -88,10 +89,8 @@ async def apply_fleet_update(managers: list[Any], host: Any) -> dict:
             if up.returncode != 0:
                 raise RuntimeError((up.stderr or up.stdout or "compose up failed")[:300])
             # [roadmap] vérification réelle du tunnel après recréation.
-            try:
+            with contextlib.suppress(Exception):
                 await m._wait_healthy(timeout=120)
-            except Exception:
-                pass
             await m.refresh_status(force=True)
             if str(getattr(m, "status", "")) not in ("connected", "degraded"):
                 raise RuntimeError(f"statut {getattr(m, 'status', '?')} après update")
@@ -120,10 +119,8 @@ async def apply_fleet_update(managers: list[Any], host: Any) -> dict:
                     240,
                     env=env,
                 )
-                try:
+                with contextlib.suppress(Exception):
                     await m.refresh_status(force=True)
-                except Exception:
-                    pass
         except Exception as e:
             logger.error("[vpn-update] fleet: rollback failed: %s", e)
 

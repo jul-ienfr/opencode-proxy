@@ -11,8 +11,8 @@ Offline : aucun docker, aucun réseau. Deux fakes :
 Rollback de chaque LOT via sa clé config (cf. config.yaml) — les tests
 pinent aussi le comportement historique quand pertinent.
 """
-
 import asyncio
+import contextlib
 import json
 import subprocess
 
@@ -119,11 +119,9 @@ class GraceFake(cvm.VPNManager):
 
 
 def _cancel(task):
-    try:
+    with contextlib.suppress(Exception):
         if task is not None and not task.done():
             task.cancel()
-    except Exception:
-        pass
 
 
 # ── LOT A : server_issue grace ─────────────────────────────────────
@@ -306,7 +304,7 @@ class TestWaitHealthyTolerant:
 
         async def _flip(retries=2):
             calls["n"] += 1
-            return True if calls["n"] >= 3 else False
+            return calls["n"] >= 3
 
         mgr._control_status = _flip  # type: ignore[method-assign]
         import logging

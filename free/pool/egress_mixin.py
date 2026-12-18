@@ -6,6 +6,7 @@ egress_ip_state (quota dépensé, succès), santé adaptative et sélection du p
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 from free.pool._runtime import get_runtime
@@ -23,9 +24,7 @@ class EgressProviderMixin:
             # servi comme proxy public : forcer `proxies` renvoyait du WARP.
             if name == "warp":
                 return False
-            if not name and bool(getattr(endpoint, "managed", False)):
-                return False
-            return True
+            return not (not name and bool(getattr(endpoint, "managed", False)))
         return True
 
     def duplicate_egress_groups(self, endpoints: list | None = None) -> dict[str, list[str]]:
@@ -70,16 +69,14 @@ class EgressProviderMixin:
                     timeout_s=timeout_s,
                 )
                 if result.get("ok") and result.get("reason") == "changed":
-                    try:
+                    with contextlib.suppress(Exception):
                         health = self._station_health.get(
                             int(getattr(endpoint, "_station", 0))
                         )
                         if health is not None:
                             health.repair_succeeded()
-                    except Exception:
-                        pass
                 results.append(result)
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         return results
 
@@ -263,7 +260,7 @@ class EgressProviderMixin:
                         # l'éligibilité du provider. La première requête cliente
                         # qui passe produira ensuite la preuve `client_usable`.
                     return True
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
             return False
         if provider in ("warp", "proxies"):
@@ -279,7 +276,7 @@ class EgressProviderMixin:
                         if not self.model_bucket_usable(model, endpoint):
                             continue
                     return True
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
             return False
         return True
@@ -292,13 +289,11 @@ class EgressProviderMixin:
         figure dans la liste configurée.
         """
 
-        try:
+        with contextlib.suppress(Exception):
             from free.reserve_settings import get_bool
 
             if get_bool("direct_allowed", False):
                 return True
-        except Exception:
-            pass
         try:
             return (
                 str(getattr(self._vpn, "proxy_mode", "") or "").lower()
@@ -377,13 +372,11 @@ class EgressProviderMixin:
         override = getattr(self, "_ipstate_store_override", None)
         if override is not None:
             return override
-        try:
+        with contextlib.suppress(Exception):
             from core.testing import under_test
 
             if under_test():
                 return None
-        except Exception:
-            pass
         try:
             from free import ip_state as _ipstate
 
@@ -551,33 +544,27 @@ class EgressProviderMixin:
         ts = time.time() if now is None else now
         cached = getattr(self, "_spent_egress_cache", None)
         if cached is not None:
-            try:
+            with contextlib.suppress(Exception):
                 expires, ips = cached
                 if ts < float(expires):
                     return set(ips)
-            except Exception:
-                pass
         store = self._ipstate_store()
         if store is None:
             self._spent_egress_cache = (ts + 2.0, frozenset())
             return set()
         ips: set[str] = set()
-        try:
+        with contextlib.suppress(Exception):
             for st in store.list():
                 # [T322 / XVIII] `burned` = 429 de format sur IP non prouvée :
                 # exclue au moins 24 h, exactement comme une IP `spent`.
                 if str(getattr(st, "state", "")) not in ("spent", "burned"):
                     continue
-                try:
+                with contextlib.suppress(Exception):
                     if st.reset_elapsed(ts):
                         continue
-                except Exception:
-                    pass
                 ip = str(getattr(st, "ip", "") or "")
                 if ip:
                     ips.add(ip)
-        except Exception:
-            pass
         self._spent_egress_cache = (ts + 2.0, frozenset(ips))
         return set(ips)
 

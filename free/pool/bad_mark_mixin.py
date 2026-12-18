@@ -12,6 +12,8 @@ if TYPE_CHECKING:
     from free.pool import Socks5Endpoint
     from vpn.manager import VPNManager
 
+import contextlib
+
 from free.pool._runtime import get_runtime
 
 
@@ -169,7 +171,7 @@ class PoolBadMarkMixin:
         rt = get_runtime()
         logger = rt.logger
         table: dict = {}
-        try:
+        with contextlib.suppress(Exception):
             raw = (cfg or {}).get("bad_ttl_by_cause")
             if isinstance(raw, dict):
                 for k, v in raw.items():
@@ -184,21 +186,17 @@ class PoolBadMarkMixin:
                             k,
                             v,
                         )
-        except Exception:
-            pass
         self._bad_ttl_by_cause = table
 
     def _bad_ttl_for(self, cause) -> float:
         """TTL du bad-mark selon la cause ; ``_bad_ttl`` legacy sinon."""
-        try:
+        with contextlib.suppress(Exception):
             table = getattr(self, "_bad_ttl_by_cause", None) or {}
             if cause is not None and cause in table:
                 v = table[cause]
                 if v is None:
                     return self._bad_ttl
                 return max(0.0, float(v))
-        except Exception:
-            pass
         return self._bad_ttl
 
     def _pool_floor(self) -> int:
@@ -269,7 +267,7 @@ class PoolBadMarkMixin:
         self._dirty_state = True
         if isinstance(target, Socks5Endpoint):
             if _socks5_override:
-                try:
+                with contextlib.suppress(Exception):
                     logger.warning(
                         "[pool] invariant_n2 socks5 gardé sur %s (cause=%s) — %d/%d sains",
                         getattr(target, "pid", "?"),
@@ -277,16 +275,12 @@ class PoolBadMarkMixin:
                         self._socks5_healthy_others(target),
                         min(3, max(1, len(self._socks5_enabled_eps()) - 1)),
                     )
-                except Exception:
-                    pass
             if getattr(target, "managed", False) and (
                 cause in ("rate_limit", "quota")
                 or (bool(getattr(self, "socks5_mode", False)) and cause == "timeout")
             ):
-                try:
+                with contextlib.suppress(Exception):
                     self._request_warp_rotation(target, cause)
-                except Exception:
-                    pass
             return
         # [6/6] Un timeout pendant que la station prouve encore des 200
         # (preuves client fraîches, ledger chaud) ne doit JAMAIS la retirer
@@ -297,7 +291,7 @@ class PoolBadMarkMixin:
         # récent sur l'IP courante vaut preuve de vie — on garde le marqueur
         # traçable mais dégradé (servable en dernier recours), jamais bloquant.
         if cause == "timeout":
-            try:
+            with contextlib.suppress(Exception):
                 _cur_ip = str(getattr(target, "current_ip", "") or "").strip()
                 _fresh_proof = False
                 for _m in ("deepseek-v4.1-flash-free", "muse-ember-1.1-free", "mimo-v2.6-flash-free"):
@@ -307,13 +301,9 @@ class PoolBadMarkMixin:
                         break
                 if _fresh_proof and _cur_ip:
                     per["degraded_override"] = True
-                    try:
+                    with contextlib.suppress(Exception):
                         self.save_pool_state()
-                    except Exception:
-                        pass
                     return
-            except Exception:
-                pass
         # Éligibilité APRÈS marque (sans l'override courant : il est recalculé).
         per["degraded_override"] = False
         try:
@@ -337,10 +327,8 @@ class PoolBadMarkMixin:
             )
         else:
             per["degraded_override"] = False
-        try:
+        with contextlib.suppress(Exception):
             self.save_pool_state()
-        except Exception:
-            pass
 
     def _request_warp_rotation(self, endpoint: Socks5Endpoint, cause: str) -> bool:
         rt = get_runtime()
@@ -369,11 +357,9 @@ class PoolBadMarkMixin:
                 provider = str(getattr(ep, "provider", "") or "").strip().lower()
                 if provider in ("", "warp", "static"):
                     continue
-                try:
+                with contextlib.suppress(Exception):
                     if not self._socks5_usable(ep, exclude_approaching=False):
                         continue
-                except Exception:
-                    pass
                 out.add(provider)
         except Exception:
             return set()
@@ -395,12 +381,10 @@ class PoolBadMarkMixin:
                     continue
                 if not self._socks5_usable(other, exclude_approaching=False):
                     continue
-                try:
+                with contextlib.suppress(Exception):
                     ip = self._ledger_ip(other)
                     if ip and ledger is not None and ledger.is_exhausted(ip, None):
                         continue
-                except Exception:
-                    pass
                 return True
         except Exception:
             return True
@@ -494,7 +478,7 @@ class PoolBadMarkMixin:
                         if _bad_check(_mid, ep):
                             model_blocked = True
                             break
-                    except Exception:
+                    except Exception:  # noqa: S112
                         continue
             per = self._per_station(ep)
             bad_cause = str(per.get("bad_cause") or "")
@@ -565,7 +549,7 @@ class PoolBadMarkMixin:
                 and bad_cause not in _retry_causes
             ):
                 continue
-            try:
+            with contextlib.suppress(Exception):
                 if duplicate:
                     cause = "duplicate_block"
                 elif model_blocked:
@@ -579,7 +563,7 @@ class PoolBadMarkMixin:
                 # laisse servir au lieu de recréer WARP : la politique décide
                 # et l'endpoint de repli est déjà dans le pool.
                 if cause == "exhausted" and getattr(self, "_fallback_policy", None) is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         from free.fallback import FallbackTrigger
 
                         _decision = self._fallback_policy.evaluate(
@@ -593,8 +577,6 @@ class PoolBadMarkMixin:
                         if _decision.action == "fallback":
                             entry["cause"] = "fallback"
                             continue
-                    except Exception:
-                        pass
                 # [011] Ne jamais lancer toute la flotte en rotation sur un
                 # même scan : chaque rotation recrée un conteneur et le rend
                 # momentanément suspect. Deux au plus par scan, le reste part
@@ -605,8 +587,6 @@ class PoolBadMarkMixin:
                 if self._request_warp_rotation(ep, cause):
                     entry["requested"] = True
                     started += 1
-            except Exception:
-                pass
         self._last_rotation_scan = scan
         return started
 

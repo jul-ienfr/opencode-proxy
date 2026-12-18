@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -155,15 +156,13 @@ def register_vpn_status_routes(
         if isinstance(data, dict):
             cached_ip = stats_cache.get("ip_stats")
             data["ip_stats"] = cached_ip if cached_ip is not None else {}
-            try:
+            with contextlib.suppress(Exception):
                 ip_stats_db = ip_stats_db_getter()
                 running = getattr(ip_stats_db, "_running_task", None)
                 if running is None or running.done():
                     ip_stats_db._running_task = asyncio.create_task(
                         ip_stats_db(shared_state.vpn_manager)
                     )
-            except Exception:
-                pass
             rotation = getattr(shared_state, "shared_rotation", None)
             if rotation is not None:
                 data["shared_rotation"] = rotation.get_status()
@@ -234,12 +233,10 @@ def register_vpn_status_routes(
             except Exception:
                 if getattr(shared_state, "boot_error", None):
                     data["boot_error"] = shared_state.boot_error
-            try:
+            with contextlib.suppress(Exception):
                 from vpn.manager import docker_daemon_status
 
                 data["docker_daemon"] = docker_daemon_status()
-            except Exception:
-                pass
             data["config_yaml_dirty"] = (
                 config_yaml_mtime() != config_yaml_known_mtime_getter()
             )
@@ -263,7 +260,7 @@ def register_vpn_status_routes(
                 )
             except Exception:
                 data["egress_providers"] = []
-            try:
+            with contextlib.suppress(Exception):
                 from latency_rotation import get_engine
 
                 engine = (
@@ -292,14 +289,10 @@ def register_vpn_status_routes(
                     ),
                     1,
                 )
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 from free.quality import get_quality_registry
 
                 data["quality"] = get_quality_registry().status()
-            except Exception:
-                pass
             data["socks5"] = {
                 "proxies": socks5_payload(shared_state.free_ip_pool),
                 "rotate": socks5_auto_rotate_state(),
@@ -346,17 +339,15 @@ def register_vpn_status_routes(
             try:
                 strict_union: set[str] = set()
                 for route in settings.ROUTES.values():
-                    try:
+                    with contextlib.suppress(Exception):
                         geo = settings.resolve_geo(route)
                         effective = geo.get("effective_allowed", set())
                         if isinstance(effective, set):
                             strict_union |= effective
-                    except Exception:
-                        pass
                 data["geo_strict_union"] = sorted(strict_union)
             except Exception:
                 data["geo_strict_union"] = []
-            try:
+            with contextlib.suppress(Exception):
                 current_country = None
                 manager_countries: list[str] = []
                 for manager in managers:
@@ -365,16 +356,14 @@ def register_vpn_status_routes(
                         "_current_country",
                         None,
                     ):
-                        manager_countries.append(manager._current_country)
+                        manager_countries.append(manager._current_country)  # noqa: PERF401
                 any_effective: set[str] = set()
                 for route in settings.ROUTES.values():
-                    try:
+                    with contextlib.suppress(Exception):
                         geo = settings.resolve_geo(route)
                         effective = geo.get("effective_allowed", set())
                         if isinstance(effective, set):
                             any_effective |= effective
-                    except Exception:
-                        pass
                 for country in manager_countries:
                     if country in any_effective:
                         current_country = country
@@ -384,7 +373,7 @@ def register_vpn_status_routes(
                 data["current_country"] = current_country
                 allowed_for = []
                 for key, route in settings.ROUTES.items():
-                    try:
+                    with contextlib.suppress(Exception):
                         geo = settings.resolve_geo(route)
                         effective = geo.get("effective_allowed", set())
                         if (
@@ -393,11 +382,7 @@ def register_vpn_status_routes(
                             and current_country in effective
                         ):
                             allowed_for.append(key)
-                    except Exception:
-                        pass
                 data["current_country_allowed_for"] = allowed_for
-            except Exception:
-                pass
             countries = {}
             for manager in managers:
                 if manager is None:
@@ -415,7 +400,7 @@ def register_vpn_status_routes(
             data["refreshed_at"] = refreshed_at
             data["refresh_error"] = refresh_error
             data["status_age_s"] = status_age_s
-            try:
+            with contextlib.suppress(Exception):
                 free_parallel = (
                     settings.FREE_PARALLEL
                     if hasattr(settings, "FREE_PARALLEL")
@@ -432,9 +417,7 @@ def register_vpn_status_routes(
                     if count >= 2 and not enabled_parallel
                     else None
                 )
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 last_401 = None
                 eof_count = 0
                 for manager in managers:
@@ -463,9 +446,7 @@ def register_vpn_status_routes(
                 data["control_401_badge"] = bool(
                     last_401 and (time.time() - last_401) < 300
                 )
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 import shared_state as supervisor_state
 
                 supervisors = []
@@ -520,8 +501,6 @@ def register_vpn_status_routes(
                         }
                     )
                 data["supervisors"] = supervisors
-            except Exception:
-                pass
         return data
 
 

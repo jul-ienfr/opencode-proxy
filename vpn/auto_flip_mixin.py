@@ -5,6 +5,8 @@ Historique serveurs récents, mode mixte (wireguard/openvpn), décision d'auto-f
 
 from __future__ import annotations
 
+import contextlib
+
 from vpn._runtime import get_runtime
 
 
@@ -85,10 +87,8 @@ class VpnAutoFlipMixin:
             self._ovpn_protocol = _proto
             self._ovpn_protocol_effective = _proto
             self._ovpn_endpoint_port_effective = "443" if _proto == "tcp" else "1194"
-            try:
+            with contextlib.suppress(Exception):
                 self._ovpn_endpoint_port = self._ovpn_endpoint_port_effective
-            except Exception:
-                pass
         logger.info("[stacks] s%s→%s (flotte mixte auto)", self._station, slot)
         return slot
 
@@ -168,7 +168,7 @@ class VpnAutoFlipMixin:
         # OV → proto opposé AVANT WG — UNIQUEMENT si ov_auth_cascade_enabled.
         # Pendant un blocage compte, chaque flip = recreate = AUTH fraîches hors
         # budgets → on laisse retomber le ban au lieu d'y contribuer.
-        if len(self._auth_failed_window) >= self._auto_ov_fail_threshold:
+        if len(self._auth_failed_window) >= self._auto_ov_fail_threshold:  # noqa: SIM102
             if self._cascade_enabled and getattr(self, "_ov_auth_cascade_enabled", False):
                 try:
                     _global_rem = _auth_cooldown_remaining()
@@ -300,7 +300,7 @@ class VpnAutoFlipMixin:
         if self._stack_effective == "openvpn":
             # OV manual: try all OV ports/protocols (udp 1194 -> tcp 443 -> tcp 8443
             # via OPENVPN_ENDPOINT_PORT if needed) but never flip to WG.
-            if self._egress_failures >= self._auto_wg_egress_ticks:
+            if self._egress_failures >= self._auto_wg_egress_ticks:  # noqa: SIM102
                 if self._watchdog_backoff.consecutive_failures >= 1 or self._restart_churn:
                     if getattr(self, "_ovpn_protocol_effective", "udp") == "udp":
                         return ("openvpn", "emergency OV UDP dead -> TCP, recovery failed")

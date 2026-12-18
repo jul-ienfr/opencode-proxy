@@ -81,7 +81,7 @@ def test_reload_unchanged_mtime_is_noop(isolated_routes, monkeypatch):
     before = dict(_cfg.ROUTES)
     assert _cfg.CUSTOM_ROUTES == {}
     _cfg.maybe_reload_custom_routes()  # same mtime → no-op
-    assert _cfg.ROUTES == before
+    assert before == _cfg.ROUTES
     assert _cfg.CUSTOM_ROUTES == {}
 
 
@@ -184,7 +184,7 @@ def test_route_version_bumped_on_mutations(isolated_yaml):
     _cfg._config_yaml_mtime -= 1  # ≠ mtime réel → force le re-read du YAML
     _cfg._custom_routes_last_check = 0.0  # désarme le rate-limit
     _cfg.maybe_reload_custom_routes()
-    assert _cfg.ROUTE_VERSION > v1
+    assert v1 < _cfg.ROUTE_VERSION
     assert _cfg.CUSTOM_ROUTES.get("c", {}).get("model") == "mimo-v2.5-free"
 
 
@@ -201,7 +201,7 @@ def test_save_env_rebuilds_sorted_routes_and_bumps(tmp_path, monkeypatch):
     try:
         assert _cfg.SORTED_ROUTES is not None
         assert isinstance(_cfg.SORTED_ROUTES, list)
-        assert _cfg.ROUTE_VERSION > old_version
+        assert old_version < _cfg.ROUTE_VERSION
     finally:
         _cfg.SORTED_ROUTES = old_sorted
 

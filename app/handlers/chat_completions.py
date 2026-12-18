@@ -8,6 +8,8 @@ façade.
 
 from __future__ import annotations
 
+import contextlib
+
 # ruff: noqa: F821, F841  # noms de la façade injectés par le proxy runtime
 from fastapi import Request
 
@@ -743,7 +745,6 @@ async def chat_completions(request: Request):
                         if _ch_condensed:
                             try:
                                 _ch_retry: dict | None = dict(body) if isinstance(body, dict) else {}
-                                assert isinstance(_ch_retry, dict)
                                 if isinstance(_ch_retry.get("messages"), list):
                                     _ch_retry["messages"] = list(_ch_condensed)
                                 else:
@@ -751,12 +752,10 @@ async def chat_completions(request: Request):
                                 if isinstance(_ch_retry, dict):
                                     _ch_retry["model"] = model_id
                                     _ch_retry["stream"] = False
-                                    try:
+                                    with contextlib.suppress(Exception):
                                         _ch_map = body.get(_TOOL_NAME_MAP_KEY)
                                         if _ch_map is not None:
                                             _ch_retry[_TOOL_NAME_MAP_KEY] = _ch_map
-                                    except Exception:
-                                        pass
                                     try:
                                         _ch_tunnel = bool(getattr(request.state, "_geo_force_tunnel", False))
                                     except Exception:
@@ -783,7 +782,8 @@ async def chat_completions(request: Request):
                                 _ch_condensed = None
                             else:
                                 if _ch_r2.status_code == 200:
-                                    assert isinstance(_ch_retry, dict)
+                                    if not isinstance(_ch_retry, dict):
+                                        raise RuntimeError("retry body missing after 200")
                                     body = _ch_retry
                                     paid_body = (
                                         _chat_to_responses_request(_ch_retry) if "/responses" in endpoint else _ch_retry
@@ -1047,7 +1047,7 @@ async def chat_completions(request: Request):
                         forced_pool=_free_forced_pool,
                     ) as resp:
                         if _using_free:
-                            try:
+                            with contextlib.suppress(Exception):
                                 _free_done_station = _free_attempt_station() or (
                                     resp._ttfb_ctx[0] if getattr(resp, "_ttfb_ctx", None) else None
                                 )
@@ -1056,8 +1056,6 @@ async def chat_completions(request: Request):
                                     or getattr(resp, "_free_ip", "")
                                     or ""
                                 )
-                            except Exception:
-                                pass
                         else:
                             _free_done_station = None
                             _free_done_ip = ""
@@ -2553,7 +2551,7 @@ async def chat_completions(request: Request):
                 )
                 async with _stream_ctx as resp:
                     if _using_free:
-                        try:
+                        with contextlib.suppress(Exception):
                             _free_done_station = _free_attempt_station() or (
                                 resp._ttfb_ctx[0] if getattr(resp, "_ttfb_ctx", None) else None
                             )
@@ -2562,8 +2560,6 @@ async def chat_completions(request: Request):
                                 or getattr(resp, "_free_ip", "")
                                 or ""
                             )
-                        except Exception:
-                            pass
                     else:
                         _free_done_station = None
                         _free_done_ip = ""
@@ -2851,7 +2847,7 @@ async def chat_completions(request: Request):
                             data_str = line[5:].strip()
                             try:
                                 ev = _json_loads(data_str)
-                            except Exception:
+                            except Exception:  # noqa: S112
                                 continue
                             etype = ev.get("type", "")
 
@@ -3121,11 +3117,9 @@ async def chat_completions(request: Request):
                     request_body=request_body,
                 )
                 if total_input:
-                    try:
+                    with contextlib.suppress(Exception):  # noqa: SIM117
                         with _token_lock:
                             _token_usage[model_id]["input"] += total_input
-                    except Exception:
-                        pass
                 if started:
                     yield _chunk({}, "stop")
                     yield b"data: [DONE]\n\n"

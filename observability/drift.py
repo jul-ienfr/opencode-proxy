@@ -20,18 +20,18 @@ personne ne peut rien faire — le défaut exact qui a rendu l'audit initial bru
 
 from __future__ import annotations
 
+import contextlib
+
 __all__ = ["annotate", "compute", "summarise"]
 
 
 def _as_set(values) -> set[str]:
     out: set[str] = set()
-    try:
+    with contextlib.suppress(Exception):
         for value in values or ():
             text = str(value).strip()
             if text:
                 out.add(text)
-    except Exception:
-        pass
     return out
 
 
