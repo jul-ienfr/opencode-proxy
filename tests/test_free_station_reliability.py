@@ -36,7 +36,12 @@ class _RelStation:
 
 def _cfg(**over):
     cfg = {
-        "ip_quota": {"enabled": True, "quota_reserve_pct": 10, "rotation_threshold_pct": 20},
+        "ip_quota": {
+            "enabled": True,
+            "quota_mode": "estimate",
+            "quota_reserve_pct": 10,
+            "rotation_threshold_pct": 20,
+        },
         "station_health": {"strict": True, "max_effective_age_s": 60},
         "rotation_planner": {"enabled": True, "spare_ready": False},
         "quota_per_ip_by_model": {"m": 20},

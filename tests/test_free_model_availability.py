@@ -146,6 +146,57 @@ def test_pool_transient_429_does_not_mark(tmp_path):
     assert store.get("nordvpn", "8.8.8.8") is None
 
 
+def test_pool_quota_429_capped_after_200_gets_short_spent(tmp_path):
+    """[cooldown-quota-apres-200] Un 429 quota avec RA tronqué au plafond
+    (1200 s) après un 200 prouvé récent ne pare pas l'IP jusqu'à minuit :
+    cooldown court 120 s, comme le ledger."""
+    import time as _time
+
+    class _RecentProofStub(_StubPool):
+        def _recent_200_proof(self, *a, **k):  # noqa: ARG002
+            return True
+
+        def _get_ledger(self):
+            return None
+
+    store = _store(tmp_path)
+    pool = _RecentProofStub(store)
+    station = types.SimpleNamespace(current_ip="9.9.9.9")
+    before = _time.time()
+    FreeIPPool._note_ip_state_quota(
+        pool, "m", station, None, None, "FreeUsageLimitError", 1200
+    )
+    st = store.get("nordvpn", "9.9.9.9")
+    assert st is not None and st.state == SPENT
+    assert before + 110 <= st.reset_at <= before + 130
+
+
+def test_recent_200_proof_reads_persisted_ledger_and_evidence(monkeypatch):
+    """Synthèse : la preuve 200 récente est retrouvée hors mémoire (ledger)."""
+    import time as _time
+
+    now_wall = _time.time()
+
+    class _Ledger:
+        def verdict(self, ip, model):  # noqa: ARG002
+            return {"last_ok_at": now_wall - 10.0}
+
+    class _Pool:
+        _recent_200_proof = FreeIPPool._recent_200_proof
+
+        def _model_ip_state(self, *a, **k):  # noqa: ARG002
+            return {}
+
+        def _get_ledger(self):
+            return _Ledger()
+
+        def _ledger_ip(self, station, ip=None):  # noqa: ARG002
+            return "1.2.3.4"
+
+    pool = _Pool()
+    assert pool._recent_200_proof("deepseek-v4.1-flash-free", object()) is True
+
+
 # -- T319 : client_usable exige une preuve 200 ------------------------------
 
 

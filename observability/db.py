@@ -295,6 +295,11 @@ _REQUEST_COLUMN_MIGRATIONS = [
     ("client_request_id", "NULL"),
     ("attempt_no", "NULL"),
     ("final_status", "NULL"),
+    # [429-client 2026-12-16] Classe du 429 free (quota/format/session/upstream)
+    # et échéance de réessai fournisseur : sans elles, un refus n'est
+    # attribuable qu'en fouillant debug.log.
+    ("429_class", "NULL"),
+    ("reset_at", "NULL"),
 ]
 
 _INSERT_REQUESTS_SQL = """
@@ -303,8 +308,9 @@ _INSERT_REQUESTS_SQL = """
         protocol, is_stream, thinking, effort, client_ip, account_alias, tools, tools_used,
         request_body, response_body, client_user_agent, free_model_ip, identity, geo_country, geo_blocked,
         geo_direct_country, geo_direct_ip, geo_via_vpn, geo_allowed, station, free_status, paid_status,
-        ttfb_ms, stop_reason, aborted, server_host, client_request_id, attempt_no, final_status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ttfb_ms, stop_reason, aborted, server_host, client_request_id, attempt_no, final_status,
+        "429_class", reset_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 # Tables cibles acceptées sous forme de tuple taggé ``(table, payload)`` dans
@@ -538,7 +544,9 @@ def init_requests_schema_fast(conn: sqlite3.Connection, *, busy_timeout: int, ca
         if _col in _existing_cols:
             continue
         try:
-            conn.execute(f"ALTER TABLE requests ADD COLUMN {_col} TEXT DEFAULT {_default}")
+            # Identifiant quoté : `429_class` commence par un chiffre et n'est
+            # pas un token valide sans guillemets.
+            conn.execute(f'ALTER TABLE requests ADD COLUMN "{_col}" TEXT DEFAULT {_default}')
         except sqlite3.OperationalError:
             pass
     if "station" not in _existing_cols:
@@ -578,7 +586,8 @@ def migrate_and_canary(conn: sqlite3.Connection, *, report: dict | None = None) 
             _record_maintenance_error(f"index {stmt}", e)
     for col, default in _REQUEST_COLUMN_MIGRATIONS:
         try:
-            conn.execute(f"ALTER TABLE requests ADD COLUMN {col} TEXT DEFAULT {default}")
+            # Guillemets obligatoires pour `429_class` (identifiant numérique).
+            conn.execute(f'ALTER TABLE requests ADD COLUMN "{col}" TEXT DEFAULT {default}')
             added.append(col)
         except Exception as e:
             # Colonne déjà présente = cas nominal (IF NOT EXISTS indisponible
@@ -720,8 +729,8 @@ def insert_sync(
     *,
     debug_fn,
 ) -> None:
-    """Synchronous DB insert d'un tuple SQL complet (32 colonnes) — appelé
-    via thread pool.
+    """Synchronous DB insert d'un tuple SQL complet (même arité que
+    ``_INSERT_REQUESTS_SQL``) — appelé via thread pool.
 
     Batches commits: accumulates INSERTs and commits every commit_batch
     inserts or every commit_interval seconds, whichever comes first.
@@ -1115,7 +1124,8 @@ def archive_old_rows(conn: sqlite3.Connection, db_path: str, days: int = ARCHIVE
     if "arch.requests" not in table_ddl:
         _record_maintenance_error("archive ddl", ValueError(f"DDL inattendue: {schema_row[0][:80]}"))
         return 0, []
-    col_list = ", ".join(col_names)
+    # Guillemets : `429_class` n'est pas un identifiant SQL nu valide.
+    col_list = ", ".join(f'"{c}"' for c in col_names)
     moved_months: list[str] = []
     moved = 0
     for month in months:

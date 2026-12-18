@@ -126,12 +126,18 @@ _RETRYABLE_MARKERS = (
 
 #: Erreurs produites par le proxy lui-meme (rate limiter client) : les
 #: rejouer ne fait que consommer un jeton de plus.
+#: [429-client 2026-12-16] Exception : le refus « Free quota exhausted » qui
+#: RELAIE un 429 amont porte une origine explicite (champ JSON error.origin
+#: ou en-tete X-Free-Origin = upstream-429) et reste rejouable ; seul le
+#: refus local du preflight (sans cette origine, ou origin=local) n'est
+#: pas rejoue. Voir _is_upstream_429_refusal ci-dessous.
 _LOCAL_RATE_LIMIT_MARKERS = (
     "rate limit exceeded. please retry shortly.",
     '"code":"rate_limit_exceeded"',
     '"code": "rate_limit_exceeded"',
-    # Refus local du preflight free : le proxy a deja decide que tous les
-    # tunnels sont en cooldown. Rejouer immediatement ne peut pas le corriger.
+    # Refus free « quota » : NE PAS livrer au premier essai quand il relaie un
+    # 429 amont (voir _is_upstream_429_refusal). Le preflight local garde
+    # cette politique : tous les tunnels sont en cooldown, rejouer n'aide pas.
     "free quota exhausted on all vpn stations",
 )
 
@@ -265,6 +271,51 @@ def _looks_local_rate_limit(headers: list[tuple[bytes, bytes]] | None, chunk: by
     except Exception:
         return False
     return any(marker in low for marker in _LOCAL_RATE_LIMIT_MARKERS)
+
+
+#: [429-client 2026-12-16] Marqueur d'origine pose par le proxy sur un refus
+#: qui RELAIE un 429 amont (une IP a servi, l'amont a refuse). Meme famille
+#: de message que le refus local du preflight, mais rejouable : une autre
+#: sortie peut encore aboutir. Le refus purement local ne porte pas
+#: l'en-tete et garde la politique « ne pas rejouer ».
+_UPSTREAM_429_ORIGIN = "upstream-429"
+
+
+def _is_upstream_429_refusal(headers: list[tuple[bytes, bytes]] | None, chunk: bytes) -> bool:
+    """True si le 429 est la traduction d'un refus AMONT (rejouable).
+
+    Deux porteurs, l'un ou l'autre suffit :
+      * en-tete ``x-free-origin: upstream-429`` (chemin non-stream) ;
+      * champ JSON ``error.origin == "upstream-429"`` (chemin stream, qui
+        ne peut pas poser d'en-tete apres coup).
+    """
+    if headers:
+        try:
+            raw = _header_value(headers, b"x-free-origin")
+            if raw and raw.strip().lower() == _UPSTREAM_429_ORIGIN:
+                return True
+        except Exception:
+            pass
+    try:
+        text = bytes(chunk).decode("utf-8", "replace")
+    except Exception:
+        return False
+    # Le refus part parfois enveloppe de flux (`data: {...}\n\ndata: [DONE]`)
+    # tout en gardant un content-type JSON : un simple json.loads echouerait et
+    # le rejeu serait perdu. On reconnait donc aussi la forme texte exacte.
+    low = text.lower()
+    if '"origin":"upstream-429"' in low or '"origin": "upstream-429"' in low:
+        return True
+    try:
+        payload = json.loads(text)
+    except Exception:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    err = payload.get("error")
+    if not isinstance(err, dict):
+        return False
+    return str(err.get("origin") or "").strip().lower() == _UPSTREAM_429_ORIGIN
 
 
 def _is_stream_request(scope: dict, body: bytes) -> bool:
@@ -808,7 +859,16 @@ class RetryUntilSuccessMiddleware:
 
                 # Rien n'a encore ete envoye : le statut est encore libre.
                 if is_retryable_status(at.status, policy.retry_statuses):
-                    if at.status == 429 and _looks_local_rate_limit(at.headers, body):
+                    # [429-client 2026-12-16] Un refus qui RELAIE un 429 amont
+                    # reste rejouable : une autre sortie peut aboutir (mesure :
+                    # 200 sur une autre station 1 s apres le refus). Seul le
+                    # refus local du preflight (« plus aucune sortie ») est
+                    # livre tel quel.
+                    if (
+                        at.status == 429
+                        and _looks_local_rate_limit(at.headers, body)
+                        and not _is_upstream_429_refusal(at.headers, body)
+                    ):
                         await self._commit(send, at, message)
                         return
                     at.retry = True

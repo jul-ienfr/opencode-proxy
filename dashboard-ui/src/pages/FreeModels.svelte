@@ -47,6 +47,7 @@
   interface CapacitySummary {
     target_slots?: number;
     total_usable?: number;
+    total_reserve?: number;
     verdict?: string;
   }
 
@@ -63,6 +64,14 @@
   });
 
   const capacity = $derived(capacityQ.data ?? {});
+  // [2026-12-16] Aucune preuve 200 revenue mais des tunnels joignables :
+  // « en réserve », pas « aucune station utilisable ». Le verdict backend
+  // reste inchangé (il exige une preuve) ; seul l'affichage est nuancé.
+  const capacityVerdict = $derived(
+    (capacity.total_usable ?? 0) === 0 && (capacity.total_reserve ?? 0) > 0
+      ? 'reserve'
+      : (capacity.verdict ?? 'insufficient')
+  );
 
   const inv = $derived(inventoryQ.data ?? {});
   const counts = $derived(inv.counts ?? {});
@@ -140,12 +149,16 @@
 {#if active === 'overview'}
 <button
   type="button"
-  class="capacity-chip capacity-chip--{capacity.verdict ?? 'insufficient'}"
+  class="capacity-chip capacity-chip--{capacityVerdict}"
   onclick={() => navigateSub('egress')}
 >
   <span class="capacity-chip-label">{t('free_models.capacity_title')}</span>
   <strong>{capacity.total_usable ?? 0} / {capacity.target_slots ?? 6}</strong>
-  <span>{t(`free_models.capacity_verdict_${capacity.verdict ?? 'insufficient'}`)}</span>
+  {#if capacityVerdict === 'reserve'}
+    <span>{capacity.total_reserve} {t('free_models.capacity_reserve')}</span>
+  {:else}
+    <span>{t(`free_models.capacity_verdict_${capacity.verdict ?? 'insufficient'}`)}</span>
+  {/if}
 </button>
 <Card title={t('free_models.inventory')}>
   <div class="inventory-head">
@@ -343,6 +356,14 @@
   }
 
   .capacity-chip--degraded strong {
+    color: var(--warn);
+  }
+
+  .capacity-chip--reserve {
+    border-color: var(--warn);
+  }
+
+  .capacity-chip--reserve strong {
     color: var(--warn);
   }
 

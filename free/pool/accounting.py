@@ -63,9 +63,30 @@ def egress_endpoint_counts(pool: Any) -> dict[str, dict[str, int]]:
             if pool._socks5_client_usable(endpoint):
                 out[name]["transport_usable"] += 1
                 try:
+                    # [verdict multi-modèles 2026-12-16] Un endpoint prouvé
+                    # pour un autre free que le dernier modèle demandé reste
+                    # utilisable (même règle que client_station_verdict).
+                    models = list(proof_models)
+                    try:
+                        from free.station_evidence import tunnel_identity
+
+                        identity = tunnel_identity(endpoint)
+                        if (
+                            identity is not None
+                            and getattr(endpoint, "_client_evidence_identity", None)
+                            == identity
+                        ):
+                            models.extend(
+                                str(item)
+                                for item in (
+                                    getattr(endpoint, "_client_evidence", {}) or {}
+                                )
+                            )
+                    except Exception:
+                        pass
                     proven = any(
                         pool.model_bucket_usable(m, endpoint)
-                        for m in proof_models
+                        for m in dict.fromkeys(models)
                     )
                 except Exception:
                     proven = False

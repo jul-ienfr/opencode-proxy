@@ -236,3 +236,52 @@ async def test_compose_success_updates_the_transport_cache():
     assert first.ok and second.ok
     assert len(compose.calls) == 1
     assert len(control.calls) == 1
+
+
+async def test_in_place_only_uses_control_plane_with_a_stale_image():
+    control = FakeControlPlane(
+        "wireguard", BindResult(True, "a", egress_ip="1.1.1.1")
+    )
+    compose = FakeCompose(
+        BindResult(True, "a", egress_ip="2.2.2.2"), image_stale=True
+    )
+    binder = HybridBinder(control=control, compose=compose, allow_compose=False)
+
+    result = await binder.assign(2, "a.nordvpn.com", vpn_type="wireguard")
+
+    assert result.ok
+    assert result.egress_ip == "1.1.1.1"
+    assert len(control.calls) == 1
+    assert compose.calls == []
+
+
+async def test_in_place_only_uses_control_plane_despite_dns_mode():
+    control = FakeControlPlane(
+        "wireguard", BindResult(True, "a", egress_ip="1.1.1.1")
+    )
+    compose = FakeCompose(BindResult(True, "a", egress_ip="2.2.2.2"))
+    binder = HybridBinder(control=control, compose=compose, allow_compose=False)
+
+    result = await binder.assign(
+        2, "a.nordvpn.com", vpn_type="wireguard", dns_mode="plain"
+    )
+
+    assert result.ok
+    assert result.egress_ip == "1.1.1.1"
+    assert len(control.calls) == 1
+    assert compose.calls == []
+
+
+async def test_in_place_only_keeps_the_control_failure_cause_visible():
+    control = FakeControlPlane(
+        "wireguard", BindResult(False, "a", error="control-no-egress")
+    )
+    compose = FakeCompose(BindResult(True, "a", egress_ip="2.2.2.2"))
+    binder = HybridBinder(control=control, compose=compose, allow_compose=False)
+
+    result = await binder.assign(2, "a.nordvpn.com", vpn_type="wireguard")
+
+    assert not result.ok
+    assert result.error == "in-place-only:control-no-egress"
+    assert len(control.calls) == 1
+    assert compose.calls == []

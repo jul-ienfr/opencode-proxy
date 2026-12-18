@@ -23,6 +23,12 @@ _RESTART_CALLBACK = None
 _RESTART_LOCK = threading.Lock()
 _RESTART_TIMES: list[float] = []
 _MAX_RESTARTS_PER_MIN = 3
+# Un seul échec d'accept peut déclencher plusieurs callbacks dans la même
+# seconde (même socket mourant) : sans dédup, ces rafales comptaient comme
+# 3 restarts et forçaient os._exit(1) → chute du processus.
+_RESTART_IN_PROGRESS = False
+_LAST_RESTART_TS = 0.0
+_RESTART_DEDUPE_S = 5.0
 
 
 def set_restart_callback(callback) -> None:
@@ -33,9 +39,14 @@ def set_restart_callback(callback) -> None:
 
 
 def _restart() -> None:
-    global _RESTART_CALLBACK
+    global _RESTART_CALLBACK, _RESTART_IN_PROGRESS, _LAST_RESTART_TS
     now = time.time()
     with _RESTART_LOCK:
+        # Rafale du même incident : un restart est déjà en cours ou vient
+        # d'être déclenché il y a < 5 s → ignorer (ne pas compter).
+        if _RESTART_IN_PROGRESS or (now - _LAST_RESTART_TS) < _RESTART_DEDUPE_S:
+            logger.debug("socket guard: restart déjà en cours — événements ignorés")
+            return
         _RESTART_TIMES[:] = [t for t in _RESTART_TIMES if now - t < 60.0]
         if len(_RESTART_TIMES) >= _MAX_RESTARTS_PER_MIN:
             logger.error(
@@ -44,15 +55,21 @@ def _restart() -> None:
             )
             os._exit(1)
         _RESTART_TIMES.append(now)
-    callback = _RESTART_CALLBACK
-    if callback is None:
-        logger.error("socket guard: aucun restart in-process — sortie")
-        os._exit(1)
+        _LAST_RESTART_TS = now
+        _RESTART_IN_PROGRESS = True
     try:
-        callback()
-    except Exception:
-        logger.exception("socket guard: restart in-process échoué — sortie")
-        os._exit(1)
+        callback = _RESTART_CALLBACK
+        if callback is None:
+            logger.error("socket guard: aucun restart in-process — sortie")
+            os._exit(1)
+        try:
+            callback()
+        except Exception:
+            logger.exception("socket guard: restart in-process échoué — sortie")
+            os._exit(1)
+    finally:
+        with _RESTART_LOCK:
+            _RESTART_IN_PROGRESS = False
 
 
 def _is_listen_failure(context: dict) -> bool:

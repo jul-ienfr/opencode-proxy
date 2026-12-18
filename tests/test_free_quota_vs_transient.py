@@ -130,6 +130,9 @@ def test_real_quota_429_keeps_historic_message():
     assert payload["error"]["message"] == "Free quota exhausted on all VPN stations. Retry after 45s."
     assert payload["error"]["type"] == "rate_limit_error"
     assert resp.headers["Retry-After"] == "45"
+    # [429-client 2026-12-16] Le refus relaie un 429 AMONT : origine explicite
+    # pour que le middleware de rejeu ne le livre pas au premier essai.
+    assert resp.headers["X-Free-Origin"] == "upstream-429"
 
 
 # ── 3. on_quota_exhausted(quota=False) : pas de rotation ─────────────────
@@ -387,6 +390,55 @@ def test_mark_transient_429_feeds_breaker_without_rotation(monkeypatch):
 
     assert launched == [], "un 429 transitoire ne rotationne pas"
     assert len(pool._upstream_429_log) == 3
+    assert pool._upstream_event_active() is True
+
+
+def _arm_transient_pool(monkeypatch, nstations=3):
+    import opencode as oc
+
+    pool, stations = _iso_pool(nstations)
+    pool._upstream_event_threshold = 3
+    pool._launch_rotation = lambda station, forced_pool=None, **kw: None
+    monkeypatch.setattr(oc, "_free_ip_pool", pool)
+    monkeypatch.setattr(oc, "_record_global_429", lambda: None)
+    monkeypatch.setattr(oc, "_note_free_429", lambda model: None)
+    monkeypatch.setattr(oc, "_set_free_cooldown", lambda *a, **k: None)
+    monkeypatch.setattr(oc._cfg_settings, "get_429_action", lambda: "both")
+    return oc, pool, stations
+
+
+def test_internal_retries_of_one_client_do_not_declare_an_upstream_event(monkeypatch):
+    """[429-client 2026-12-16] Trois rejeux d'UNE requête client = 3 signaux,
+    mais une seule source : ce n'est pas une vague amont, aucune rotation à
+    geler pour tout le service (cas mesuré du 2026-12-16 10:09:56Z)."""
+    from streaming.retry_until_success import client_request_id_var
+
+    oc, pool, stations = _arm_transient_pool(monkeypatch)
+    token = client_request_id_var.set("cr_meme_requete")
+    try:
+        for st in stations:
+            oc._mark_free_stations_429("m", "30", stations=[st], body=UNAVAILABLE)
+    finally:
+        client_request_id_var.reset(token)
+
+    assert len(pool._upstream_429_log) == 3
+    assert pool._upstream_event_active() is False, (
+        "les rejeux internes d'un client ne doivent pas geler les rotations"
+    )
+
+
+def test_two_distinct_clients_do_declare_the_upstream_event(monkeypatch):
+    """Deux clients distincts qui voient le même refus = cause commune."""
+    from streaming.retry_until_success import client_request_id_var
+
+    oc, pool, stations = _arm_transient_pool(monkeypatch)
+    for st, crid in zip(stations, ("cr_a", "cr_a", "cr_b"), strict=False):
+        token = client_request_id_var.set(crid)
+        try:
+            oc._mark_free_stations_429("m", "30", stations=[st], body=UNAVAILABLE)
+        finally:
+            client_request_id_var.reset(token)
+
     assert pool._upstream_event_active() is True
     assert all(pool._per_station(st).get("bad_until") is None for st in stations), (
         "une surcharge amont ne doit pas bad-mark les stations"

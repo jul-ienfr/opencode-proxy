@@ -100,6 +100,7 @@ def test_rotation_threshold_floor_never_zero(tmp_path):
     la rotation)."""
     pool, ms = _pool(tmp_path, 4)
     pool._rotation_stagger = 2
+    pool._quota_profile.quota_mode = "estimate"
     for m in ms:
         m._quota_per_ip = 15
     assert pool._rotation_threshold(ms[0]) == 5  # 15-10-0
@@ -115,6 +116,7 @@ async def test_on_request_degenerate_threshold_uses_throttled_kick(tmp_path, mon
     pas de _launch_rotation non throttlé par requête (churn, hot-loop
     docker). La requête passe quand même à l'autre station, zéro attente."""
     pool, ms = _pool(tmp_path, 2)
+    pool._quota_profile.quota_mode = "estimate"
     pool.selector = None  # test du chemin legacy (le score a ses propres tests)
     for m in ms:
         m._status = vm.VPNState.CONNECTED
@@ -137,6 +139,7 @@ async def test_on_request_healthy_threshold_uses_launch(tmp_path, monkeypatch):
     """Seuil sain (> 1) : l'embrayage dual-clutch classique — launch de la
     rotation du départ et service immédiat de l'autre station."""
     pool, ms = _pool(tmp_path, 2)
+    pool._quota_profile.quota_mode = "estimate"
     pool.selector = None  # test du chemin legacy (le score a ses propres tests)
     for m in ms:
         m._status = vm.VPNState.CONNECTED

@@ -30,6 +30,7 @@ import socket
 import time
 import urllib.parse
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 DDG_CACHE_MAX = 512
@@ -56,6 +57,17 @@ _DDG_SNIP_RE = re.compile(r"<td[^>]*class=['\"]result-snippet['\"][^>]*>(.*?)</t
 _DDG_HREF_RE = re.compile(r"href=['\"]([^'\"]+)['\"]", re.I)
 _DDG_UDDG_RE = re.compile(r"[?&]uddg=([^&]+)")
 _DDG_LITE_URL = "https://lite.duckduckgo.com/lite/"
+
+# [perf 2026-12-18] Pool dédié au DDG synchrone (curl_cffi + duckduckgo_search
+# sont bloquants et NON annulables : wait_for abandonne l'attente, le thread
+# continue). Dans l'executor par défaut (16 threads partagés avec /health, les
+# writes DB, l'estimation de tokens...), chaque recherche abandonnée gardait un
+# thread ; le sem(3) relâché en relançait une autre toutes les timeout+2 s →
+# les 16 threads saturaient et /health (to_thread) gelait plusieurs minutes
+# alors que la boucle asyncio était idle (py-spy : 16/16 asyncio_* dans
+# _sync_ddg). Pool borné à 3 = plafond de _DDG_SEM : au plus 3 threads DDG
+# peuvent être bloqués, le reste de l'app n'attend jamais derrière eux.
+_DDG_IO_EXEC = ThreadPoolExecutor(max_workers=3, thread_name_prefix="ddg-io")
 
 
 def _clean_html_text(value: str) -> str:
@@ -262,7 +274,10 @@ async def execute_ddg_search(
                             raise ImportError(f"duckduckgo-search not installed: {e}") from e
 
                     try:
-                        results = await asyncio.wait_for(asyncio.to_thread(_sync_ddg), timeout + 2)
+                        _loop = asyncio.get_running_loop()
+                        results = await asyncio.wait_for(
+                            _loop.run_in_executor(_DDG_IO_EXEC, _sync_ddg), timeout + 2
+                        )
                     except TimeoutError:
                         log_fn(f"  WEB SEARCH: DDG timeout {timeout}s query='{qnorm[:60]}' queue={3 - sem._value}")
                         raise

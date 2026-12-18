@@ -70,9 +70,14 @@ class HybridBinder:
     ) -> BindResult:
         requested = transport_name(vpn_type, openvpn_protocol)
         current = "" if self.tri_stack else self._current(station)
+        in_place_only = not self._allow_compose
+        control_error = ""
         # A DNS mode change or stale credentials are environment changes: the
-        # control API cannot apply them, so force the Compose recreate.
-        if not dns_mode and self._environment_fresh(station):
+        # control API cannot apply them, so a full bind recreates the container.
+        # An in-place-only catalog scan has no recreate alternative: it must
+        # still try the control switch so a stale image (or a DNS env mismatch)
+        # does not reject every candidate without even calling the fork.
+        if in_place_only or (not dns_mode and self._environment_fresh(station)):
             control_first = self.tri_stack or current == requested
             if control_first:
                 result = await self._control.assign(
@@ -85,6 +90,7 @@ class HybridBinder:
                 if result.ok:
                     return result
                 error = str(result.error or "")
+                control_error = error
                 if not error.startswith(
                     (
                         "control-unavailable",
@@ -106,7 +112,7 @@ class HybridBinder:
                     # failed_degraded station loop is different: a recreate is
                     # the only way to reset it.
                     return result
-                if error.startswith("control-loop-crashed") and not self._allow_compose:
+                if error.startswith("control-loop-crashed") and in_place_only:
                     # Catalog scans stay in place for ordinary failures, but
                     # a dead loop cannot be fixed in place: recover-loop first,
                     # then let Compose recreate only this station once.
@@ -128,14 +134,17 @@ class HybridBinder:
                         if retry.ok:
                             return retry
                         error = str(retry.error or "")
+                        control_error = error
                         if not error.startswith("control-loop-crashed"):
                             return retry
                     # Fall through to the single Compose recreate below.
                     self._allow_compose_once = True
-        if not self._allow_compose and not self._allow_compose_once:
+        if in_place_only and not self._allow_compose_once:
             # In-place-only scan: the caller probes the candidate itself and
-            # moves on; recreating the container would defeat the sweep.
-            return BindResult(False, hostname, error="in-place-only")
+            # moves on; recreating the container would defeat the sweep. Keep
+            # the real control failure visible so a dead path is diagnosable.
+            detail = control_error or "transport-mismatch"
+            return BindResult(False, hostname, error=f"in-place-only:{detail}")
         self._allow_compose_once = False
         result = await self._compose.assign(
             station,

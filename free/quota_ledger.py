@@ -20,6 +20,7 @@ Aucun réseau, aucun import projet : le pool pousse les résultats réels.
 
 from __future__ import annotations
 
+import heapq
 import ipaddress
 import json
 import os
@@ -418,9 +419,26 @@ class QuotaLedger:
             cap = max(1, int(self.max_entries))
         except (TypeError, ValueError):
             cap = 8192
-        while len(self._items) > cap:
-            oldest = min(self._items, key=lambda k: float(self._items[k].last_seen or 0.0))
-            self._items.pop(oldest, None)
+        excess = len(self._items) - cap
+        if excess <= 0:
+            return
+        # [2026-12-17] Éviction en O(n log k) au lieu de O(n × k). L'ancienne
+        # boucle ``while len > cap: min(items, key=last_seen)`` refaisait un
+        # scan complet du dictionnaire à chaque retrait. Avec ~19 000 buckets
+        # persistés en base pour un plafond de 8 192, la construction du pool
+        # au démarrage exécutait ~150 M d'appels Python sous le GIL : boot de
+        # ~19 s et, lors d'un redémarrage in-process (socket guard), gel du
+        # processus assez long pour que le superviseur le tue en plein
+        # démarrage. On sélectionne toutes les victimes en une passe, en
+        # gardant l'ordre d'ancienneté (dernier vu, puis ordre d'insertion
+        # comme l'ancien ``min`` stable).
+        victims = heapq.nsmallest(
+            excess,
+            enumerate(self._items),
+            key=lambda pair: (float(self._items[pair[1]].last_seen or 0.0), pair[0]),
+        )
+        for _index, key in victims:
+            self._items.pop(key, None)
 
     # ── mutations ──────────────────────────────────────────────────────────
 

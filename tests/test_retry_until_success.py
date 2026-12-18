@@ -314,3 +314,95 @@ def test_client_disconnect_cancels_retry():
     assert started.is_set()
     assert cancelled.is_set()
     assert not sent
+
+
+# ── [429-client 2026-12-16] Refus free quota : origine amont vs preflight ──
+
+
+def _free_quota_429(origin=None, *, header_origin=None):
+    """Refus 429 « quota » tel que le proxy le rend (JSON, forme du 10:10)."""
+    err = {
+        "type": "rate_limit_error",
+        "message": "Free quota exhausted on all VPN stations.",
+        "reason": "upstream_429",
+    }
+    if origin is not None:
+        err["origin"] = origin
+    headers = [(b"content-type", b"application/json")]
+    if header_origin is not None:
+        headers.append((b"x-free-origin", header_origin.encode()))
+    return [
+        _start(429, headers),
+        _body(json.dumps({"type": "error", "error": err}).encode()),
+    ]
+
+
+def test_upstream_free_quota_429_json_is_retried():
+    """Un 429 qui relaie un refus AMONT reste rejouable (une autre station peut servir)."""
+    app = _seq(
+        [
+            _free_quota_429("upstream-429"),
+            _sse(b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', more=False),
+        ]
+    )
+    sent = _run(_cfg(), app)
+    starts = _starts(sent)
+    assert len(app.calls) == 2
+    assert starts and starts[0]["status"] == 200
+
+
+def test_upstream_free_quota_429_header_is_retried():
+    """Chemin non-stream : l'origine amont est portee par X-Free-Origin."""
+    app = _seq(
+        [
+            _free_quota_429(header_origin="upstream-429"),
+            _sse(b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', more=False),
+        ]
+    )
+    sent = _run(_cfg(), app)
+    starts = _starts(sent)
+    assert len(app.calls) == 2
+    assert starts and starts[0]["status"] == 200
+
+
+def test_upstream_free_quota_429_in_stream_wrapper_is_retried():
+    """Forme RÉELLE mesurée : corps `data: {...}` servi en content-type JSON
+    (le refus part avant l'ouverture du flux). Un json.loads nu échouerait."""
+    err = {
+        "type": "error",
+        "error": {
+            "type": "rate_limit_error",
+            "message": "Free quota exhausted on all VPN stations.",
+            "reason": "upstream_429",
+            "origin": "upstream-429",
+        },
+    }
+    raw = b"data: " + json.dumps(err).encode() + b"\n\ndata: [DONE]\n\n"
+    app = _seq(
+        [
+            [_start(429, [(b"content-type", b"application/json")]), _body(raw)],
+            _sse(b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', more=False),
+        ]
+    )
+    sent = _run(_cfg(), app)
+    starts = _starts(sent)
+    assert len(app.calls) == 2
+    assert starts and starts[0]["status"] == 200
+
+
+def test_local_preflight_free_quota_429_is_not_retried():
+    """Refus LOCAL du preflight (plus aucune sortie) : livre tel quel."""
+    app = _seq([_free_quota_429("local")])
+    sent = _run(_cfg(), app)
+    starts = _starts(sent)
+    assert len(app.calls) == 1
+    assert starts and starts[0]["status"] == 429
+
+
+def test_free_quota_429_without_origin_stays_not_retried():
+    """Sans marqueur d'origine (ancien format / local implicite) : pas de rejeu."""
+    app = _seq([_free_quota_429()])
+    sent = _run(_cfg(), app)
+    starts = _starts(sent)
+    assert len(app.calls) == 1
+    assert starts and starts[0]["status"] == 429

@@ -264,6 +264,11 @@ def free_refusal_response(
             )
         if reason:
             resp.headers["X-Free-Reason"] = reason
+        # [429-client 2026-12-16] Le refus relaie un 429 AMONT (une IP a servi,
+        # l'amont a refuse) : rejouable par le middleware tant qu'une autre
+        # sortie est eligible. Le refus local du preflight ne pose pas cet
+        # en-tete (il porte X-Free-Origin: local).
+        resp.headers["X-Free-Origin"] = "upstream-429"
         if _ra_out:
             resp.headers["Retry-After"] = _ra_out
         return resp

@@ -73,11 +73,11 @@ def _full_request_row(
     to=22,
     tc=33,
 ) -> tuple:
-    """Tuple SQL complet (39 colonnes) au format `_INSERT_REQUESTS_SQL`.
+    """Tuple SQL complet au format `_INSERT_REQUESTS_SQL` (41 colonnes).
 
-    Le writer reçoit toujours un tuple de 39 valeurs : un tuple court fait
-    échouer l'INSERT (item sauté, batch vide) — piège rencontré en écrivant
-    ces tests, d'où ce constructeur explicite.
+    Le writer reçoit toujours un tuple de la même arité que le SQL : un tuple
+    court fait échouer l'INSERT (item sauté, batch vide) — piège rencontré en
+    écrivant ces tests, d'où ce constructeur explicite.
     """
     return (
         rid,
@@ -119,13 +119,18 @@ def _full_request_row(
         None,
         None,
         None,  # client_request_id / attempt_no / final_status
+        None,
+        None,  # 429_class / reset_at
     )
 
 
-def test_full_request_row_has_39_columns():
-    """Garde-fou : le layout de test doit correspondre au schéma réel."""
-    assert len(_full_request_row()) == 39
-    assert odb._INSERT_REQUESTS_SQL.count("?") == 39
+def test_full_request_row_matches_the_insert_placeholder_count():
+    """Garde-fou : le layout de test doit correspondre au schéma réel.
+
+    Comparaison CALCULÉE (pas un nombre figé) : toute colonne ajoutée au SQL
+    doit être ajoutée ici dans le même commit, sinon ce test le dit.
+    """
+    assert len(_full_request_row()) == odb._INSERT_REQUESTS_SQL.count("?")
 
 
 # ── 1. token_counters_daily ──────────────────────────────────────────

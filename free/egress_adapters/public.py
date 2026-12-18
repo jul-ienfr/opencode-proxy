@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import ipaddress
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,6 +36,12 @@ from free.egress_sources import (
 )
 from free.egress_store import EgressStore
 from free.egress_validation import ProbeOutcome, classify_outcome
+
+# [perf 2026-12-18] _read_egress (curl_cffi sync, jusqu'à 12 s) tournait dans
+# l'executor par défaut, jusqu'à 8-12 candidats en parallèle : même classe de
+# famine que le DDG (cf. server.websearch._DDG_IO_EXEC). Pool dédié borné pour
+# que la sonde d'egress ne consomme jamais les threads de /health ou de la DB.
+_EGRESS_IO_EXEC = ThreadPoolExecutor(max_workers=12, thread_name_prefix="egress-io")
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,8 +125,11 @@ async def probe_public_candidates(
             live_status = 0
             error = ""
             try:
-                egress, live_status = await asyncio.to_thread(
-                    _read_egress, local, max(3.0, min(float(timeout), 12.0))
+                egress, live_status = await asyncio.get_running_loop().run_in_executor(
+                    _EGRESS_IO_EXEC,
+                    _read_egress,
+                    local,
+                    max(3.0, min(float(timeout), 12.0)),
                 )
             except Exception as exc:
                 error = f"liveness: {type(exc).__name__}: {exc}"[:200]

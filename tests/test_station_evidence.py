@@ -13,7 +13,12 @@ CHAT = {"choices": [{"message": {"content": "OK"}}]}
 
 
 def station():
-    return SimpleNamespace(current_ip="1.2.3.4", _last_seen_started_at="boot-1", _evidence_epoch=0)
+    return SimpleNamespace(
+        _station=1,
+        current_ip="1.2.3.4",
+        _last_seen_started_at="boot-1",
+        _evidence_epoch=0,
+    )
 
 
 @pytest.mark.parametrize("data,expected", [
@@ -65,6 +70,112 @@ def test_pool_verdict_separates_dispatch_and_recent_proof(monkeypatch):
     pool.station_usable = lambda st, model: False
     assert verdict()["client_usable"] is False
     assert verdict()["client_usable_reason"] == "quota=daily-bucket-exhausted"
+
+
+def _multi_model_pool(**overrides):
+    """Pool minimal pour le verdict sans modèle explicite."""
+    state = {
+        "_last_model": "deepseek-free",
+        "_station_status_probe_models": lambda: ["muse-free"],
+        "station_usable": lambda st, model=None: str(model) != "deepseek-free",
+        "_non_routable_reason": lambda st, model=None: "quota=quota-blocked",
+    }
+    state.update(overrides)
+    pool = SimpleNamespace(**state)
+    # Méthode réelle du pool (le test ne réimplémente pas la sélection).
+    pool._station_verdict_models = FreeIPPool._station_verdict_models.__get__(pool)
+    return pool
+
+
+def test_verdict_keeps_station_usable_when_another_free_model_is_proven(monkeypatch):
+    """[2026-12-16] Un modèle épuisé par IP ne condamne plus la station.
+
+    Toutes les stations NordVPN passaient « non utilisable » quand le seul
+    modèle évalué (deepseek) était bloqué sur chaque IP, alors qu'elles
+    servaient encore muse-ember : le GUI affichait zéro station utilisable.
+    """
+    st = station()
+    monkeypatch.setattr(evidence.time, "time", lambda: 110)
+    evidence.record(st, evidence.tunnel_identity(st), "muse-free", now=100)
+    verdict = FreeIPPool.client_station_verdict(_multi_model_pool(), st)
+    assert verdict["routable"] is True
+    assert verdict["client_usable"] is True
+    assert verdict["client_usable_reason"] is None
+    assert verdict["model"] == "muse-free"
+    assert verdict["last_evidence"]["egress_ip"] == "1.2.3.4"
+
+
+def test_verdict_reports_awaiting_proof_when_a_model_is_routable():
+    st = station()
+    verdict = FreeIPPool.client_station_verdict(_multi_model_pool(), st)
+    assert verdict["routable"] is True
+    assert verdict["client_usable"] is False
+    assert verdict["client_usable_reason"] == "awaiting-client-proof"
+    assert verdict["model"] == "muse-free"
+
+
+def test_explicit_model_verdict_stays_single_bucket(monkeypatch):
+    """Un appelant qui nomme un modèle garde le verdict historique."""
+    st = station()
+    monkeypatch.setattr(evidence.time, "time", lambda: 110)
+    evidence.record(st, evidence.tunnel_identity(st), "muse-free", now=100)
+    verdict = FreeIPPool.client_station_verdict(_multi_model_pool(), st, "deepseek-free")
+    assert verdict["routable"] is False
+    assert verdict["client_usable"] is False
+    assert verdict["client_usable_reason"] == "quota=quota-blocked"
+    assert verdict["model"] == "deepseek-free"
+
+
+def test_proof_survives_a_proxy_restart_for_the_same_container(tmp_path):
+    """[2026-12-16] Une preuve ne disparaît plus au redémarrage du proxy.
+
+    L'identité persistée est celle du conteneur (IP + StartedAt) ; l'epoch
+    est propre au processus et repart de zéro, il n'est donc pas comparé
+    entre processus.
+    """
+    evidence.enable_persistence(str(tmp_path / "station_evidence.json"))
+    try:
+        st = station()
+        evidence.record(st, evidence.tunnel_identity(st), MODEL, now=100)
+        # Redémarrage : objet neuf, même IP et même StartedAt, carte vide.
+        fresh = station()
+        proof = evidence.get(fresh, MODEL)
+        assert proof is not None
+        assert proof["at"] == 100
+        assert proof["egress_ip"] == "1.2.3.4"
+        assert evidence.has_valid_proof(fresh) is True
+        # L'epoch du nouveau processus peut différer sans invalider la preuve.
+        restarted_epoch = SimpleNamespace(
+            _station=1,
+            current_ip="1.2.3.4",
+            _last_seen_started_at="boot-1",
+            _evidence_epoch=7,
+        )
+        assert evidence.get(restarted_epoch, MODEL) is not None
+        # Un autre conteneur ou une autre IP invalide la preuve persistée.
+        other_container = SimpleNamespace(
+            _station=1,
+            current_ip="1.2.3.4",
+            _last_seen_started_at="boot-2",
+            _evidence_epoch=0,
+        )
+        assert evidence.get(other_container, MODEL) is None
+        other_ip = SimpleNamespace(
+            _station=1,
+            current_ip="1.2.3.9",
+            _last_seen_started_at="boot-1",
+            _evidence_epoch=0,
+        )
+        assert evidence.get(other_ip, MODEL) is None
+    finally:
+        evidence.enable_persistence("")
+
+
+def test_persistence_is_off_unless_enabled():
+    """Aucune écriture disque tant que l'app (ou un test) ne l'active pas."""
+    evidence.enable_persistence("")
+    assert evidence.persistence_enabled() is False
+    assert evidence.get(station(), MODEL) is None
 
 
 @pytest.mark.asyncio

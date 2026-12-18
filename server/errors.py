@@ -163,6 +163,9 @@ def free_refusal_response(
             resp = openai_error_fn(429, _msg, error_type="rate_limit_error", **reason_kw)
         if reason:
             resp.headers["X-Free-Reason"] = reason
+        # [429-client 2026-12-16] Refus amont (rejouable), miroir de
+        # core/errors.py : le refus local du preflight n'a pas cet en-tete.
+        resp.headers["X-Free-Origin"] = "upstream-429"
         if _ra_out:
             resp.headers["Retry-After"] = _ra_out
         return resp

@@ -74,8 +74,9 @@ x-gluetun-multi-env: &gluetun-multi-env
   # redémarre le tunnel en boucle. DoT et plain ont été validés live sur le
   # même serveur NordVPN ; DoT garde le chiffrement, plain est le repli si
   # TCP/853 est bloqué.
-  DNS_UPSTREAM_RESOLVER_TYPE: doh
-  DNS_UPSTREAM_RESOLVERS: cloudflare
+  # [2026-12-16] Ne PAS forcer DNS_UPSTREAM_RESOLVER_TYPE/RESOLVERS : le
+  # repli figé sur un seul résolveur filtré fait échouer le DNS et redémarre
+  # le VPN. L'échelle DNS (DNS_LADDER, fail-open) reste la seule autorité.
   DNS_UPSTREAM_PLAIN_ADDRESSES: 103.86.96.100:53,103.86.99.100:53,1.1.1.1:53
   # [2026-11-05] Do NOT force 1.1.1.1/8.8.8.8 as health targets: several
   # NordVPN servers drop TCP/443 to those addresses while cloudflare.com /
@@ -255,9 +256,8 @@ services:
       - HTTPPROXY_LISTENING_ADDRESS=:8888
       - SOCKS5_ENABLED=on
       - SOCKS5_LISTENING_ADDRESS=:1080
-      # [2026-11-05] DoH mesuré mort ; DoT validé live (repli plain).
-      - DNS_UPSTREAM_RESOLVER_TYPE=doh
-      - DNS_UPSTREAM_RESOLVERS=cloudflare
+      # [2026-12-16] Ne PAS forcer type/résolveurs uniques : l'échelle DNS
+      # (DNS_LADDER, fail-open) est la seule autorité ; repli plain validé.
       - DNS_UPSTREAM_PLAIN_ADDRESSES=103.86.96.100:53,103.86.99.100:53,1.1.1.1:53
       # [incident v10] blocs littéraux st1/st2 : le MTU de l'ancre partagée
       # n'atteint pas ces services — TLS black-holait au-delà de ~1300 octets.
@@ -362,9 +362,8 @@ services:
       - HTTPPROXY_LISTENING_ADDRESS=:8889
       - SOCKS5_ENABLED=on
       - SOCKS5_LISTENING_ADDRESS=:1081
-      # [2026-11-05] DoH mesuré mort ; DoT validé live (repli plain).
-      - DNS_UPSTREAM_RESOLVER_TYPE=doh
-      - DNS_UPSTREAM_RESOLVERS=cloudflare
+      # [2026-12-16] Ne PAS forcer type/résolveurs uniques : l'échelle DNS
+      # (DNS_LADDER, fail-open) est la seule autorité ; repli plain validé.
       - DNS_UPSTREAM_PLAIN_ADDRESSES=103.86.96.100:53,103.86.99.100:53,1.1.1.1:53
       - OPENVPN_MSSFIX=1280
       - FIREWALL=on
@@ -633,9 +632,8 @@ services:
       - HTTPPROXY_LISTENING_ADDRESS=:8898
       - SOCKS5_ENABLED=on
       - SOCKS5_LISTENING_ADDRESS=:1090
-      # [2026-11-05] DoH mesuré mort ; DoT validé live (repli plain).
-      - DNS_UPSTREAM_RESOLVER_TYPE=doh
-      - DNS_UPSTREAM_RESOLVERS=cloudflare
+      # [2026-12-16] Ne PAS forcer type/résolveurs uniques : l'échelle DNS
+      # (DNS_LADDER, fail-open) est la seule autorité ; repli plain validé.
       - DNS_UPSTREAM_PLAIN_ADDRESSES=103.86.96.100:53,103.86.99.100:53,1.1.1.1:53
       - FIREWALL=on
       - PUID=1000

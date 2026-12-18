@@ -18,22 +18,23 @@ services:
       HEALTH_VPN_DURATION_INITIAL: "600s"
       HEALTH_SMALL_CHECK_TYPE: "icmp"
       HEALTH_ICMP_TARGET_IPS: "1.1.1.1,8.8.8.8"
-      DNS_UPSTREAM_RESOLVER_TYPE: "dot"
+      # [2026-12-16] Ne PAS forcer DNS_UPSTREAM_RESOLVER_TYPE/RESOLVERS :
+      # un repli figé sur un résolveur filtré fait échouer le DNS et
+      # redémarre le VPN en boucle. L'échelle ci-dessous reste la seule
+      # autorité, fail-open, avec un dernier étage plain vers NordVPN.
+      HEALTH_TARGET_ADDRESSES: "1.1.1.1:443,8.8.8.8:443"
 
       # [2026-12-11] Chaîne DNS de secours : DoH multi-fournisseurs, puis DoT
       # multi-fournisseurs, puis DNS plain multi-adresses. Un fournisseur muet
       # est mis en quarantaine et le suivant est essayé ; si tout l'échelle
       # échoue, DNS_FAIL_CLOSED=false retombe sur le résolveur amont au lieu
-      # de couper le tunnel. HEALTH_RESTART_VPN=off : un échec DNS ne
-      # redémarre plus le VPN en boucle.
+      # de couper le tunnel.
       DNS_LADDER: "doh,dot,plain"
       DNS_TIER_PROVIDERS_DOT: "cloudflare,google,quad9,opendns"
       DNS_TIER_PROVIDERS_DOH: "cloudflare,google,quad9,opendns"
       DNS_TIER_ADDRESSES_PLAIN: "103.86.96.100:53,103.86.99.100:53,1.1.1.1:53,1.0.0.1:53,8.8.8.8:53,8.8.4.4:53,9.9.9.9:53,149.112.112.112:53,208.67.222.222:53,208.67.220.220:53"
-      DNS_UPSTREAM_RESOLVERS: "cloudflare,google,quad9,opendns"
       DNS_UPSTREAM_PLAIN_ADDRESSES: "103.86.96.100:53,103.86.99.100:53,1.1.1.1:53,1.0.0.1:53,8.8.8.8:53,8.8.4.4:53,9.9.9.9:53,149.112.112.112:53,208.67.222.222:53,208.67.220.220:53"
       DNS_FAIL_CLOSED: "false"
-      HEALTH_RESTART_VPN: "off"
       WIREGUARD_MTU: "1280"
       DNS_TIER_TIMEOUT_MS: "2000"
       DNS_TIER_ATTEMPTS: "1"

@@ -92,6 +92,24 @@ def test_transient_429_does_not_block():
     pool = _pool()
     st = _Station(3, "10.0.0.5")
 
+    # [quota-provider-only] 429 transitoire SANS Retry-After ni motif quota :
+    # aucune échéance provider connue → ne bloque pas, le prochain essai prouve.
+    pool.note_model_ip(
+        MODEL,
+        st,
+        429,
+        body='{"error":{"message":"Endpoint is unavailable"}}',
+        retry_after=None,
+    )
+    assert pool.model_usable(MODEL, st) == (True, None)
+
+
+def test_transient_429_with_retry_after_blocks_until_provider_deadline():
+    pool = _pool()
+    st = _Station(3, "10.0.0.8")
+
+    # Un Retry-After explicite du provider est une preuve réelle : l'IP est
+    # bloquée jusqu'à cette échéance (aucun TTL local inventé).
     pool.note_model_ip(
         MODEL,
         st,
@@ -99,6 +117,9 @@ def test_transient_429_does_not_block():
         body='{"error":{"message":"Endpoint is unavailable"}}',
         retry_after=30,
     )
+    assert pool.model_usable(MODEL, st)[0] is False
+    # Un 200 réel lève le blocage avant l'échéance.
+    pool.note_model_ip(MODEL, st, 200)
     assert pool.model_usable(MODEL, st) == (True, None)
 
 

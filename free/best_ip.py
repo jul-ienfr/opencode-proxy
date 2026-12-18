@@ -1,7 +1,10 @@
 """Sélecteur de "meilleure IP" — filtres durs puis score lexicographique.
 
-Le quota restant pèse avant la latence : une IP rapide mais presque épuisée
-ne doit pas gagner contre une IP un peu plus lente qui peut encore servir.
+Par défaut (``quota_mode: provider``), le quota estimé est de la télémétrie
+et ne classe plus : le score repose sur la fiabilité observée puis la latence
+et la charge. En mode historique explicite ``estimate``, le headroom restant
+pèse avant la latence : une IP rapide mais presque épuisée ne doit pas gagner
+contre une IP un peu plus lente qui peut encore servir.
 Le sélecteur ne fait aucune I/O et ne connaît ni Docker ni HTTP ; le pool lui
 fournit des stations déjà lues et des callbacks pour la charge/latence.
 """
@@ -13,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from free.ip_quota import DRAINING, IpQuotaLease, IpQuotaRegistry
+from free.ip_quota import BAD, DRAINING, IpQuotaLease, IpQuotaRegistry
 from free.station_health import StationHealthRegistry, station_contract
 
 
@@ -172,8 +175,17 @@ class BestIpSelector:
         lease = self.quota.lease_for(model, station, now=now)
         if lease is None:
             return False
-        lease.refresh(self.quota.profile, now)
-        return lease.state == DRAINING or lease.headroom <= self.quota.profile.reserve_for(model)
+        profile = self.quota.profile
+        lease.refresh(profile, now)
+        if not profile.estimate_enabled:
+            # Provider-only : drainer seulement sur blocage réel du provider
+            # (429 avec/sans échéance), jamais sur un headroom estimé.
+            ts = float(now if now is not None else time.monotonic())
+            return bool(
+                lease.state == BAD
+                or (lease.blocked_until and lease.blocked_until > ts)
+            )
+        return lease.state == DRAINING or lease.headroom <= profile.reserve_for(model)
 
     def snapshot(self) -> dict[str, Any]:
         return {

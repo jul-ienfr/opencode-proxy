@@ -209,7 +209,11 @@ def test_lease_429_after_success_is_quota_not_bad_ip():
     profile = QuotaProfile.from_config(
         {
             "quota_per_ip_by_model": {"m": 20},
-            "ip_quota": {"quota_reserve_pct": 10, "rotation_threshold_pct": 20},
+            "ip_quota": {
+                "quota_mode": "estimate",
+                "quota_reserve_pct": 10,
+                "rotation_threshold_pct": 20,
+            },
         }
     )
     reg = IpQuotaRegistry(profile)
@@ -257,7 +261,11 @@ def test_selector_prefers_headroom_over_raw_latency():
     profile = QuotaProfile.from_config(
         {
             "quota_per_ip_by_model": {"m": 150},
-            "ip_quota": {"quota_reserve_pct": 10, "rotation_threshold_pct": 20},
+            "ip_quota": {
+                "quota_mode": "estimate",
+                "quota_reserve_pct": 10,
+                "rotation_threshold_pct": 20,
+            },
         }
     )
     quota = IpQuotaRegistry(profile)
@@ -279,7 +287,9 @@ def test_selector_prefers_headroom_over_raw_latency():
 
 
 def test_selector_excludes_draining_and_bad():
-    profile = QuotaProfile.from_config({"quota_per_ip_by_model": {"m": 20}})
+    profile = QuotaProfile.from_config(
+        {"quota_per_ip_by_model": {"m": 20}, "quota_mode": "estimate"}
+    )
     quota = IpQuotaRegistry(profile)
     draining = _station(1, "5.5.5.5")
     bad = _station(2, "6.6.6.6")
@@ -322,7 +332,9 @@ def test_selector_deduplicates_shared_ip():
 
 
 def test_rotation_planner_concurrent_and_spare_promotion():
-    profile = QuotaProfile.from_config({"quota_per_ip_by_model": {"m": 20}})
+    profile = QuotaProfile.from_config(
+        {"quota_per_ip_by_model": {"m": 20}, "quota_mode": "estimate"}
+    )
     quota = IpQuotaRegistry(profile)
     st1 = _station(1, "7.7.7.7")
     st2 = _station(2, "8.8.8.8")

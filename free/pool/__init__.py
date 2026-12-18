@@ -870,7 +870,15 @@ class FreeIPPool:
         self._egress_outcome_log: deque = deque(maxlen=512)
         self._model_429_events: dict[str, deque] = {}
         self._model_global_until: dict[str, float] = {}
-        self._model_ip_lock = threading.Lock()
+        # [fix deadlock 2026-12-18] RLock : ``note_model_ip`` tient ce verrou
+        # (l.2579) puis appelle ``_recent_200_proof`` sur un 429 quota sans
+        # Retry-After fiable → ``_model_ip_state`` ré-acquiert le verrou sur
+        # le MÊME thread. Avec un ``Lock`` non réentrant : interblocage infini
+        # de la boucle asyncio (uvicorn figé dans _model_ip_state, /health
+        # timeout, redémarrages superviseur toutes les 2-4 min). RLock rend
+        # la ré-entrée même-thread inoffensive sans changer l'exclusion
+        # entre threads.
+        self._model_ip_lock = threading.RLock()
         # [reliability P0] Porte de concurrence par (modèle, station/IP) :
         # évite les rafales de 40 requêtes sur une IP déjà au mur.
         self._model_slots: dict[tuple[str, int, int], asyncio.Semaphore] = {}
@@ -1301,20 +1309,109 @@ class FreeIPPool:
         except Exception:
             return []
 
+    def _station_verdict_models(self, station=None) -> list[str]:
+        """Modèles à évaluer pour le verdict client d'une station.
+
+        [verdict multi-modèles 2026-12-16] Le verdict ne doit pas s'effondrer
+        quand UN modèle s'épuise par IP : une station saine qui sert encore un
+        autre modèle free prouvé reste utilisable pour le client. Ordre :
+        dernier modèle demandé, modèles déjà prouvés sur l'identité de tunnel
+        courante, modèles de sonde configurés, puis modèle par défaut. Borné à
+        4 pour garder ``/api/vpn-status`` réactif (appelé toutes les secondes).
+        """
+        candidates: list[str] = []
+        last = getattr(self, "_last_model", None)
+        if last:
+            candidates.append(str(last).strip().lower())
+        if station is not None:
+            try:
+                from free.station_evidence import tunnel_identity
+
+                identity = tunnel_identity(station)
+                if (
+                    identity is not None
+                    and getattr(station, "_client_evidence_identity", None) == identity
+                ):
+                    candidates.extend(
+                        str(key).strip().lower()
+                        for key in (getattr(station, "_client_evidence", {}) or {})
+                    )
+            except Exception:
+                pass
+        try:
+            candidates.extend(
+                str(mid).strip().lower()
+                for mid in self._station_status_probe_models()
+            )
+        except Exception:
+            pass
+        try:
+            from free.egress_probes import DEFAULT_PROBE_MODEL
+
+            candidates.append(str(DEFAULT_PROBE_MODEL).strip().lower())
+        except Exception:
+            pass
+        out: list[str] = []
+        for mid in candidates:
+            if mid and mid not in out:
+                out.append(mid)
+        return out[:4]
+
     def client_station_verdict(self, station, model: str | None = None) -> dict:
-        model = model or self._station_status_model(self._station_status_probe_models())
-        routable = self.station_usable(station, model=model)
-        evidence = _get_client_evidence(station, model) if model else None
+        # Un modèle explicite garde la sémantique historique (un seul bucket).
+        if model:
+            routable = self.station_usable(station, model=model)
+            evidence = _get_client_evidence(station, model)
+            reason = None
+            if not routable:
+                reason = self._non_routable_reason(station, model) or "not-routable"
+            elif evidence is None:
+                reason = "awaiting-client-proof"
+            return {
+                "model": model,
+                "routable": routable,
+                "client_usable": routable and evidence is not None,
+                "last_evidence": evidence,
+                "client_usable_reason": reason,
+            }
+        # Sans modèle explicite : la station est utilisable si AU MOINS un
+        # modèle free est routable ET porte une preuve 200 réelle sur
+        # l'identité de tunnel courante. Un seul modèle épuisé ne suffit plus
+        # à condamner une station qui sert encore (Muse Ember via stations).
+        models = self._station_verdict_models(station)
+        if not models:
+            fallback = self._station_status_model(self._station_status_probe_models())
+            models = [fallback] if fallback else []
+        routable_any = False
+        routable_model: str | None = None
+        proof_model: str | None = None
+        first_reason: str | None = None
+        for mid in models:
+            try:
+                routable = self.station_usable(station, model=mid)
+            except Exception:
+                routable = False
+            if routable:
+                routable_any = True
+                if routable_model is None:
+                    routable_model = mid
+                evidence = _get_client_evidence(station, mid)
+                if evidence is not None and proof_model is None:
+                    proof_model = mid
+            elif first_reason is None:
+                first_reason = self._non_routable_reason(station, mid) or "not-routable"
+        chosen = proof_model or routable_model or (models[0] if models else None)
+        evidence_out = _get_client_evidence(station, chosen) if chosen else None
         reason = None
-        if not routable:
-            reason = self._non_routable_reason(station, model) or "not-routable"
-        elif evidence is None:
+        if not routable_any:
+            reason = first_reason or "not-routable"
+        elif proof_model is None:
             reason = "awaiting-client-proof"
         return {
-            "model": model,
-            "routable": routable,
-            "client_usable": routable and evidence is not None,
-            "last_evidence": evidence,
+            "model": chosen,
+            "routable": routable_any,
+            "client_usable": proof_model is not None,
+            "last_evidence": evidence_out,
             "client_usable_reason": reason,
         }
 
@@ -2016,7 +2113,17 @@ class FreeIPPool:
         [P3] Quand ``ip_quota.enabled`` est actif, le seuil est dynamique :
         ``profil - 20 %`` (le point où le headroom atteint la réserve de
         rotation). Le seuil fixe 150 n'est plus jamais utilisé.
+
+        [quota-provider-only 2026-12-19] En mode ``provider`` (défaut),
+        retourne 0 = aucun seuil local estimé : la rotation ne part que sur
+        un refus réel du provider (429 / ledger), jamais sur un compteur.
         """
+        try:
+            _profile = self._quota.profile
+        except Exception:
+            _profile = getattr(self, "_quota_profile", None)
+        if _profile is not None and not getattr(_profile, "estimate_enabled", False):
+            return 0
         if getattr(self, "_quota_enabled", False):
             try:
                 return max(1, int(self._quota.profile.rotation_at_used(model)))
@@ -2081,10 +2188,17 @@ class FreeIPPool:
             def _keep_key(st):
                 try:
                     lease = self._quota.lease_for(model, st) if model else None
-                    headroom = lease.headroom if lease is not None else 0
                 except Exception:
-                    headroom = 0
-                return (1 if self._is_spare(st) else 0, -headroom, self._station_id(st))
+                    lease = None
+                spare_rank = 1 if self._is_spare(st) else 0
+                if lease is None:
+                    return (spare_rank, 0.0, 0.0, self._station_id(st))
+                if getattr(self._quota.profile, "estimate_enabled", False):
+                    return (spare_rank, -float(lease.headroom), 0.0, self._station_id(st))
+                # Provider-only : le headroom estimé n'ordonne plus ; on garde
+                # la station la plus fiable / rapide du groupe dupliqué.
+                latency = float(lease.latency_ms) if lease.latency_ms is not None else 5000.0
+                return (spare_rank, -float(lease.success_rate), latency, self._station_id(st))
 
             keeper = min(candidates, key=_keep_key)
             for st in candidates:
@@ -2196,9 +2310,16 @@ class FreeIPPool:
             if not leases:
                 return
             active_count = 0
+            _provider_only = not self._quota_profile.estimate_enabled
+            _now_p = time.monotonic()
             for lease in leases:
                 lease.refresh(self._quota_profile)
-                if lease.selectable and lease.headroom > self._quota_profile.reserve_for(model):
+                if _provider_only:
+                    if lease.selectable and not (
+                        lease.blocked_until and lease.blocked_until > _now_p
+                    ):
+                        active_count += 1
+                elif lease.selectable and lease.headroom > self._quota_profile.reserve_for(model):
                     active_count += 1
             decision = self._rotation_planner.plan(
                 leases,
@@ -2358,7 +2479,7 @@ class FreeIPPool:
             health = {}
             self._model_ip_health = health
         if lock is None:
-            lock = threading.Lock()
+            lock = threading.RLock()
             self._model_ip_lock = lock
         with lock:
             st = health.get(key)
@@ -2380,6 +2501,52 @@ class FreeIPPool:
             if now is not None:
                 st["_test_now"] = float(now)
             return st
+
+    def _recent_200_proof(
+        self, model, station, ip=None, *, window_s: float = 300.0
+    ) -> bool:
+        """Un 200 réel récent existe-t-il pour ce couple (modèle, IP) ?
+
+        [429-client 2026-12-17] Un 429 quota sans Retry-After fiable qui
+        suit un 200 prouvé est un refus de rafale, pas un bucket journalier
+        épuisé : la règle du ledger (cooldown court 120 s) doit aussi
+        s'appliquer au lease et à ``egress_ip_state``. On lit du plus frais
+        au plus persistant : état mémoire du pool, ledger persisté (survit
+        au redémarrage), preuve client persistée. Fail-soft : toute erreur
+        = pas de preuve (comportement historique).
+        """
+        mid = str(model or "").strip().lower()
+        if not mid:
+            return False
+        try:
+            state = self._model_ip_state(mid, station, ip, create=False)
+            ok_at = float((state or {}).get("last_ok_at") or 0.0)
+            if ok_at > 0 and (time.monotonic() - ok_at) <= window_s:
+                return True
+        except Exception:
+            pass
+        try:
+            ledger = self._get_ledger()
+            if ledger is not None:
+                raw = self._ledger_ip(station, ip)
+                if raw and raw != "unknown":
+                    verdict = ledger.verdict(raw, mid) or {}
+                    ok_wall = float(verdict.get("last_ok_at") or 0.0)
+                    if ok_wall > 0 and (time.time() - ok_wall) <= window_s:
+                        return True
+        except Exception:
+            pass
+        try:
+            from free import station_evidence as _evidence
+
+            proof = _evidence.get(station, mid)
+            if isinstance(proof, dict):
+                at = float(proof.get("at") or 0.0)
+                if at > 0 and (time.time() - at) <= window_s:
+                    return True
+        except Exception:
+            pass
+        return False
 
     def note_model_ip(
         self,
@@ -2548,14 +2715,36 @@ class FreeIPPool:
                         _ra_fb = float(retry_after or 0.0)
                     except (TypeError, ValueError):
                         _ra_fb = 0.0
+                    # [429-client 2026-12-17] Un Retry-After absent ou
+                    # tronqué au plafond opencode (1200 s) ne distingue
+                    # plus un reset journalier d'un refus de rafale. Si
+                    # l'IP vient de servir (200 prouvé ≤300 s), re-test
+                    # court (120 s) au lieu d'un parcage 1200 s/minuit.
                     try:
-                        from free.quota_ledger import provider_reset_at as _pra
-
-                        _reset_mono = now + max(
-                            0.0, _pra(_ra_fb, now=time.time()) - time.time()
+                        from free.quota_ledger import (
+                            _CAPPED_RETRY_AFTER_S as _CAP_FB,
+                            provider_reset_at as _pra,
                         )
                     except Exception:
+                        _CAP_FB, _pra = 1200.0, None
+                    _ra_untrusted_fb = _ra_fb <= 0 or _ra_fb >= float(_CAP_FB)
+                    try:
+                        _recent_fb = bool(
+                            self._recent_200_proof(mid, station, ip)
+                        )
+                    except Exception:
+                        _recent_fb = False
+                    if _ra_untrusted_fb and _recent_fb:
+                        _reset_mono = now + 120.0
+                    elif _pra is None:
                         _reset_mono = None
+                    else:
+                        try:
+                            _reset_mono = now + max(
+                                0.0, _pra(_ra_fb, now=time.time()) - time.time()
+                            )
+                        except Exception:
+                            _reset_mono = None
                 elif retry_after:
                     # 429 transitoire avec Retry-After explicite : même
                     # échéance provider, convertie en monotone.
@@ -2568,16 +2757,21 @@ class FreeIPPool:
                         float(st.get("blocked_until") or 0.0), _reset_mono
                     )
                 self._note_health_probe(station, False, cause="429")
-                try:
-                    self._quota.note_429(
-                        mid,
-                        station,
-                        ip=str(ip or ""),
-                        now=now,
-                        reset_at_monotonic=_reset_mono,
-                    )
-                except Exception:
-                    pass
+                # [quota-provider-only] Un 429 transitoire sans échéance
+                # provider ni motif quota ne prouve rien sur le quota de
+                # l'IP : ne pas empoisonner le lease (le prochain essai
+                # prouve). Tout refus provider (quota ou Retry-After) passe.
+                if _reset_mono is not None or _quota_429:
+                    try:
+                        self._quota.note_429(
+                            mid,
+                            station,
+                            ip=str(ip or ""),
+                            now=now,
+                            reset_at_monotonic=_reset_mono,
+                        )
+                    except Exception:
+                        pass
                 # Détection modèle global : 429 sur plusieurs IP distinctes
                 # dans une fenêtre courte. Une IP neuve ne réglera rien.
                 try:
@@ -3797,8 +3991,10 @@ class FreeIPPool:
                     return False
             except Exception:
                 pass
-        if exclude_approaching and per["request_count"] >= self._rotation_threshold(station, model):
-            return False
+        if exclude_approaching:
+            _thr = self._rotation_threshold(station, model)
+            if _thr > 0 and per["request_count"] >= _thr:
+                return False
         # [P3] Une IP sans quota (ou en quarantaine) n'est jamais sélectionnable
         # pour ce modèle, même en second passage. Le fallback paid/strict gère
         # l'absence de candidat.
@@ -4050,11 +4246,19 @@ class FreeIPPool:
                 ranked = []
             if ranked:
                 if getattr(self, "_shadow_selector", False):
+                    # [perf 2026-12-18] Échantillonné (1/10 s max) : un log
+                    # INFO par sélection produisait ~10 lignes/s (34 Mo de
+                    # stderr) et noyait les vraies alertes.
                     try:
-                        logger.info(
-                            "[shadow-selector] %s",
-                            ranked[0].snapshot(),
-                        )
+                        import time as _tm_sh
+
+                        _now_sh = _tm_sh.monotonic()
+                        if _now_sh - float(getattr(self, "_shadow_log_last", 0.0) or 0.0) >= 10.0:
+                            self._shadow_log_last = _now_sh
+                            logger.info(
+                                "[shadow-selector] %s",
+                                ranked[0].snapshot(),
+                            )
                     except Exception:
                         pass
                 if _use_new and not getattr(self, "_shadow_selector", False):
@@ -5804,16 +6008,29 @@ class FreeIPPool:
             except (TypeError, ValueError):
                 _ra_spent = 0.0
             _now_spent = time.time()
-            _recent_ok = False
+            # [429-client 2026-12-17] Preuve 200 récente lue en mémoire,
+            # dans le ledger persisté et dans station_evidence (survit au
+            # redémarrage). Un RA absent ou tronqué au plafond opencode
+            # (1200 s) ne distingue plus un reset journalier d'un refus de
+            # rafale : re-test court 120 s, comme le ledger.
             try:
-                _st_spent = self._model_ip_state(model, station, ip_s)
-                _last_ok_spent = float(_st_spent.get("last_ok_at") or 0.0)
-                _recent_ok = _last_ok_spent > 0 and (
-                    time.monotonic() - _last_ok_spent
-                ) <= 300.0
+                _recent_ok = bool(self._recent_200_proof(model, station, ip_s))
             except Exception:
-                _recent_ok = False
-            if _ra_spent <= 0 and _recent_ok:
+                # Doubles/tests partiels : repli sur l'état mémoire seul.
+                try:
+                    _st_spent = self._model_ip_state(model, station, ip_s)
+                    _last_ok_spent = float(_st_spent.get("last_ok_at") or 0.0)
+                    _recent_ok = _last_ok_spent > 0 and (
+                        time.monotonic() - _last_ok_spent
+                    ) <= 300.0
+                except Exception:
+                    _recent_ok = False
+            try:
+                from free.quota_ledger import _CAPPED_RETRY_AFTER_S as _CAP_SPENT
+            except Exception:
+                _CAP_SPENT = 1200.0
+            _ra_untrusted = _ra_spent <= 0 or _ra_spent >= float(_CAP_SPENT)
+            if _ra_untrusted and _recent_ok:
                 reset_at = _now_spent + 120.0
             else:
                 try:
@@ -6196,14 +6413,15 @@ class FreeIPPool:
                                 self._note_model_request(model, station)
                                 self._dirty_state = True
                                 self._plan_proactive_rotation(model, station)
-                                if per["request_count"] >= self._rotation_threshold(station, model):
+                                _thr = self._rotation_threshold(station, model)
+                                if _thr > 0 and per["request_count"] >= _thr:
                                     logger.info(
                                         "[free-ip] st%d geo-branch over quota threshold (%d/%d) — rotation kick",
                                         station._station,
                                         per["request_count"],
                                         station._quota_per_ip,
                                     )
-                                    if self._rotation_threshold(station, model) <= 1:
+                                    if _thr <= 1:
                                         _kick(station)
                                     else:
                                         _rot(station)
@@ -6259,7 +6477,8 @@ class FreeIPPool:
             # no other station is usable, keep serving on this one and
             # rotate it in the background — the request path never blocks
             # on a docker rotation (C6).
-            if per["request_count"] >= self._rotation_threshold(station, model):
+            _thr = self._rotation_threshold(station, model)
+            if _thr > 0 and per["request_count"] >= _thr:
                 _dual_excl = set(excluded or ()) | {station}
                 other = self._best_station_excluding_many(_dual_excl, forced_pool, model=model)
                 if other is None:
@@ -6280,7 +6499,7 @@ class FreeIPPool:
                     # hot-loop). The throttled kick (last_connect_attempt /
                     # _connect_retry_interval) paces rotation attempts; the
                     # request still passes to `other` with zero wait.
-                    if self._rotation_threshold(station, model) <= 1:
+                    if _thr <= 1:
                         _queued = _kick(station)
                     else:
                         _queued = _rot(station)
@@ -6614,7 +6833,19 @@ class FreeIPPool:
                 thr = int(getattr(self, "_upstream_event_threshold", 3))
             except Exception:
                 thr = 3
-            log.append((now, sid, ip, kind))
+            # [429-client 2026-12-16] Le client à l'origine du signal : un
+            # même client qui rejoue sur N stations produit N signaux mais
+            # UNE seule vague vue côté client. Sans cette colonne, trois
+            # rejeux internes suffisaient à déclarer un « événement amont »
+            # et gelaient les rotations du service entier.
+            crid = ""
+            try:
+                from streaming.retry_until_success import client_request_id_var
+
+                crid = str(client_request_id_var.get() or "")
+            except Exception:
+                crid = ""
+            log.append((now, sid, ip, kind, crid))
             while log and now - log[0][0] > win:
                 log.popleft()
             if len(log) > 64:
@@ -6641,7 +6872,19 @@ class FreeIPPool:
                 distinct_sids = {e[1] for e in log}
             except Exception:
                 distinct_sids = set()
-            if len(distinct) >= max(2, thr) or len(distinct_sids) >= max(2, thr):
+            # Un événement amont est une cause COMMUNE : elle doit être vue
+            # par au moins deux sources distinctes. Les signaux internes à
+            # une requête client (même client_request_id) comptent pour une
+            # seule source ; les signaux de fond (probes, rotations) restent
+            # indépendants et gardent la détection historique.
+            sources: set[str] = set()
+            try:
+                for e in log:
+                    _crid = e[4] if len(e) > 4 else ""
+                    sources.add(_crid or f"bg:{e[1]}:{e[2]}:{e[0]:.3f}")
+            except Exception:
+                sources = set(distinct)
+            if (len(distinct) >= max(2, thr) or len(distinct_sids) >= max(2, thr)) and len(sources) >= 2:
                 try:
                     cool = float(getattr(self, "_upstream_event_cool_s", 180.0))
                 except Exception:
@@ -7270,8 +7513,12 @@ class FreeIPPool:
         # IDs forward would only risk misclassifying a genuine client cancel.
         # [plan v10 §14.3.9] WeakSet d'OBJETS et plus {id(t)} : un id réutilisé
         # par une nouvelle tâche post-GC était classé à tort "watchdog-cancelled".
+        # Les entrées du registre peuvent être des poignées (StreamReadHandle
+        # de sse_pump, qui suit la tâche de lecture courante) : on mémorise la
+        # tâche réelle sous-jacente pour la classification.
         _cancelled_ws: weakref.WeakSet = weakref.WeakSet()
-        _cancelled_ws.update(tasks)
+        for t in list(tasks):
+            _cancelled_ws.add(getattr(t, "task", t))
         per["watchdog_cancelled"] = _cancelled_ws
         for t in list(tasks):
             t.cancel()
@@ -7473,7 +7720,10 @@ class FreeIPPool:
         per = self._per_station(station)
         model = self._last_model
         try:
-            verdict = self.client_station_verdict(station, model)
+            # [verdict multi-modèles 2026-12-16] Garder le tunnel vivant si un
+            # autre modèle free prouvé le sert encore, même quand le dernier
+            # modèle demandé est épuisé par IP.
+            verdict = self.client_station_verdict(station)
         except Exception:
             verdict = {}
         model = verdict.get("model") or model
@@ -7487,8 +7737,17 @@ class FreeIPPool:
             quota = int(getattr(station, "_quota_per_ip", 0) or 0)
         except (TypeError, ValueError):
             quota = 0
+        try:
+            _estimate_mode = bool(self._quota_profile.estimate_enabled)
+        except Exception:
+            _estimate_mode = True
+        # [quota-provider-only] En mode provider, le compteur local estimé
+        # n'est plus une preuve d'épuisement : ne pas transmettre remaining /
+        # quota_headroom nuls à ``tunnel_must_be_kept``.
         remaining = (
-            max(0, quota - int(per.get("request_count", 0) or 0)) if quota > 0 else None
+            max(0, quota - int(per.get("request_count", 0) or 0))
+            if quota > 0 and _estimate_mode
+            else None
         )
         ip = str(getattr(station, "current_ip", "") or "")
         try:
@@ -7507,7 +7766,11 @@ class FreeIPPool:
             "proof_valid": bool(has_valid_proof(station)),
             "last_evidence": verdict.get("last_evidence"),
             "remaining": remaining,
-            "quota_headroom": getattr(lease, "headroom", None) if lease is not None else None,
+            "quota_headroom": (
+                getattr(lease, "headroom", None)
+                if lease is not None and _estimate_mode
+                else None
+            ),
             "quota_exhausted": spent,
             "non_routable_reason": non_routable or "",
         }
@@ -8188,7 +8451,16 @@ class FreeIPPool:
         # usable (rotation only via bad-mark or the rotate endpoint).
         if "socks5_auto_rotate" in cfg:
             self._socks5_auto_rotate = bool(cfg["socks5_auto_rotate"])
-        if "quota_per_ip" in cfg or "quota_per_ip_by_model" in cfg:
+        if any(
+            k in cfg
+            for k in (
+                "quota_per_ip",
+                "quota_per_ip_by_model",
+                "quota_mode",
+                "estimate_enabled",
+                "ip_quota",
+            )
+        ):
             _apply_quota_config(
                 self._quota.profile,
                 cfg,
@@ -8196,6 +8468,10 @@ class FreeIPPool:
                 per=self._per,
                 vpn=self._vpn,
             )
+            try:
+                self._quota.apply_profile(self._quota.profile)
+            except Exception:
+                pass
         # [free_parallel] hot-reload (nested dict + flat keys for dashboard compat)
         if "free_parallel" in cfg and isinstance(cfg["free_parallel"], dict):
             fp = cfg["free_parallel"]
@@ -8602,6 +8878,11 @@ class FreeIPPool:
                 except Exception:
                     _ok, _why = False, "error"
                 _model_map[_m] = {"usable": bool(_ok), "reason": _why}
+            # [verdict multi-modèles 2026-12-16] Le statut GUI évalue tous les
+            # modèles free réellement servables : un seul bucket épuisé (ex.
+            # deepseek par IP) ne doit plus faire basculer la station en
+            # « non utilisable » alors qu'elle sert encore muse-ember.
+            _verdict = self.client_station_verdict(st)
             stations.append(
                 {
                     "station": st._station,
@@ -8624,7 +8905,9 @@ class FreeIPPool:
                     "last_good_ip": per.get("last_confirmed_ip"),
                     # [fiabilisation 05/09 Lot 0] raison lisible quand la
                     # station n'est pas servable (None = routable).
-                    "non_routable_reason": self._non_routable_reason(st, _model or None),
+                    "non_routable_reason": None
+                    if _verdict.get("routable")
+                    else (_verdict.get("client_usable_reason") or "not-routable"),
                     # [graceful-aurora LOT F/J] état egress distingué.
                     "egress_state": _egr,
                     "last_rotation_error": getattr(st, "_last_rotation_error", None),
@@ -8638,7 +8921,7 @@ class FreeIPPool:
                         and str(getattr(st, "current_ip", "") or "")
                     ),
                     "model_usable": bool(_model_ok),
-                    **self.client_station_verdict(st, _model),
+                    **_verdict,
                     "model_usable_reason": _model_why,
                     "model_usable_by_model": _model_map,
                     "transport_effective": _transport,
@@ -8922,6 +9205,7 @@ class FreeIPPool:
             "quota_profile": {
                 "reserve_pct": round(float(getattr(self._quota_profile, "reserve_pct", 0.0)) * 100.0, 1),
                 "rotation_pct": round(float(getattr(self._quota_profile, "rotation_pct", 0.0)) * 100.0, 1),
+                "quota_mode": str(getattr(self._quota_profile, "quota_mode", "provider")),
             },
             "station_health": self._station_health.snapshot() if hasattr(self, "_station_health") else {},
             "repair_policy": {

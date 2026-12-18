@@ -1,17 +1,26 @@
 """Lease IP/quota par modèle — source de vérité pour la sélection free.
 
-[quota-ledger 2026-11-01] Le quota **serveur** réel est un bucket
-``(IP, jour UTC)``, partagé par les modèles « default » (voir
-``free/quota_ledger.py``). Ce registre reste la couche qualité/headroom
-estimé ; le ledger est la couche autoritaire de l'exhaustion journalière.
+[quota-provider-only 2026-12-19] Par défaut d'exploitation
+(``ip_quota.quota_mode: provider``), AUCUN quota local estimé n'est imposé :
+``quota_per_ip`` / ``rotation_threshold_pct`` / ``quota_per_ip_by_model`` ne
+servent plus qu'à la télémétrie (headroom affiché). Seuls les signaux réels du
+provider bloquent ou font tourner une IP :
 
-Le quota est une propriété de ``(modèle, IP)``, pas de la station : une IP
-excellente pour DeepSeek peut être épuisée pour GLM. Ce module maintient un
-lease borné par couple et expose un contrat simple au pool :
+- 429 quota / ``Retry-After`` / reset journalier donnés par le provider
+  (``blocked_until`` + ``free.quota_ledger``) ;
+- un 200 réel ultérieur lève le blocage.
 
-- ``headroom`` = requêtes restantes estimées ;
+Le mode historique ``estimate`` reste disponible explicitement via
+``ip_quota.quota_mode: estimate`` (ou ``estimate_enabled: true``), notamment
+pour les tests de caractérisation.
+
+Le quota est une propriété de ``(modèle, IP)``, pas de la station : ce module
+maintient un lease borné par couple et expose un contrat simple au pool :
+
+- ``headroom`` = requêtes restantes estimées (télémétrie) ;
 - ``state`` ∈ ``warming | qualified | active | draining | exhausted | bad`` ;
-- ``model_usable`` = headroom > réserve et pas de quarantaine active.
+- ``model_usable`` = pas de blocage provider actif (et, en mode estimate,
+  headroom > réserve).
 
 Aucun réseau, aucun Docker : les résultats réels sont poussés par le pool.
 """
@@ -28,6 +37,9 @@ ACTIVE = "active"
 DRAINING = "draining"
 EXHAUSTED = "exhausted"
 BAD = "bad"
+
+MODE_PROVIDER = "provider"
+MODE_ESTIMATE = "estimate"
 
 _SELECTABLE = {QUALIFIED, ACTIVE}
 _NON_SELECTABLE = {WARMING, DRAINING, EXHAUSTED, BAD}
@@ -55,6 +67,14 @@ def _as_float(value: Any, default: float) -> float:
         return default
 
 
+def _truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    return str(value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 @dataclass
 class QuotaProfile:
     """Profils de quota par modèle + marges de sécurité."""
@@ -67,12 +87,42 @@ class QuotaProfile:
     bad_ip_min_429: int = 2
     quota_ip_block_s: float = 120.0
     demand: int = 10
+    quota_mode: str = MODE_PROVIDER
+
+    @property
+    def estimate_enabled(self) -> bool:
+        """``True`` seulement en mode historique explicite ``estimate``.
+
+        Par défaut (``provider``) le quota estimé n'est que de la
+        télémétrie : seuls les signaux réels du provider bloquent.
+        """
+        return self.quota_mode == MODE_ESTIMATE
 
     @classmethod
     def from_config(cls, cfg: dict | None) -> QuotaProfile:
         raw = cfg if isinstance(cfg, dict) else {}
         nested = raw.get("ip_quota")
         quota_cfg = nested if isinstance(nested, dict) else raw
+        # Un override plat (GUI / hot-reload) prime sur le bloc imbriqué :
+        # dès qu'une clé plate existe, on ignore les deux clés imbriquées
+        # (pas d'OR entre les deux portées).
+        if quota_cfg is not raw:
+            _flat_mode = raw.get("quota_mode")
+            _flat_est = raw.get("estimate_enabled")
+            if _flat_mode is not None or _flat_est is not None:
+                mode_raw, est_raw = _flat_mode, _flat_est
+            else:
+                mode_raw = quota_cfg.get("quota_mode")
+                est_raw = quota_cfg.get("estimate_enabled")
+        else:
+            mode_raw = raw.get("quota_mode")
+            est_raw = raw.get("estimate_enabled")
+        _mode = str(mode_raw or MODE_PROVIDER).strip().lower()
+        quota_mode = (
+            MODE_ESTIMATE
+            if _mode == MODE_ESTIMATE or _truthy(est_raw)
+            else MODE_PROVIDER
+        )
         by_model_raw = raw.get("quota_per_ip_by_model")
         by_model: dict[str, int] = {}
         if isinstance(by_model_raw, dict):
@@ -94,6 +144,7 @@ class QuotaProfile:
             bad_ip_min_429=max(1, _as_int(raw.get("bad_ip_min_429", 2), 2)),
             quota_ip_block_s=max(1.0, _as_float(raw.get("quota_ip_block_s", 120), 120.0)),
             demand=max(1, _as_int(quota_cfg.get("selection_demand", 10), 10)),
+            quota_mode=quota_mode,
         )
 
     def profile_for(self, model: str | None) -> int:
@@ -179,6 +230,14 @@ class IpQuotaLease:
             # mais jamais ``active`` avant une nouvelle preuve.
             self.state = QUALIFIED
             self.blocked_until = 0.0
+        if not profile.estimate_enabled:
+            # [quota-provider-only] Le headroom estimé n'impose plus aucun
+            # état : seuls blocked_until / note_429 / note_success décident.
+            # Des états DRAINING/EXHAUSTED hérités du mode estimate sont
+            # normalisés immédiatement (jamais de blocage prévisionnel).
+            if self.state in (DRAINING, EXHAUSTED):
+                self.state = ACTIVE if self.success_count else QUALIFIED
+            return
         if self.headroom <= 0:
             self.state = EXHAUSTED
         elif self.headroom <= profile.rotation_headroom_for(self.model):
@@ -248,6 +307,21 @@ class IpQuotaLease:
                 )
             except (TypeError, ValueError):
                 pass
+        if not profile.estimate_enabled:
+            if reset_at_monotonic is None:
+                # 429 sans échéance provider : aucun minuteur local inventé ;
+                # le lease reste non sélectionnable jusqu'à un 200 réel
+                # (une ancienne échéance résiduelle ne doit pas l'expirer).
+                self.blocked_until = 0.0
+                self.state = BAD
+                return self.state
+            if self.success_count <= 0:
+                self.state = BAD
+                return self.state
+            # Échéance provider connue : le blocage est porté par
+            # ``blocked_until`` ; à l'échéance l'IP redevient candidate.
+            self.state = ACTIVE
+            return self.state
         if self.success_count <= 0:
             # 429 sans aucun succès : l'IP est écartée de la sélection dès
             # maintenant (BAD) ; sa réutilisation ne redevient possible
@@ -269,7 +343,12 @@ class IpQuotaLease:
         mur de quota : c'est ce qui doit dominer, pas la latence brute.
         """
         cap = max(1, int(demand if demand is not None else profile.demand))
-        useful = min(self.headroom, cap) * self.success_rate
+        if profile.estimate_enabled:
+            useful = min(self.headroom, cap) * self.success_rate
+        else:
+            # Provider-only : le quota estimé n'ordonne plus la sélection ;
+            # on classe sur la fiabilité observée puis latence/charge.
+            useful = self.success_rate
         latency = float(self.latency_ms) if self.latency_ms is not None else 5000.0
         return (
             round(useful, 6),
@@ -434,6 +513,10 @@ class IpQuotaRegistry:
             return False, "quota-blocked"
         if item.state == WARMING:
             return False, "warming"
+        if not self.profile.estimate_enabled:
+            if not item.selectable:
+                return False, f"state={item.state}"
+            return True, None
         if item.state == EXHAUSTED:
             return False, "exhausted"
         if item.state == DRAINING and not allow_draining:
@@ -587,6 +670,8 @@ __all__ = [
     "BAD",
     "DRAINING",
     "EXHAUSTED",
+    "MODE_ESTIMATE",
+    "MODE_PROVIDER",
     "QUALIFIED",
     "WARMING",
     "IpQuotaLease",

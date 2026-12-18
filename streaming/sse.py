@@ -10,6 +10,7 @@ les passe — y compris via ses wrappers ``_sse_keepalive`` /
 from __future__ import annotations
 
 import asyncio
+import contextvars
 
 DEFAULT_PING_INTERVAL = 15.0  # s, même défaut que config.yaml
 DEFAULT_COALESCE_MAX = 64 * 1024  # plafond micro-batch (B3)
@@ -20,6 +21,47 @@ DEFAULT_COALESCE_MAX = 64 * 1024  # plafond micro-batch (B3)
 # (opencode.py) surcharge avec ``streaming.sse_idle_timeout`` (paid, parité
 # chunkTimeout officiel 300 s) ou 120 s (jambe free, tunnels moins stables).
 DEFAULT_IDLE_TIMEOUT = 120.0
+
+
+class StreamReadHandle:
+    """Poignée stable d'annulation pour un flux SSE.
+
+    La pompe lit l'amont via un ``asyncio.ensure_future(anext(aiter))``
+    recréé à chaque trame : la tâche qui exécute réellement le générateur
+    amont change tout au long du flux. ``cancel()`` cible donc la tâche de
+    lecture EN COURS (mise à jour par ``sse_pump``) au lieu de la première
+    tâche (déjà terminée) capturée à l'enregistrement. C'est aussi une clé
+    d'identité stable pour le registre ``stream_tasks`` du pool (pas de fuite
+    d'in-flight liée au changement de tâche entre deux trames).
+    """
+
+    __slots__ = ("task", "watchdog_cancelled", "station")
+
+    def __init__(self, task=None) -> None:
+        self.task = task
+        self.watchdog_cancelled = False
+        self.station = None
+
+    def cancel(self) -> bool:
+        self.watchdog_cancelled = True
+        task = self.task
+        if task is not None and not task.done():
+            task.cancel()
+            return True
+        return False
+
+
+SSE_READ_HANDLE: contextvars.ContextVar[StreamReadHandle | None] = contextvars.ContextVar(
+    "sse_read_handle", default=None
+)
+
+
+def current_read_handle() -> StreamReadHandle | None:
+    """Poignée du flux SSE en cours d'exécution (None hors pompe)."""
+    try:
+        return SSE_READ_HANDLE.get()
+    except Exception:
+        return None
 
 
 def _notifier(on_error, exc) -> None:
@@ -82,6 +124,8 @@ async def sse_pump(
     idle_task = None
     pending = None
     activity = asyncio.Event()
+    handle = StreamReadHandle()
+    handle_token = SSE_READ_HANDLE.set(handle)
 
     async def _idle_timer():
         while True:
@@ -98,6 +142,7 @@ async def sse_pump(
                 pending = None
             elif read_task is None or read_task.done():
                 read_task = asyncio.ensure_future(anext(aiter))
+                handle.task = read_task
             # timer seulement si ping activé
             if ping_interval and ping_interval > 0:
                 if timer_task is None or timer_task.done():
@@ -143,6 +188,7 @@ async def sse_pump(
                     _abort = False
                     while size < coalesce_max:
                         nxt = asyncio.ensure_future(anext(aiter))
+                        handle.task = nxt
                         await asyncio.sleep(0)
                         if not nxt.done():
                             pending = nxt
@@ -204,6 +250,10 @@ async def sse_pump(
             read_task.cancel()
         if pending is not None and not pending.done():
             pending.cancel()
+        try:
+            SSE_READ_HANDLE.reset(handle_token)
+        except Exception:
+            pass
 
 
 # Alias historique (opencode._sse_pump).

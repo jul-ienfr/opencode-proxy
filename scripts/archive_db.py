@@ -206,7 +206,8 @@ def archive(db_path: Path, days: int, *, apply: bool, force: bool) -> int:
             )
             return 1
         col_names = [r[1] for r in conn.execute("PRAGMA table_info(requests)").fetchall()]
-        col_list = ", ".join(col_names)
+        # Guillemets : `429_class` n'est pas un identifiant SQL nu valide.
+        col_list = ", ".join(f'"{c}"' for c in col_names)
 
         for month, _count in plan["months"]:
             target = archive_dir / f"requests-{month}.db"

@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from free.ip_quota import DRAINING, EXHAUSTED, IpQuotaLease, QuotaProfile
+from free.ip_quota import BAD, DRAINING, EXHAUSTED, IpQuotaLease, QuotaProfile
 
 
 @dataclass
@@ -73,13 +73,22 @@ class RotationPlanner:
             self.rotations.popleft()
         return len(self.rotations)
 
-    def should_rotate(self, lease: IpQuotaLease) -> bool:
-        if lease.state in (DRAINING, EXHAUSTED):
+    def should_rotate(self, lease: IpQuotaLease, *, now: float | None = None) -> bool:
+        if self.profile.estimate_enabled:
+            if lease.state in (DRAINING, EXHAUSTED):
+                return True
+            # A 429 must not trigger a rotation here: the ledger already marks the
+            # IP and the station allocator owns the egress repair. Rotating on
+            # every 429 (3 recent) burned the fresh-IP inventory in minutes.
+            return False
+        # [quota-provider-only] En mode provider, seul un vrai blocage
+        # provider (429 avec échéance ou 429 sans échéance en attente d'un
+        # 200 réel) justifie une rotation ; le headroom estimé est ignoré.
+        ts = float(now if now is not None else time.monotonic())
+        lease.refresh(self.profile, ts)
+        if lease.state == BAD:
             return True
-        # A 429 must not trigger a rotation here: the ledger already marks the
-        # IP and the station allocator owns the egress repair. Rotating on
-        # every 429 (3 recent) burned the fresh-IP inventory in minutes.
-        return False
+        return bool(lease.blocked_until and lease.blocked_until > ts)
 
     def plan(
         self,
@@ -104,22 +113,39 @@ class RotationPlanner:
         if int(active_count) <= max(1, int(self.min_active)):
             self.last_defer_reason = "last-active"
             return None
-        candidates = [lease for lease in leases if self.should_rotate(lease)]
+        # Même horloge injectée partout : ``now=ts`` (sinon un test/plan à
+        # échéance fournie comparerait ``blocked_until`` au monotone réel).
+        candidates = [lease for lease in leases if self.should_rotate(lease, now=ts)]
         if not candidates:
             self.last_defer_reason = "no-draining"
             return None
         # La pire IP d'abord : moins de headroom, plus de 429 récents, puis
-        # l'identifiant de station pour un ordre déterministe.
-        candidates.sort(key=lambda l: (l.headroom, -l.recent_429, l.station, l.model))
+        # l'identifiant de station pour un ordre déterministe. En mode
+        # provider, le headroom estimé n'ordonne plus : 429 récents d'abord.
+        if self.profile.estimate_enabled:
+            candidates.sort(key=lambda l: (l.headroom, -l.recent_429, l.station, l.model))
+        else:
+            candidates.sort(
+                key=lambda l: (
+                    -int(l.recent_429),
+                    -float(l.blocked_until or 0.0),
+                    l.station,
+                    l.model,
+                )
+            )
         target = candidates[0]
         spare = int(qualified_spares) > 0
         if not spare and int(active_count) <= 1:
             self.last_defer_reason = "no-qualified-spare"
             return None
+        if self.profile.estimate_enabled:
+            reason = "quota-draining" if target.state == DRAINING else "quota-threshold"
+        else:
+            reason = "provider-429"
         decision = RotationDecision(
             station=int(target.station),
             action="promote_spare" if spare else "rotate_one",
-            reason="quota-draining" if target.state == DRAINING else "quota-threshold",
+            reason=reason,
             model=target.model,
             ip=target.ip,
             headroom=target.headroom,

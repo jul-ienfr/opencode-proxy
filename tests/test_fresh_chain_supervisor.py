@@ -98,6 +98,28 @@ def test_quota_wait_is_scoped_to_the_reported_model():
     assert not supervisor._network_repair_needed(station)
 
 
+def test_quota_blocked_primary_model_triggers_scan_even_when_other_model_serves():
+    station = _station(
+        station=1,
+        current_ip="203.0.113.7",
+        model="deepseek-v4.1-flash-free",
+        client_usable=True,
+        model_usable=False,
+        model_usable_reason="quota-blocked",
+        model_usable_by_model={
+            "deepseek-v4.1-flash-free": {"usable": False, "reason": "quota-blocked"},
+            "mimo-v2.6-flash-free": {"usable": True, "reason": None},
+        },
+        vpn_status="connected",
+        egress_state="tunnel_up_full",
+    )
+    assert supervisor._quota_wait_for_model(station, {}) is True
+    assert supervisor._quota_wait_for_model(
+        station, {}, "mimo-v2.6-flash-free"
+    ) is False
+    assert supervisor._quota_scan_must_skip(station, None, set()) is False
+
+
 def test_quota_scan_stays_eligible_on_exhausted_bucket_and_fresh_429():
     """A burned egress or a fresh-IP 429 refusal must not park the station.
 

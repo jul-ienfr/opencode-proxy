@@ -25,6 +25,7 @@ import time
 import traceback
 import urllib.parse
 from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -185,6 +186,13 @@ except ImportError:
         # fallback never invents beyond title() ; signature alignée sur
         # vpn_manager._normalize_country(name: str) -> str.
         return n.strip().replace("_", " ").strip().title()
+
+try:
+    from vpn.manager import _shared_ssl_verify_context
+except ImportError:
+
+    def _shared_ssl_verify_context():  # type: ignore[misc]
+        return True
 
 
 try:
@@ -1057,93 +1065,23 @@ def _normalize_timestamp_utc(timestamp: str) -> str:
     return _app_db.normalize_timestamp_utc(timestamp)
 
 
-def _db_insert_sync(
-    req_id,
-    timestamp,
-    model,
-    original_model,
-    duration_ms,
-    tokens_input,
-    tokens_output,
-    tokens_cache,
-    success,
-    error,
-    protocol,
-    is_stream,
-    thinking,
-    effort,
-    client_ip,
-    account_alias,
-    tools_json,
-    tools_used_json,
-    request_body_json=None,
-    response_body_json=None,
-    client_user_agent=None,
-    free_model_ip=None,
-    identity=None,
-    geo_country=None,
-    geo_blocked=None,
-    geo_direct_country=None,
-    geo_direct_ip=None,
-    geo_via_vpn=None,
-    geo_allowed=None,
-    station=None,
-    # [Étape 2 — O2] jambes fallback corrélées par req_id (32 colonnes ;
-    # le fallback QueueFull passe *row matérialisé — arité 32 exigée).
-    free_status=None,
-    paid_status=None,
-    client_request_id=None,
-    attempt_no=None,
-    final_status=None,
-):
-    """Synchronous DB insert — called via asyncio.to_thread().
+def _db_insert_sync(*row):
+    """Insert direct d'une ligne DÉJÀ matérialisée (fallback QueueFull).
 
-    Batches commits: accumulates INSERTs and commits every _DB_COMMIT_BATCH
-    inserts or every _DB_COMMIT_INTERVAL seconds, whichever comes first.
-    Reduces fsync overhead under load (50 req/s → ~1 commit/s instead of 50).
-    [P5 tranche 1] logique déléguée à app/db.insert_sync.
+    [429-client 2026-12-16] La signature à paramètres nommés (35 champs) ne
+    correspondait plus à ``_INSERT_REQUESTS_SQL`` (39 colonnes) : le fallback
+    levait TypeError et perdait la ligne en silence (``db_fallback_failed``).
+    On reçoit désormais le tuple matériel à l'arité du SQL, comme la file.
     """
-    # [30] Normalize any timestamp that reaches the writer without a Z suffix:
-    # naive strings are local wall time and silently mis-order ORDER BY timestamp DESC.
-    timestamp = _normalize_timestamp_utc(timestamp)
-    row = (
-        req_id,
-        timestamp,
-        model,
-        original_model,
-        duration_ms,
-        tokens_input,
-        tokens_output,
-        tokens_cache,
-        1 if success else 0,
-        error,
-        protocol,
-        1 if is_stream else 0,
-        thinking,
-        effort,
-        client_ip,
-        account_alias,
-        tools_json,
-        tools_used_json,
-        request_body_json,
-        response_body_json,
-        client_user_agent,
-        free_model_ip,
-        identity,
-        geo_country,
-        geo_blocked,
-        geo_direct_country,
-        geo_direct_ip,
-        1 if geo_via_vpn else 0,
-        geo_allowed,
-        station,
-        free_status,
-        paid_status,
-        client_request_id,
-        attempt_no,
-        final_status,
-    )
-    _app_db.insert_sync(_conn, _db_commit_lock, _db_state, row, debug_fn=_debug)
+    if not row:
+        return
+    _row = list(row)
+    if len(_row) > 1:
+        try:
+            _row[1] = _normalize_timestamp_utc(_row[1])
+        except Exception:
+            pass
+    _app_db.insert_sync(_conn, _db_commit_lock, _db_state, tuple(_row), debug_fn=_debug)
 
 
 def _bump_token_counters_sync(model, timestamp, tokens_input, tokens_output, tokens_cache) -> None:
@@ -1344,6 +1282,10 @@ async def _save_request(
     stop_reason=None,
     aborted=False,
     server_host=None,
+    # [429-client 2026-12-16] Attribution du 429 free : classe (quota/format/
+    # session/upstream) et échéance de réessai fournisseur. NULL hors 429.
+    free_429_class=None,
+    reset_at=None,
 ):
     # [D1 perf] plus de sérialisation inline : tools_json / truncate / redact
     # sont exécutés dans le thread writer (_materialize_db_row). Estimation
@@ -1511,6 +1453,8 @@ async def _save_request(
         client_request_id,
         attempt_no,
         final_status,
+        free_429_class,
+        reset_at,
     )
     item = _DbRowRaw(
         head,
@@ -4282,6 +4226,20 @@ async def lifespan(app):
     # connecte : le badge « utilisable » ne dépend plus d'un trafic continu ni
     # d'une expiration à 3 min. Aucun re-sondage tant que l'identité du tunnel
     # (IP + démarrage + epoch) ne change pas.
+    # [persistance 2026-12-16] Les preuves sont enregistrées par station et par
+    # identité de conteneur (IP + StartedAt) : un redémarrage du proxy ne les
+    # efface plus. Sans ça, le GUI affichait « aucune station utilisable » tant
+    # que les re-sondes n'avaient pas repayé un 200.
+    try:
+        _station_evidence.enable_persistence()
+        _debug(
+            "  [lifespan] station evidence persistence enabled"
+        )
+    except Exception as _exc:
+        _debug(
+            f"  [lifespan] station evidence persistence disabled: "
+            f"{type(_exc).__name__}"
+        )
     if yaml_get("ip_rotation", "ip_quota.connection_probe_enabled", True):
         app.state._free_connection_probe_task = asyncio.create_task(
             _free_connection_probe_loop()
@@ -14776,8 +14734,24 @@ async def _open_free_stream(
                 # here). Unregistered in the finally below. The registry is
                 # OPTIONAL pool protocol — a double without it (invariant
                 # tests) must not break the request path: hasattr guard.
+                # [bugfix 2026-12-18] Clé d'enregistrement STABLE : la pompe
+                # SSE lit l'amont dans une tâche enfant recréée à chaque trame
+                # (ensure_future(anext(...)) dans streaming.sse). Capturer
+                # asyncio.current_task() ici enregistrait une tâche déjà finie
+                # au chunk suivant → unregister ne retirait jamais l'entrée,
+                # l'in-flight par station gonflait à vie (30-130 flux sur une
+                # station à 4 slots) et cancel_streams ne cancelait rien.
+                _stream_handle = None
+                try:
+                    from streaming.sse import current_read_handle as _cur_rh
+
+                    _stream_handle = _cur_rh()
+                except Exception:
+                    _stream_handle = None
+                if _stream_handle is None:
+                    _stream_handle = asyncio.current_task()
                 if _free_ip_pool is not None and hasattr(_free_ip_pool, "register_stream"):
-                    _free_ip_pool.register_stream(station, asyncio.current_task())
+                    _free_ip_pool.register_stream(station, _stream_handle)
                 # [P6] wire note_free_stream_start/end : le garde auto-update
                 # (_update_opportune) était inerte — le compteur n'était jamais
                 # alimenté, une apply_update pouvait couper un stream libre vif.
@@ -14797,7 +14771,7 @@ async def _open_free_stream(
                         except Exception:
                             pass
                     if _free_ip_pool is not None and hasattr(_free_ip_pool, "unregister_stream"):
-                        _free_ip_pool.unregister_stream(station, asyncio.current_task())
+                        _free_ip_pool.unregister_stream(station, _stream_handle)
                     try:
                         # [P0 2026-11-10] Fermer le WRAPPER, pas la réponse brute :
                         # c'est lui qui rend le jeton de concurrence (modèle, IP).
@@ -16439,6 +16413,9 @@ def _free_preflight_response(wait_s: float, *, anthropic: bool):
         resp = _openai_error(429, msg, "rate_limit_error", reason=reason)
     try:
         resp.headers["X-Free-Reason"] = reason
+        # Refus LOCAL (aucune sortie eligible) : surtout pas d'origine amont,
+        # le middleware ne doit pas rejouer en boucle un preflight vide.
+        resp.headers["X-Free-Origin"] = "local"
         if wait_s >= 1:
             resp.headers["Retry-After"] = str(int(wait_s))
     except Exception:
@@ -17111,6 +17088,21 @@ async def _official_cli_free_attempt(body, free_model):
             except Exception:
                 pass
         if usable:
+            # [perf 2026-12-18] Ne plus concentrer tous les appels CLI sur
+            # usable[0] : prendre la station la moins chargée (même critère
+            # que le load-balance du pool).
+            def _cli_load(_st):
+                try:
+                    _per = pool._per_station(_st) if pool is not None else {}
+                except Exception:
+                    _per = {}
+                return (
+                    int(_per.get("request_count", 0) or 0),
+                    len(_per.get("stream_tasks") or ()),
+                    int(getattr(_st, "_station", 0) or 0),
+                )
+
+            usable.sort(key=_cli_load)
             station = usable[0]
     if station is None:
         _log("  [official-cli] aucune station usable pour ce modèle — pas d'essai")
@@ -17133,13 +17125,28 @@ async def _official_cli_free_attempt(body, free_model):
     # The official client was proven through the station's HTTP proxy
     # (8887+n), not its SOCKS port.
     proxy_port = 8887 + station_id
-    code, out = _run(
-        text,
-        str(free_model),
-        proxy_port,
-        timeout_s=35.0,
-        station=station_id,
-    )
+    # [perf 2026-12-18] Admission bornée : le CLI est un sous-processus lourd
+    # (opencode.exe) ; sans jeton (modèle, station) il contournait
+    # max_inflight_per_model_ip et pouvait lancer N CLI en parallèle.
+    _cli_slot = None
+    try:
+        _cli_slot = await _acquire_free_model_slot(free_model, station)
+    except Exception:
+        return None
+    # [bugfix 2026-12-18] run() est un subprocess.run SYNCHRONE : l'appeler
+    # directement dans le handler async gelait toute la boucle asyncio
+    # (mesuré : /health bloqué 11,5 s pendant un seul appel « PONG »).
+    try:
+        code, out = await asyncio.to_thread(
+            _run,
+            text,
+            str(free_model),
+            proxy_port,
+            timeout_s=35.0,
+            station=station_id,
+        )
+    finally:
+        _release_free_model_slot(_cli_slot)
     if code != 0 or not out.strip():
         _log(f"  [official-cli] echec rc={code} — repli voie normale")
         return None
@@ -19485,6 +19492,8 @@ async def _stream_error_response(
     paid_status=None,
     error_label=None,
     client_protocol=None,
+    free_429_class=None,
+    reset_at=None,
 ):
     """Handle streaming error: log, save DB, yield error SSE event. Returns the error event bytes."""
     _log(f"  ERROR {status_code}: {_redact(resp_body, 300)}")
@@ -19509,6 +19518,8 @@ async def _stream_error_response(
         request_body=request_body,
         free_status=free_status,
         paid_status=paid_status,
+        free_429_class=free_429_class,
+        reset_at=reset_at,
     )
     # Parité protocole : sur route OpenAI le client attend `data: {"error":...}`
     # + `[DONE]`, jamais `event: error` Anthropic (erreur invisible sinon).
@@ -19707,6 +19718,23 @@ async def _free_stream_refuse_bytes(
     except Exception:
         pass
     _retry_after = (resp.headers.get("retry-after", "") or "").strip()
+    # [429-client 2026-12-16] Attribution persistée : la classe du 429
+    # (quota / format / session / upstream) et l'échéance de réessai
+    # fournisseur. La colonne existait déjà en base mais n'était JAMAIS
+    # écrite — un refus restait intraçable hors de debug.log.
+    _cls429 = None
+    _reset429 = None
+    if _status == 429:
+        try:
+            from free.classify_429 import classify_429 as _classify_429
+
+            _c = _classify_429(_status, headers=resp.headers, body=_cap)
+            _cls429 = _c.cls
+            if _c.reset_at is not None:
+                _reset429 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(_c.reset_at)))
+        except Exception:
+            _cls429 = None
+            _reset429 = None
     # [fix faux-429 stream] Miroir de free_refusal_response (non-stream) : on ne
     # brandit « quota épuisé » que pour un VRAI quota (motif dans le corps).
     # Un 429 « Endpoint is unavailable » = surcharge serveur transitoire :
@@ -19724,6 +19752,12 @@ async def _free_stream_refuse_bytes(
                 "type": "rate_limit_error",
                 "message": _msg429,
                 "reason": _reason429,
+                # [429-client 2026-12-16] Origine du refus, lisible par le
+                # middleware de rejeu : un 429 AMONT (une IP a servi, l'amont
+                # a refuse) reste rejouable tant qu'une autre sortie est
+                # eligible. Le refus LOCAL (preflight, plus aucune sortie)
+                # porte le meme champ a "local" et n'est jamais rejoue.
+                "origin": "upstream-429",
             },
         }
     else:
@@ -19781,6 +19815,8 @@ async def _free_stream_refuse_bytes(
         request_body=request_body,
         free_status=_status,
         client_protocol=client_protocol,
+        free_429_class=_cls429,
+        reset_at=_reset429,
     )
 
 
@@ -19804,6 +19840,21 @@ async def _free_429_stream_decision(free_model, resp, _attempt, forced_pool, tra
         resp.headers.get("retry-after", ""),
         forced_pool=forced_pool,
         body=_body,
+    )
+    # [429-client 2026-12-16] Attribuabilite : la cause du refus etait
+    # invisible hors du panneau GUI (_log = anneau memoire). Une ligne _debug
+    # par decision, et la cause est attachee a la reponse pour la ligne DB.
+    _cause429 = "stations_exhausted" if refuse else "budget"
+    try:
+        resp._oc_429_cause = _cause429
+    except Exception:
+        pass
+    _debug(
+        f"  [free-429] cause={_cause429} attempt={_attempt + 1}/"
+        f"{effective_free_max_attempts(forced_pool)} strict_free="
+        f"{bool(IP_ROTATION.get('strict_free', False))} "
+        f"stations_exhausted={refuse} retry_after="
+        f"{(resp.headers.get('retry-after', '') or '').strip()!r}"
     )
     if not refuse and _attempt + 1 < effective_free_max_attempts(forced_pool):
         # [fix quota-vs-breaker] Marque la tentative comme quota 429 : le
@@ -25025,7 +25076,22 @@ async def messages(request: Request):
 
 
 _health_cache: tuple[float, bool] | None = None  # (timestamp, upstream_ok)
-_health_lock = asyncio.Lock()  # sérialise le check upstream caché (§14.3.16 garde le writer lock séparé)
+_health_cache_lock = threading.Lock()
+_health_refresh_inflight = False
+
+# [perf 2026-12-18] Sonde DB de /health hors de l'executor par défaut : quand
+# celui-ci était saturé (16 threads bloqués en DDG/curl, cf. server.websearch),
+# `await asyncio.to_thread(_health_probe)` attendait un worker libre et /health
+# dépassait 2 s pendant plusieurs minutes (moniteur en TimeoutError, boucle
+# asyncio pourtant idle). Pool dédié 2 workers : la sonde SQLite (~ms,
+# timeout=2 s) répond toujours, indépendamment du reste.
+_HEALTH_PROBE_EXEC = ThreadPoolExecutor(max_workers=2, thread_name_prefix="health-probe")
+
+# [perf 2026-12-18] Le contrôle upstream opencode.ai (timeout 5 s) ne doit
+# jamais être attendu dans /health : un upstream lent faisait dépasser 2 s au
+# endpoint de liveness (micro-alarmes du moniteur). Le handler sert le cache
+# immédiatement et un seul rafraîchissement tourne dans ce thread dédié.
+_HEALTH_UPSTREAM_EXEC = ThreadPoolExecutor(max_workers=1, thread_name_prefix="health-upstream")
 
 
 # [V8.2] Canary : deux sondes courtes (une par protocole client) qui vérifient
@@ -25056,7 +25122,9 @@ async def _canary_probe_once(probe: str, path: str, model: str, timeout_s: float
     ok, detail, status_code = False, "", None
     chunks: list[str] = []
     try:
-        async with httpx.AsyncClient(timeout=timeout_s) as client:
+        async with httpx.AsyncClient(
+            timeout=timeout_s, verify=_shared_ssl_verify_context()
+        ) as client:
             async with client.stream("POST", f"http://127.0.0.1:{PORT}{path}", json=payload) as resp:
                 status_code = resp.status_code
                 async for chunk in resp.aiter_text():
@@ -25708,12 +25776,47 @@ def _health_status_reasons(
     return ("degraded" if raisons else "ok"), raisons
 
 
+def _probe_upstream_health_sync() -> bool:
+    """Sonde opencode.ai hors boucle : un échec réseau ne bloque pas /health."""
+    try:
+        timeout = float(yaml_get("background", "health_timeout", 5))
+    except (TypeError, ValueError):
+        timeout = 5.0
+    try:
+        resp = httpx.get(
+            "https://opencode.ai",
+            proxy=PROXY,
+            timeout=timeout,
+            verify=_shared_ssl_verify_context(),
+            trust_env=False,
+        )
+        return resp.status_code < 500
+    except Exception:
+        return False
+
+
+def _refresh_upstream_health_cache() -> None:
+    """Met à jour ``_health_cache`` depuis le thread dédié (single-flight)."""
+    global _health_cache, _health_refresh_inflight
+    try:
+        ok = _probe_upstream_health_sync()
+        with _health_cache_lock:
+            _health_cache = (time.monotonic(), ok)
+            _health_refresh_inflight = False
+    except BaseException:
+        with _health_cache_lock:
+            _health_refresh_inflight = False
+        raise
+
+
 @app.get("/health")
 async def health(detail: str = "lite"):
     # [plan 30/08 Lot B3] Payload léger par défaut : la sérialisation de
     # l'usage ~40 modèles + clés coûtait du CPU à CHAQUE check Uptime Kuma
     # (30 s). ``GET /health?detail=full`` restitue la vue complète (usage
     # inclus) pour le debug ciblé.
+    global _health_cache, _health_refresh_inflight
+
     _detail_full = str(detail or "").strip().lower() == "full"
     _debug("  [health] health check started")
 
@@ -25737,7 +25840,7 @@ async def health(detail: str = "lite"):
                 except Exception:
                     pass
 
-    db_ok, db_error = await asyncio.to_thread(_health_probe)
+    db_ok, db_error = await asyncio.get_running_loop().run_in_executor(_HEALTH_PROBE_EXEC, _health_probe)
     if not db_ok:
         _debug(f"  [health] DB probe busy/failed: {db_error}")
     else:
@@ -25758,26 +25861,35 @@ async def health(detail: str = "lite"):
             any_open = True
     _debug(f"  [health] circuit breakers: {len(_circuit_breakers)} total, any_open={any_open}")
 
-    # Quick upstream connectivity check (5s timeout, cached for 15s)
-    global _health_cache
+    # Quick upstream connectivity check: cache-only in the handler.
+    # [perf 2026-12-18] Le GET https://opencode.ai (timeout 5 s) ne doit jamais
+    # être attendu ici : on sert le dernier état connu et, si le cache est vide
+    # ou périmé, on déclenche au plus un rafraîchissement dans le thread dédié.
     upstream_ok = True
     now = time.monotonic()
-    async with _health_lock:
-        if _health_cache and (now - _health_cache[0]) < yaml_get("background", "health_cache_ttl", 15):
-            upstream_ok = _health_cache[1]
-            _debug(f"  [health] upstream check (cached): {'ok' if upstream_ok else 'unreachable'}")
-        else:
-            # Cache miss — perform actual check
-            try:
-                resp = await _ensure_http_client().get(
-                    "https://opencode.ai",
-                    timeout=float(yaml_get("background", "health_timeout", 5)),
-                )
-                upstream_ok = resp.status_code < 500
-            except Exception:
-                upstream_ok = False
-            _health_cache = (now, upstream_ok)
-            _debug(f"  [health] upstream check (fresh): {'ok' if upstream_ok else 'unreachable'}")
+    try:
+        _health_ttl = float(yaml_get("background", "health_cache_ttl", 15))
+    except (TypeError, ValueError):
+        _health_ttl = 15.0
+    _kick_upstream = False
+    with _health_cache_lock:
+        _cached_health = _health_cache
+        if _cached_health is not None:
+            upstream_ok = bool(_cached_health[1])
+        if (_cached_health is None or (now - _cached_health[0]) >= _health_ttl) and not _health_refresh_inflight:
+            _health_refresh_inflight = True
+            _kick_upstream = True
+    if _kick_upstream:
+        try:
+            _HEALTH_UPSTREAM_EXEC.submit(_refresh_upstream_health_cache)
+        except Exception:
+            with _health_cache_lock:
+                _health_refresh_inflight = False
+            _kick_upstream = False
+    _debug(
+        f"  [health] upstream check (cache{', refresh' if _kick_upstream else ''}): "
+        f"{'ok' if upstream_ok else 'unreachable'}"
+    )
 
     status = "ok"
     if not upstream_ok or any_open:
@@ -26693,24 +26805,65 @@ def _request_reprobe_rotation(pool, mgr, entry: dict, now_m: float, *, reason: s
 
 
 def _connection_probe_models(pool) -> list[str]:
-    """Modèles à prouver/re-sonder : celui du statut client, puis le défaut.
+    """Modèles à prouver/re-sonder : statut client, modèle servi, défaut.
 
     La preuve à la connexion ne sondait que ``deepseek-v4.1-flash-free``
     alors que le verdict client évalue souvent ``muse-ember-1.1-free`` (ou le
     premier ``probe_models``) : des tunnels sains restaient « non utilisables »
-    faute de preuve pour le modèle évalué. Ordre dédupliqué, borné à 2.
+    faute de preuve pour le modèle évalué.
+
+    [2026-12-16] Quand le dernier modèle demandé est refusé par l'amont sur
+    toutes les IP (FreeUsageLimitError), sonder CE seul modèle laissait chaque
+    tunnel sain sans preuve : le GUI affichait « aucune station utilisable »
+    alors que muse-ember servait. On intercale donc un modèle free dont le
+    dernier appel a réellement réussi (``leg_ok_models``), avant le défaut.
+    Ordre dédupliqué, borné à 2 pour ne pas consommer le quota inutilement.
     """
     from free.egress_probes import DEFAULT_PROBE_MODEL
 
     candidates: list[str] = []
+    picked = ""
     try:
         getter = getattr(pool, "_station_status_model", None)
         if callable(getter):
-            picked = getter()
-            if picked:
-                candidates.append(str(picked).strip().lower())
+            value = getter()
+            if value:
+                picked = str(value).strip().lower()
+                candidates.append(picked)
+    except Exception:
+        picked = ""
+    # [2026-12-16] Second modèle réellement servi, différent du premier.
+    try:
+        from observability.metrics import leg_ok_models
+
+        for name in sorted(leg_ok_models()):
+            mid = str(name or "").strip().lower()
+            if not mid or mid == picked or mid in candidates:
+                continue
+            try:
+                if not _is_free_model_route(mid):
+                    continue
+            except Exception:
+                continue
+            candidates.append(mid)
+            break
     except Exception:
         pass
+    # [2026-12-16] Repli statique : un second modèle configuré (probe_models)
+    # couvre le cas où aucune réussite n'est encore connue après un
+    # redémarrage. Sans ça, seul le modèle refusé restait sondé.
+    if len(candidates) < 2:
+        try:
+            getter = getattr(pool, "_station_status_probe_models", None)
+            if callable(getter):
+                for name in getter() or []:
+                    mid = str(name or "").strip().lower()
+                    if not mid or mid == picked or mid in candidates:
+                        continue
+                    candidates.append(mid)
+                    break
+        except Exception:
+            pass
     candidates.append(DEFAULT_PROBE_MODEL)
     out: list[str] = []
     for mid in candidates:

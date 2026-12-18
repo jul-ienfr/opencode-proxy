@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+import time
 
 from free.quota_ledger import (
     QuotaLedger,
@@ -62,12 +64,11 @@ def test_free_usage_429_marks_bucket_until_midnight():
     assert ledger.headroom("10.0.0.7", MODEL) == 0
 
 
-def test_retry_after_cap_reprobes_before_midnight():
-    """[2026-11-06] RA = distance à 00:00 UTC, pas la vraie recovery.
+def test_retry_after_cap_does_not_shorten_provider_reset():
+    """[contrat provider 2026-12-13] ``max_block_s`` est déprécié/ignoré.
 
-    afree-proxy mesure RA=20 h 46 et un 200 sur la même IP 18 min plus tard.
-    Quand ``max_block_s`` est configuré, le bucket reste marqué épuisé mais
-    redevient candidate au plafond ; la valeur brute reste visible.
+    Un Retry-After explicite fixe l'échéance exacte (ici minuit) : l'IP
+    n'est jamais re-testable avant, même si un plafond est configuré.
     """
     ledger = QuotaLedger(persist=False, clock=lambda: NOW, max_block_s=1200)
     ledger.note_result(
@@ -78,10 +79,13 @@ def test_retry_after_cap_reprobes_before_midnight():
         retry_after=MIDNIGHT - NOW,
         body=FREE_BODY,
     )
-    assert ledger.reset_at("10.0.0.7", MODEL) == NOW + 1200
+    assert ledger.reset_at("10.0.0.7", MODEL) == MIDNIGHT
     assert ledger.is_exhausted("10.0.0.7", MODEL) is True
-    # Au plafond, l'IP redevient testable sans attendre minuit.
-    ledger.clock = lambda: NOW + 1201
+    # Toujours épuisée juste avant l'échéance provider.
+    ledger.clock = lambda: MIDNIGHT - 1
+    assert ledger.is_exhausted("10.0.0.7", MODEL) is True
+    # À l'échéance, l'IP redevient candidate.
+    ledger.clock = lambda: MIDNIGHT
     assert ledger.is_exhausted("10.0.0.7", MODEL) is False
 
 
@@ -97,7 +101,9 @@ def test_same_ip_different_model_shares_default_bucket():
     assert ledger.is_exhausted("10.0.0.8", MODEL) is True
 
 
-def test_transient_429_does_not_mark_bucket():
+def test_transient_429_with_explicit_retry_after_bounds_ip():
+    """[contrat provider 2026-12-13] Un Retry-After explicite borne toujours
+    la réutilisation de l'IP, même sur un 429 non classé quota."""
     ledger = QuotaLedger(persist=False, clock=lambda: NOW)
     ledger.note_result(
         "10.0.0.9",
@@ -107,8 +113,44 @@ def test_transient_429_does_not_mark_bucket():
         retry_after=30,
         body='{"error":{"message":"Endpoint is unavailable"}}',
     )
+    assert ledger.reset_at("10.0.0.9", MODEL) == NOW + 30
+    assert ledger.is_exhausted("10.0.0.9", MODEL) is True
+    ledger.clock = lambda: NOW + 31
     assert ledger.is_exhausted("10.0.0.9", MODEL) is False
     assert ledger.usable("10.0.0.9", MODEL) == (True, None)
+
+
+def test_quota_429_capped_after_recent_200_gets_short_retest():
+    """[cooldown-quota-apres-200] Un 429 quota ≤300 s après un 200 prouvé,
+    avec Retry-After tronqué au plafond opencode (1200 s), donne un
+    re-test court (120 s) au lieu d'un parcage 20 min/minuit."""
+    ledger = QuotaLedger(persist=False, clock=lambda: NOW)
+    ledger.note_result("10.0.0.11", MODEL, 200)
+    ledger.note_result(
+        "10.0.0.11",
+        MODEL,
+        429,
+        error_type="FreeUsageLimitError",
+        retry_after=1200.0,
+        body=FREE_BODY,
+    )
+    assert ledger.reset_at("10.0.0.11", MODEL) == NOW + 120
+    ledger.clock = lambda: NOW + 121
+    assert ledger.is_exhausted("10.0.0.11", MODEL) is False
+
+
+def test_quota_429_without_retry_after_after_recent_200_gets_short_retest():
+    ledger = QuotaLedger(persist=False, clock=lambda: NOW)
+    ledger.note_result("10.0.0.12", MODEL, 200)
+    ledger.note_result(
+        "10.0.0.12",
+        MODEL,
+        429,
+        error_type="FreeUsageLimitError",
+        retry_after=None,
+        body=FREE_BODY,
+    )
+    assert ledger.reset_at("10.0.0.12", MODEL) == NOW + 120
 
 
 def test_success_clears_exhaustion():
@@ -302,3 +344,55 @@ def test_old_200_then_no_retry_after_429_still_parks_to_midnight():
         body=FREE_BODY,
     )
     assert ledger.reset_at("10.0.0.41", MODEL) == next_utc_midnight(NOW + 400)
+
+
+def test_sqlite_reload_evicts_oldest_beyond_cap_and_keeps_newest(tmp_path):
+    """Au rechargement, le plafond garde les buckets les plus récemment vus."""
+    db = tmp_path / "registry.db"
+    first = QuotaLedger(path=str(db), max_entries=10_000, clock=lambda: NOW)
+    for i in range(30):
+        first.note_request(f"10.0.1.{i}", MODEL, now=NOW + i)
+    first.flush()
+    reloaded = QuotaLedger(path=str(db), max_entries=10, clock=lambda: NOW + 60)
+    kept = {key[0] for key in reloaded._items}
+    assert len(kept) == 10
+    assert kept == {f"10.0.1.{i}" for i in range(20, 30)}
+
+
+def test_sqlite_reload_cap_is_linear_for_large_ledger(tmp_path):
+    """Régression gel du proxy : 20 000 lignes pour un plafond de 8 192.
+
+    L'ancienne éviction ``while len > cap: min(dict)`` refaisait un scan
+    complet à chaque retrait (~150 M d'itérations sous le GIL, ~19 s de boot
+    et gel du processus lors d'un restart in-process). La sélection en une
+    passe doit rester quasi instantanée tout en gardant les plus récents.
+    """
+    db = tmp_path / "registry.db"
+    QuotaLedger(path=str(db), persist=True, clock=lambda: NOW)
+    day = utc_day(NOW)
+    rows = []
+    for i in range(20_000):
+        ip = f"10.{i // 256}.{i % 256}.1"
+        rows.append(
+            (ip, "default", day, "default", 1, 0, 0, 0, "", None, None,
+             "observed", NOW, NOW + i)
+        )
+    con = sqlite3.connect(str(db))
+    try:
+        con.executemany(
+            "INSERT INTO quota_buckets(ip, model, day, bucket, used, successes, "
+            "failures, last_status, last_error, reset_at, last_ok_at, source, "
+            "first_seen_at, last_seen_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+        con.commit()
+    finally:
+        con.close()
+    started = time.monotonic()
+    ledger = QuotaLedger(path=str(db), max_entries=8192, clock=lambda: NOW + 100)
+    elapsed = time.monotonic() - started
+    assert len(ledger._items) == 8192
+    assert elapsed < 3.0, f"chargement + éviction trop lent: {elapsed:.2f}s"
+    assert ("10.0.0.1", day, "default") not in ledger._items
+    newest_ip = f"10.{19_999 // 256}.{19_999 % 256}.1"
+    assert (newest_ip, day, "default") in ledger._items

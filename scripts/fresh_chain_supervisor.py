@@ -1224,12 +1224,33 @@ def _network_repair_candidate(
 
 
 def _quota_wait_for_model(station: dict, free_health: dict, model: str = "") -> bool:
-    """A known exhausted bucket is a wait, never a reason to rebind."""
+    """True when the current IP is quota-refused for the model.
+
+    A 429 quota is scoped to the egress IP: the refusal parks the model on
+    this IP, not the station or the fleet. The supervisor must sample a fresh
+    catalog host instead of waiting out the provider reset (one IP is a burned
+    bucket; hundreds of others are fresh). A quota marker on the primary model
+    joins the scan lane even when another model still serves the station, so
+    deepseek is repaired at once instead of sitting blocked for the reset.
+    """
     reported_model = str(station.get("model") or "")
-    reasons = (station.get("non_routable_reason"), station.get("client_usable_reason"))
-    if "quota=daily-bucket-exhausted" in reasons and (
-        not model or not reported_model or model == reported_model
-    ):
+    reasons = (
+        station.get("non_routable_reason"),
+        station.get("client_usable_reason"),
+        station.get("model_usable_reason"),
+    )
+    quota_markers = (
+        "daily-bucket-exhausted",
+        "quota-blocked",
+        "quota=bad-ip",
+        "quota=exhausted",
+        "bad-ip",
+    )
+    if any(
+        marker in str(reason or "").lower()
+        for reason in reasons
+        for marker in quota_markers
+    ) and (not model or not reported_model or model == reported_model):
         return True
     target_model = model or reported_model
     return _ledger_ip_exhausted(

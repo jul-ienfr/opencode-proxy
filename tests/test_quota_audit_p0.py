@@ -45,12 +45,22 @@ def test_gui_quota_per_ip_hot_reload_updates_model_leases():
     st = _Station(ip="4.4.4.4")
     st._config = {
         "quota_per_ip": 500,
-        "ip_quota": {"enabled": True, "quota_reserve_pct": 10, "rotation_threshold_pct": 20},
+        "ip_quota": {
+            "enabled": True,
+            "quota_mode": "estimate",
+            "quota_reserve_pct": 10,
+            "rotation_threshold_pct": 20,
+        },
     }
     pool = _pool(st)
     # Ancien profil par modèle (150) encore présent dans les leases.
     pool._quota.apply_profile(
-        QuotaProfile.from_config({"quota_per_ip_by_model": {"deepseek-v4.1-flash-free": 150}})
+        QuotaProfile.from_config(
+            {
+                "quota_per_ip_by_model": {"deepseek-v4.1-flash-free": 150},
+                "quota_mode": "estimate",
+            }
+        )
     )
     pool._note_model_request("deepseek-v4.1-flash-free", st)
     lease = pool._quota.lease_for("deepseek-v4.1-flash-free", st)

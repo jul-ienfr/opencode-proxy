@@ -158,6 +158,8 @@ class ProviderCapacity:
     configured: int = 0
     enabled: int = 0
     usable: int = 0
+    transport_usable: int = 0
+    reserve: int = 0
     unique_buckets: int = 0
     selected: bool = False
     weight: int | None = None
@@ -175,6 +177,10 @@ class ProviderCapacity:
             "configured": self.configured,
             "enabled": self.enabled,
             "usable": self.usable,
+            "transport_usable": self.transport_usable,
+            # « En réserve » = tunnel/endpoint joignable mais sans preuve 200
+            # pour un modèle : ce n'est pas « aucune station utilisable ».
+            "reserve": self.reserve,
             "unique_buckets": self.unique_buckets,
             "selected": self.selected,
             "weight": self.weight,
@@ -197,6 +203,8 @@ class CapacityReport:
     providers: dict[str, ProviderCapacity] = field(default_factory=dict)
     selected: list[str] = field(default_factory=list)
     total_usable: int = 0
+    # Tunnels/endpoints joignables sans preuve 200 : « en réserve ».
+    total_reserve: int = 0
     total_required: int = 0
     observed_requests: int = 0
     deficit: int = 0
@@ -216,6 +224,7 @@ class CapacityReport:
             },
             "selected": list(self.selected),
             "total_usable": self.total_usable,
+            "total_reserve": self.total_reserve,
             "total_required": self.total_required,
             "observed_requests": self.observed_requests,
             "deficit": self.deficit,
@@ -234,6 +243,9 @@ def _counts_for(name: str, counts: dict[str, dict[str, int]]) -> dict[str, int]:
     configured = max(0, int(raw.get("configured", 0) or 0))
     enabled = max(0, int(raw.get("enabled", 0) or 0))
     usable = max(0, int(raw.get("usable", enabled) or 0))
+    transport_usable = max(
+        0, int(raw.get("transport_usable", usable) or 0)
+    )
     unique_buckets = max(0, int(raw.get("unique_buckets", usable) or 0))
     if unique_buckets <= 0:
         unique_buckets = usable
@@ -242,7 +254,9 @@ def _counts_for(name: str, counts: dict[str, dict[str, int]]) -> dict[str, int]:
         "configured": configured,
         "enabled": enabled,
         "endpoint_usable": min(usable, enabled),
+        "transport_usable": min(transport_usable, enabled),
         "usable": effective,
+        "reserve": max(0, min(transport_usable, enabled) - effective),
         "unique_buckets": effective,
     }
 
@@ -351,6 +365,8 @@ def evaluate_capacity(
             configured=counts["configured"],
             enabled=counts["enabled"],
             usable=counts["usable"],
+            transport_usable=counts["transport_usable"],
+            reserve=counts["reserve"],
             unique_buckets=counts["unique_buckets"],
             selected=is_selected,
             weight=weight,
@@ -364,6 +380,9 @@ def evaluate_capacity(
         )
 
     report.total_usable = sum(report.providers[name].usable for name in selected_names)
+    report.total_reserve = sum(
+        report.providers[name].reserve for name in selected_names
+    )
     report.observed_requests = observed_total
     if policy == "full":
         report.total_required = sum(

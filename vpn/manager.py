@@ -23,6 +23,7 @@ La découpe fine stations/compose/watchdog/geo reste en follow-up.
 """
 
 import asyncio
+import functools
 import json
 import logging
 import math
@@ -30,6 +31,7 @@ import os
 import random
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import threading
@@ -457,6 +459,35 @@ async def ensure_docker_running(timeout: int = 60) -> bool:
 # filet G7 anti-silence) — __name__ vaudrait ici "vpn.manager" et les
 # enregistrements ne seraient plus routés.
 logger = logging.getLogger("vpn_manager")
+
+
+@functools.lru_cache(maxsize=1)
+def _shared_ssl_verify_context() -> ssl.SSLContext:
+    """Contexte TLS vérifié partagé par les sondes httpx.
+
+    [perf 2026-12-18] Chaque ``httpx.AsyncClient(...)`` construit par défaut
+    un ``ssl.SSLContext`` neuf (chargement certifi/CA : ~0,6 s mesuré ici,
+    SYNCHRONE sur la boucle asyncio). Les sondes de statut VPN en créaient
+    plusieurs par cycle (health_check, _http_public_ip par URL, _http_ok),
+    ce qui gelait /health par vagues de 1 à plusieurs secondes (et jusqu'au
+    seuil de 45 s du superviseur). Passer ``verify=<ce contexte>`` ramène la
+    construction du client à ~0,4 ms (httpx réutilise l'objet SSLContext).
+    """
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+# Préchauffé à l'import (thread principal, avant la boucle) : le premier
+# probe réseau ne paie pas les ~0,28 s de chargement des CA sur l'event loop.
+try:
+    _shared_ssl_verify_context()
+except Exception:
+    pass
+
 
 # Windows: hide console windows for subprocess calls
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
@@ -3547,7 +3578,9 @@ class VPNManager:
             start = time.monotonic()
             new_ip = None
             elapsed_ms = None
-            async with httpx.AsyncClient(timeout=15, proxy=self.socks5_url) as client:
+            async with httpx.AsyncClient(
+                timeout=15, proxy=self.socks5_url, verify=_shared_ssl_verify_context()
+            ) as client:
                 # [plan 18/08 §A] same stall class as get_public_ip: an
                 # httpx timeout does NOT bound a stuck SOCKS5 CONNECT —
                 # wait_for ip_probe_budget; the except below absorbs the
@@ -3620,7 +3653,9 @@ class VPNManager:
         if c is not None and getattr(c, "is_closed", False):
             c = None
         if c is None:
-            c = httpx.AsyncClient(timeout=5, proxy=self.socks5_url or None)
+            c = httpx.AsyncClient(
+                timeout=5, proxy=self.socks5_url or None, verify=_shared_ssl_verify_context()
+            )
             cache[key] = c
             # borne le cache (rotations multi-URL) — ferme les anciens
             while len(cache) > 4:
@@ -3743,7 +3778,9 @@ class VPNManager:
         per = max(1.0, budget / max(1, len(ordered)))
         for url in ordered:
             try:
-                async with httpx.AsyncClient(timeout=per, proxy=proxy) as client:
+                async with httpx.AsyncClient(
+                    timeout=per, proxy=proxy, verify=_shared_ssl_verify_context()
+                ) as client:
                     r = await client.get(url, follow_redirects=True)
                 if 200 <= r.status_code < 400:
                     valid = self._valid_ip(r.text)
@@ -4248,7 +4285,9 @@ class VPNManager:
         for _attempt in range(max(1, retries)):
             for url in urls:
                 try:
-                    async with httpx.AsyncClient(timeout=5, proxy=self.proxy_url) as client:
+                    async with httpx.AsyncClient(
+                        timeout=5, proxy=self.proxy_url, verify=_shared_ssl_verify_context()
+                    ) as client:
                         r = await client.get(url, follow_redirects=True)
                     if 200 <= r.status_code < 400:
                         return True
@@ -7436,6 +7475,7 @@ class VPNManager:
             client = httpx.AsyncClient(
                 proxy=f"socks5://127.0.0.1:{self._WG_CANARY_PORT}",
                 timeout=httpx.Timeout(4.0),
+                verify=_shared_ssl_verify_context(),
             )
         except Exception:
             return False

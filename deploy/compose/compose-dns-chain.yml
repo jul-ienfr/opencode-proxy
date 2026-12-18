@@ -38,7 +38,6 @@ services:
       DNS_HEALTH_SUCCESSES: "2"
       DNS_HEALTH_COOLDOWN_MS: "5000"
       DNS_HEALTH_COOLDOWN_MAX_MS: "60000"
-      HEALTH_RESTART_VPN: "off"
       WIREGUARD_MTU: "1280"
   vpn-gluetun-2:
     environment: *dns_ladder

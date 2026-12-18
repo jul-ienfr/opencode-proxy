@@ -56,6 +56,46 @@ class _FakePool:
         return self.status_model
 
 
+def test_probe_models_include_a_served_free_model_when_last_is_refused(monkeypatch):
+    """[2026-12-16] Un modèle refusé partout ne doit pas être le seul sondé.
+
+    Quand deepseek est refusé par l'amont sur toutes les IP, sonder ce seul
+    modèle laissait chaque tunnel sain sans preuve : le GUI affichait
+    « aucune station utilisable » alors que muse-ember servait. Le second
+    candidat est un free dont le dernier appel a réellement réussi.
+    """
+    import observability.metrics as metrics
+
+    monkeypatch.setattr(oc, "_is_free_model_route", lambda name: str(name).endswith("-free"))
+    monkeypatch.setattr(
+        metrics,
+        "leg_ok_models",
+        lambda: {"paid-model", "muse-ember-1.1-free"},
+    )
+    pool = SimpleNamespace(_station_status_model=lambda probe_models=(): MODEL)
+    models = oc._connection_probe_models(pool)
+    assert models[0] == MODEL
+    assert "muse-ember-1.1-free" in models
+    assert "paid-model" not in models
+    assert len(models) <= 2
+
+
+def test_probe_models_fall_back_to_a_configured_second_model(monkeypatch):
+    """[2026-12-16] Après un redémarrage sans aucune réussite connue, le
+    second modèle configuré (probe_models) est sondé, pas seulement le
+    modèle refusé."""
+    import observability.metrics as metrics
+
+    monkeypatch.setattr(metrics, "leg_ok_models", lambda: set())
+    monkeypatch.setattr(oc, "_is_free_model_route", lambda name: True)
+    pool = SimpleNamespace(
+        _station_status_model=lambda probe_models=(): MODEL,
+        _station_status_probe_models=lambda: [MODEL, "mimo-v2.6-flash-free"],
+    )
+    models = oc._connection_probe_models(pool)
+    assert models == [MODEL, "mimo-v2.6-flash-free"]
+
+
 def _manager(*, station: int = 1, ip: str = "1.2.3.4", started: str = "boot-1", status: str = "connected"):
     return SimpleNamespace(
         _station=station,

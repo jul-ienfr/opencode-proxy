@@ -75,6 +75,36 @@ def apply_quota_config(
             if state is not None and state.get("last_quota_per_ip") != current:
                 state["request_count"] = 0
                 state["last_quota_per_ip"] = current
+    # [quota-provider-only 2026-12-19] Propager aussi le mode d'exploitation
+    # (provider par défaut / estimate historique) et les pourcentages au
+    # profil hot-reloadé.
+    _nested_quota = cfg.get("ip_quota") if isinstance(cfg.get("ip_quota"), dict) else None
+    _mode_src = _nested_quota if _nested_quota is not None else cfg
+    if (
+        _nested_quota is not None
+        or "quota_mode" in cfg
+        or "estimate_enabled" in cfg
+    ):
+        try:
+            from free.ip_quota import QuotaProfile
+
+            fresh = QuotaProfile.from_config(cfg)
+            profile.quota_mode = fresh.quota_mode
+            if _nested_quota is not None:
+                if "quota_reserve_pct" in _mode_src:
+                    profile.reserve_pct = fresh.reserve_pct
+                if "rotation_threshold_pct" in _mode_src:
+                    profile.rotation_pct = max(
+                        profile.reserve_pct, fresh.rotation_pct
+                    )
+                else:
+                    profile.rotation_pct = max(
+                        profile.reserve_pct, float(profile.rotation_pct)
+                    )
+                if "selection_demand" in _mode_src:
+                    profile.demand = fresh.demand
+        except Exception:
+            pass
     by_model = cfg.get("quota_per_ip_by_model")
     if isinstance(by_model, dict):
         try:

@@ -146,16 +146,34 @@ func (l *Loop) runLadder(ctx context.Context, settings settings.VPN) {
 	select {
 	case <-ctx.Done():
 		cancel()
-		<-done
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			l.logger.Warn("ladder transport did not exit within 10s — continuing")
+		}
 		return
 	case <-l.stop:
 		l.userTrigger = true
 		l.logger.Info("stopping")
 		cancel()
 		_ = l.transportDrv.Teardown(context.Background())
-		<-done
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			l.logger.Warn("ladder transport did not exit within 10s — continuing")
+		}
 		l.cleanup()
-		l.stopped <- struct{}{}
+		// [local fork 2026-12-16] Ack d'arrêt BORNE : `l.stopped` peut n'avoir
+		// aucun consommateur (PUT /v1/vpn/settings expiré côté client).
+		// L'envoi bloquant figeait la boucle en `stopping` à vie : plus aucun
+		// `start`, plus aucun réglage appliqué, tunnel toujours porteur.
+		select {
+		case l.stopped <- struct{}{}:
+		case <-time.After(5 * time.Second):
+			l.logger.Warn("stop ack not consumed within 5s — loop continues")
+		case <-ctx.Done():
+			return
+		}
 		select {
 		case <-l.start:
 			l.userTrigger = true
@@ -168,7 +186,11 @@ func (l *Loop) runLadder(ctx context.Context, settings settings.VPN) {
 		l.logger.Info("starting")
 		cancel()
 		_ = l.transportDrv.Teardown(context.Background())
-		<-done
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			l.logger.Warn("ladder transport did not exit within 10s — continuing")
+		}
 		return
 	case <-done:
 		if runErr != nil && ladderCtx.Err() == nil {
@@ -425,7 +447,7 @@ func (d *ladderDriver) VerifyEgress(ctx context.Context) (netip.Addr, error) {
 		errors.New(message))
 }
 
-func (d *ladderDriver) Health(_ context.Context, _ transportpkg.Transport,
+func (d *ladderDriver) Health(ctx context.Context, _ transportpkg.Transport,
 	_ transportpkg.Target,
 ) (transportpkg.Health, error) {
 	d.mutex.Lock()
@@ -440,6 +462,27 @@ func (d *ladderDriver) Health(_ context.Context, _ transportpkg.Transport,
 		_, err := d.loop.netLinker.LinkByName(vpnInterface)
 		health.InterfaceUp = err == nil
 	}
+
+	// [local fork 2026-12-18] Le watchdog juge un tunnel mort dès que
+	// HandshakeAt dépasse StaleAfter (30 s). lastVerified n'était écrit
+	// qu'une fois, au commit : tout transport commité devenait donc
+	// « stale » 30 s plus tard, le watchdog le reconnectait, et la boucle
+	// durait indéfiniment (TUN fermé/rouvert, erreurs `input/output error`,
+	// repli OpenVPN et AUTH_FAILED). On re-vérifie l'egress à chaque sonde :
+	// le cache partagé (TTL 10 s) rend l'appel quasi gratuit et HandshakeAt
+	// ne vieillit que si le tunnel ne passe réellement plus de trafic.
+	if verifier := d.loop.egress; verifier != nil {
+		verifyCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		verification, err := verifier.Verify(verifyCtx, verify.Request{})
+		cancel()
+		if err == nil && verification.Verified && verification.IP.IsValid() {
+			lastVerified = time.Now()
+			d.mutex.Lock()
+			d.lastVerified = lastVerified
+			d.mutex.Unlock()
+		}
+	}
+
 	if !lastVerified.IsZero() {
 		health.HandshakeAt = lastVerified
 		health.DNSReachable = true
