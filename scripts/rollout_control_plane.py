@@ -72,9 +72,7 @@ def usable(state: Any, verification: Any, forbidden: Iterable[str] = ()) -> bool
         ipaddress.ip_address(ip)
     except ValueError:
         return False
-    if ip in {str(item).strip() for item in forbidden}:
-        return False
-    return True
+    return ip not in {str(item).strip() for item in forbidden}
 
 
 def probe_station(

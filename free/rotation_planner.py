@@ -74,12 +74,10 @@ class RotationPlanner:
         return len(self.rotations)
 
     def should_rotate(self, lease: IpQuotaLease) -> bool:
-        if lease.state in (DRAINING, EXHAUSTED):
-            return True
         # A 429 must not trigger a rotation here: the ledger already marks the
         # IP and the station allocator owns the egress repair. Rotating on
         # every 429 (3 recent) burned the fresh-IP inventory in minutes.
-        return False
+        return lease.state in (DRAINING, EXHAUSTED)
 
     def plan(
         self,

@@ -18,6 +18,7 @@ Couvre les lots implémentés (PC-x) — offline : aucun docker, aucun réseau
   * PC-15 : heartbeat watchdog toutes les 5 min (F10).
 """
 
+import contextlib
 import logging
 import re
 import subprocess
@@ -586,16 +587,12 @@ def test_pc13_no_duplicate_log_lines(tmp_path):
     finally:
         for h in list(logger.handlers):
             logger.removeHandler(h)
-            try:
+            with contextlib.suppress(Exception):
                 h.close()
-            except Exception:
-                pass
         logger.setLevel(old_level)
         if disp._debug_file is not None:
-            try:
+            with contextlib.suppress(Exception):
                 disp._debug_file.close()
-            except Exception:
-                pass
         disp._debug_file = None
         disp._debug_file_path = None
         disp._extra_handlers = []
@@ -622,16 +619,12 @@ def test_pc13_attach_is_idempotent(tmp_path):
     finally:
         for h in list(logger.handlers):
             logger.removeHandler(h)
-            try:
+            with contextlib.suppress(Exception):
                 h.close()
-            except Exception:
-                pass
         logger.setLevel(old_level)
         if disp._debug_file is not None:
-            try:
+            with contextlib.suppress(Exception):
                 disp._debug_file.close()
-            except Exception:
-                pass
         disp._debug_file = None
         disp._debug_file_path = None
         disp._extra_handlers = []

@@ -11,8 +11,9 @@ import asyncio
 import logging
 import random
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from free.egress_adapters.base import EgressAdapter, RefreshResult
 from free.egress_catalog import ProviderPolicy
@@ -59,7 +60,7 @@ class EgressScheduler:
             name: asyncio.Lock() for name in self._providers
         }
         self._closed = False
-        self.on_run = None
+        self.on_run: Callable[..., Any] | None = None
 
     @property
     def running(self) -> bool:

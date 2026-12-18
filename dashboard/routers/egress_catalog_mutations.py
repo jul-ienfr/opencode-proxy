@@ -7,6 +7,7 @@ Extracted from ``dashboard/api.py`` (slice S10).  The read routes live in
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from typing import Any
 
@@ -87,10 +88,8 @@ def register_egress_catalog_mutations(
                     {"error": f"blocage appliqué mais config non persistée: {exc}", **result},
                     status_code=500,
                 )
-            try:
+            with contextlib.suppress(Exception):
                 asyncio.create_task(asyncio.to_thread(runtime.sync_public_pool, None))
-            except Exception:
-                pass
             return {"ok": True, **result}
         except ValueError as exc:
             return JSONResponse({"error": f"{type(exc).__name__}: {exc}"}, status_code=400)

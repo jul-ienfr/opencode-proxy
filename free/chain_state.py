@@ -13,6 +13,7 @@ repair loop.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import time
@@ -23,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 _CHAIN_DEFAULT = {"index": 0, "results": [], "winner": None}
 
 
-def db_path_for(state_path: Path) -> Path:
+def db_path_for(state_path: str | Path) -> Path:
     state_path = Path(state_path)
     logs = ROOT / "logs"
     if state_path.parent.resolve() == logs.resolve():
@@ -81,7 +82,7 @@ def _write_json_fallback(path: Path, value: Any) -> None:
     tmp.replace(path)
 
 
-def load_json_state(path: Path, default: Any = None) -> Any:
+def load_json_state(path: str | Path, default: Any = None) -> Any:
     """Load a namespace document, migrating its legacy JSON file once.
 
     Returns ``default`` when neither the registry row nor a readable legacy
@@ -105,14 +106,12 @@ def load_json_state(path: Path, default: Any = None) -> Any:
     except Exception:
         return default
     if _write_row(db, namespace, value):
-        try:
+        with contextlib.suppress(OSError):
             path.replace(path.with_name(path.name + ".migrated"))
-        except OSError:
-            pass
     return value
 
 
-def save_json_state(path: Path, value: Any) -> bool:
+def save_json_state(path: str | Path, value: Any) -> bool:
     """Persist a namespace document. Returns True when registry.db was used."""
 
     path = Path(path)
@@ -120,14 +119,12 @@ def save_json_state(path: Path, value: Any) -> bool:
     namespace = path.stem
     if _write_row(db, namespace, value):
         return True
-    try:
+    with contextlib.suppress(Exception):
         _write_json_fallback(path, value)
-    except Exception:
-        pass
     return False
 
 
-def load_state(path: Path) -> dict:
+def load_state(path: str | Path) -> dict:
     state = load_json_state(path, default=None)
     if not isinstance(state, dict):
         return dict(_CHAIN_DEFAULT)
@@ -136,5 +133,5 @@ def load_state(path: Path) -> dict:
     return state
 
 
-def save_state(path: Path, state: dict) -> None:
+def save_state(path: str | Path, state: dict) -> None:
     save_json_state(path, state)

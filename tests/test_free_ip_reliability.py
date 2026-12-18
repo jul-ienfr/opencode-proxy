@@ -233,8 +233,11 @@ def test_three_distinct_ips_open_model_global_backoff(monkeypatch):
     for i in range(3):
         pool.note_model_ip("m", _Station(sid=i + 1, ip=f"10.0.0.{i + 1}"), 429)
     assert pool.model_global_remaining("m") > 0
-    # Un succès prouve que le modèle répond : le backoff global tombe.
+    # [025 P1.E INV-7] Confirmation en 2 temps : un seul 200 ne lève pas le
+    # backoff global ; deux 200 sur deux IP distinctes oui.
     pool.note_model_ip("m", _Station(sid=4, ip="10.0.0.4"), 200)
+    assert pool.model_global_remaining("m") > 0
+    pool.note_model_ip("m", _Station(sid=5, ip="10.0.0.5"), 200)
     assert pool.model_global_remaining("m") == 0
 
 

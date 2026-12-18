@@ -8,6 +8,7 @@ projet ; état mutable possédé par l'hôte).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import os
 import threading
@@ -151,10 +152,8 @@ class KeyPauser:
                 with open(tmp, "w", encoding="utf-8") as f:
                     yaml.dump(payload, f, default_flow_style=False)
                     f.flush()
-                    try:
+                    with contextlib.suppress(OSError):
                         os.fsync(f.fileno())
-                    except OSError:
-                        pass
                 os.replace(tmp, file_path)
 
             try:
@@ -386,9 +385,9 @@ class KeyPauser:
                 del self._paused[k]
                 self._reasons.pop(k, None)
             expired_models = [k for k, v in self._model_paused.items() if v <= now]
-            for k in expired_models:
-                del self._model_paused[k]
-                self._model_reasons.pop(k, None)
+            for mk in expired_models:
+                del self._model_paused[mk]
+                self._model_reasons.pop(mk, None)
         if expired or expired_models:
             self._save()  # [P1-8] hors lock
             self._debug_fn(
@@ -469,7 +468,7 @@ def find_alternative_key(
 ) -> dict | None:
     """Return the first enabled, non-paused key different from failed_key, or None."""
     for k in api_keys:
-        if k.get("api_key") != failed_key and k.get("enabled", True):
+        if k.get("api_key") != failed_key and k.get("enabled", True):  # noqa: SIM102
             if not pauser.is_paused(k.get("api_key", ""), model=model):
                 debug_fn(f"  [apikey] alternative key found alias={k.get('alias', '?')}")
                 return k
@@ -493,9 +492,7 @@ def has_usable_paid_key(api_keys: list, env_key: str, pauser: KeyPauser, model: 
         if ak and not pauser.is_paused(ak, model=model):
             return True
     env_key = env_key or ""
-    if env_key and not pauser.is_paused(env_key, model=model):
-        return True
-    return False
+    return bool(env_key and not pauser.is_paused(env_key, model=model))
 
 
 def build_alias_cache(api_keys: list) -> dict[str, str]:
@@ -560,7 +557,9 @@ def select_next_key(
     if routing == "failover":
         for i in range(len(api_keys)):
             idx = (failover_index + i) % len(api_keys)
-            if api_keys[idx].get("enabled", True) and not pauser.is_paused(api_keys[idx].get("api_key", ""), model=model):
+            if api_keys[idx].get("enabled", True) and not pauser.is_paused(
+                api_keys[idx].get("api_key", ""), model=model
+            ):
                 # [plan Lot 2] sticky + avance sur pause : quand la clé
                 # d'index courant est pausée/sautée (i > 0), persister la
                 # nouvelle position — pas de retour automatique à la clé 0
@@ -585,7 +584,8 @@ def select_next_key(
             cycle_keys = [str(k) for k in current_ids]
             cycle_index = 0
             debug_fn(
-                f"  [apikey] round-robin index reset: {len(available)} available keys (filtered from {len(enabled)} enabled)"
+                f"  [apikey] round-robin index reset: {len(available)} available keys (filtered from {len(enabled)} "
+                f"enabled)"
             )
         idx = cycle_index % len(available) if available else 0
         selected = available[idx]

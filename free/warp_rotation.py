@@ -8,6 +8,7 @@ config. Il ne touche jamais un proxy non `managed`.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import sqlite3
@@ -300,7 +301,7 @@ class WarpRotator:
     def _run(self, endpoint, pool, persist, job_id: int | None = None) -> None:
         label = str(getattr(endpoint, "label", "") or "")
         outcome_result = "failed"
-        outcome_reason = "unknown"
+        outcome_reason: str | None = "unknown"
         try:
             with _ROTATE_LOCK:
                 forbidden = set()
@@ -318,15 +319,13 @@ class WarpRotator:
                 # dont le bucket journalier est déjà épuisé : WARP réutilise
                 # souvent les mêmes blocs Cloudflare, et la station revient
                 # immédiatement en 429 sans que le ledger puisse l'expliquer.
-                try:
+                with contextlib.suppress(Exception):
                     ledger = pool._get_ledger() if hasattr(pool, "_get_ledger") else None
                     if ledger is not None and hasattr(ledger, "exhausted_ips"):
                         for raw in ledger.exhausted_ips():
                             blocked = block_for_ledger_key(str(raw or ""))
                             if blocked:
                                 forbidden.add(blocked)
-                except Exception:
-                    pass
                 probe = getattr(pool, "_post_rotation_probe_cb", None)
                 result = self.rotate(
                     endpoint,
@@ -370,10 +369,8 @@ class WarpRotator:
             )
         finally:
             if job_id is not None and self.budget_store is not None:
-                try:
+                with contextlib.suppress(Exception):
                     self.budget_store.finish(job_id, outcome_result, outcome_reason)
-                except Exception:
-                    pass
             with _LOCK:
                 INFLIGHT.discard(
                     str(getattr(endpoint, "container", "") or label)
@@ -407,14 +404,12 @@ class WarpRotator:
                     timeout_s=self.egress_timeout_s,
                 )
                 if result.get("ok"):
-                    try:
+                    with contextlib.suppress(Exception):
                         health = pool._station_health.get(
                             int(getattr(other, "_station", 0))
                         )
                         if health is not None:
                             health.repair_succeeded()
-                    except Exception:
-                        pass
             except Exception as exc:
                 logger.debug(
                     "[warp-rotate] sibling refresh %s failed: %s",
@@ -520,27 +515,23 @@ class WarpRotator:
         endpoint._egress_probe_attempted = True
         if result.block:
             endpoint.block = result.block
-        try:
+        with contextlib.suppress(Exception):
             per = pool._per_station(endpoint)
             per["bad_until"] = 0.0
             per["bad_cause"] = None
             per["degraded_override"] = False
             per["consec_429"] = 0
-        except Exception:
-            pass
         # [011] La rotation a validé l'egress (et le quota via la sonde
         # post-rotation) : remettre la station saine tout de suite. Sans cela
         # elle reste « suspect/repairing » jusqu'au probe de fond et la
         # capacité affichée tombe à 2/6 après une rotation de flotte.
-        try:
+        with contextlib.suppress(Exception):
             sid = pool._station_id(endpoint)
             health = pool._station_health.get(sid)
             if health is not None:
                 health.repair_succeeded()
             pool._note_health_probe(endpoint, True, cause="rotation")
             pool._note_health_probe(endpoint, True, cause="rotation")
-        except Exception:
-            pass
         try:
             persist(str(getattr(endpoint, "label", "") or ""), str(result.new_ip or ""), result.block or "")
         except Exception as exc:
@@ -583,15 +574,13 @@ class WarpRotator:
         endpoint._egress_probe_attempted = True
         if result.block:
             endpoint.block = result.block
-        try:
+        with contextlib.suppress(Exception):
             per = pool._per_station(endpoint)
             per["bad_until"] = max(
                 float(per.get("bad_until") or 0.0),
                 time.monotonic() + 60.0,
             )
             per["bad_cause"] = "rotation_rejected"
-        except Exception:
-            pass
         try:
             persist(str(getattr(endpoint, "label", "") or ""), ip, result.block or "")
         except Exception as exc:
@@ -631,8 +620,8 @@ class WarpRotator:
         )
 
     def _docker(self, args: list[str], *, timeout: float = 60) -> str:
-        proc = subprocess.run(
-            ["docker", *args],
+        proc = subprocess.run(  # noqa: S603
+            ["docker", *args],  # noqa: S607
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -648,7 +637,12 @@ class WarpRotator:
         while time.monotonic() < deadline:
             try:
                 state = self._docker(
-                    ["inspect", "-f", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}", container],
+                    [
+                        "inspect",
+                        "-f",
+                        "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}",
+                        container,
+                    ],
                     timeout=10,
                 )
             except Exception:

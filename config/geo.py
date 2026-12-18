@@ -273,7 +273,7 @@ def geo_strict_union(
                 normalize_fn=normalize_fn,
                 log=log,
             )
-        except Exception:
+        except Exception:  # noqa: S112
             continue
         if _info.get("mode") == "strict" and _info.get("require_vpn") and _info.get("geo_status") != "misconfigured":
             eff = _info.get("effective_allowed")

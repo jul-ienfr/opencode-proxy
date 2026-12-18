@@ -118,9 +118,7 @@ class IpLatencyTracker:
         if ewma is not None and ewma > threshold_for:
             return True
         p95 = self.p95_ms()
-        if p95 is not None and p95 > p95_threshold:
-            return True
-        return False
+        return bool(p95 is not None and p95 > p95_threshold)
 
     @property
     def ewma_ms(self) -> float | None:

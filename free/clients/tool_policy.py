@@ -26,7 +26,7 @@ def _load(path: Path | None = None) -> dict[str, Any]:
     p = Path(path) if path else POLICY_PATH
     key = str(p)
     with _LOCK:
-        if _CACHE is not None and _CACHE_KEY == key:
+        if _CACHE is not None and key == _CACHE_KEY:
             return _CACHE
         with p.open(encoding="utf-8") as fh:
             _CACHE = json.load(fh)

@@ -269,7 +269,11 @@ def _keyless_fallback_sites():
     """
     from pathlib import Path
 
-    src = Path(__file__).resolve().parent.parent.joinpath("opencode.py").read_text(encoding="utf-8", errors="replace")
+    root = Path(__file__).resolve().parent.parent
+    src = "\n".join(
+        path.read_text(encoding="utf-8", errors="replace")
+        for path in [root / "opencode.py", *(root / "app" / "handlers").glob("*.py")]
+    )
     lines = src.splitlines()
     out = []
     for i, ln in enumerate(lines):

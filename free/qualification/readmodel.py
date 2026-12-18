@@ -195,7 +195,8 @@ def summary(path: str | Path) -> dict[str, Any]:
             )
             infra = int(
                 conn.execute(
-                    "SELECT COUNT(*) FROM qualification_attempts WHERE status IN ('no_egress','bind_error','timeout','duplicate')"
+                    "SELECT COUNT(*) FROM qualification_attempts WHERE status IN "
+                    "('no_egress','bind_error','timeout','duplicate')"
                 ).fetchone()[0]
             )
             last = conn.execute("SELECT MAX(finished_at) FROM qualification_attempts").fetchone()[0]
@@ -308,7 +309,7 @@ def queue(
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         total = int(
             conn.execute(
-                f"SELECT COUNT(*) FROM qualification_candidates {where}",
+                f"SELECT COUNT(*) FROM qualification_candidates {where}",  # noqa: S608
                 tuple(values),
             ).fetchone()[0]
         )
@@ -318,7 +319,7 @@ def queue(
             ORDER BY potential_score DESC, COALESCE(quota_remaining,0) DESC,
                      COALESCE(rtt_ms,1e9) ASC, load ASC, hostname ASC
             LIMIT ? OFFSET ?
-            """,
+            """,  # noqa: S608
             (*values, max(1, int(limit)), max(0, int(offset))),
         ).fetchall()
         return {"items": [_candidate_row(row) for row in rows], "total": total}
@@ -463,7 +464,7 @@ def attempts(
             values.append(str(epoch_id))
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = conn.execute(
-            f"SELECT * FROM qualification_attempts {where} ORDER BY started_at DESC LIMIT ?",
+            f"SELECT * FROM qualification_attempts {where} ORDER BY started_at DESC LIMIT ?",  # noqa: S608
             (*values, max(1, int(limit))),
         ).fetchall()
         items = [

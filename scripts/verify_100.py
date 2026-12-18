@@ -17,6 +17,7 @@ Refs: opencode.py:1716/1737/2202/2276, vpn_manager.py:1061/1412/1417/1765/1790/3
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import pathlib
 import re
@@ -62,7 +63,8 @@ def check_1_config():
     m = re.search(r"station_count\s*:\s*(\d+)", t)
     if not m or int(m.group(1)) != 4:
         return fail(
-            f"1/15 FAIL: station_count !=4 (found {m.group(1) if m else 'none'}) -- config.yaml:231 / config/settings.py:655"
+            f"1/15 FAIL: station_count !=4 (found {m.group(1) if m else 'none'}) -- config.yaml:231 / "
+            f"config/settings.py:655"
         )
     return ok("1/15 config.yaml station_count==4")
 
@@ -86,11 +88,15 @@ def check_2_api_vpn_status():
             (s.get("station"), s.get("vpn_status"), s.get("current_ip"), s.get("last_rotation_error")) for s in stations
         ]
         return fail(
-            f"2/15 FAIL: total={total} healthy={healthy} stale={stale} boot_error={boot} stations={details} -- dashboard/api.py:2808 (H1/H2)"
+            f"2/15 FAIL: total={total} healthy={healthy} stale={stale} boot_error={boot} stations={details} -- "
+            f"dashboard/api.py:2808 "
+            f"(H1/H2)"
         )
     if stale:
         return fail(
-            f"2/15 FAIL: stale==true refresh_error={d.get('refresh_error')} -- dashboard/api.py:2819 wait_for 2s / 2833 background force=True"
+            f"2/15 FAIL: stale==true refresh_error={d.get('refresh_error')} -- dashboard/api.py:2819 wait_for 2s / "
+            f"2833 background "
+            f"force=True"
         )
     if boot:
         return fail(f"2/15 FAIL: boot_error={boot} -- opencode.py:2276 shared_state.boot_error")
@@ -109,7 +115,8 @@ def check_3_api_pool_status():
         return fail(f"3/15 FAIL: /api/pool-status non JSON out={out[:200]} -- free_ip_pool.py:1705")
     # handle both shapes: {total, healthy} or {pool:{total}} or list, or 404 Not Found (endpoint not implemented)
     if "detail" in d and "Not Found" in str(d.get("detail")):
-        # /api/pool-status 404 is expected if not implemented -- vpn-status dashboard/api.py:2808 covers same free_ip_pool.get_status:1705
+        # /api/pool-status 404 is expected if not implemented -- vpn-status dashboard/api.py:2808 covers same
+        # free_ip_pool.get_status:1705
         return ok("3/15 /api/pool-status skip 404 (vpn-status covers free_ip_pool.py:1705)")
     total = d.get("total")
     healthy = d.get("healthy")
@@ -133,7 +140,7 @@ def check_4_healthy_invariant():
             return fail(
                 "4/15 FAIL: invariant healthy != sum(connected) -- free_ip_pool.py:1755 / dashboard/api.py:2844"
             )
-    except Exception:
+    except Exception:  # noqa: S110
         pass  # already failed in 2 if needed
     return ok("4/15 invariant healthy==sum(connected) (free_ip_pool.py:1755)")
 
@@ -153,7 +160,7 @@ def check_5_routable():
 
 def check_6_ips_distinct():
     out = sh(["curl", "-s", "http://localhost:4000/api/vpn-status"])
-    try:
+    with contextlib.suppress(Exception):
         d = json.loads(out)
         ips = [s.get("current_ip") for s in d.get("stations", []) if s.get("current_ip")]
         if len(ips) == 4 and len(set(ips)) != 4:
@@ -162,8 +169,6 @@ def check_6_ips_distinct():
             return fail(
                 f"6/15 FAIL: healthy 4 mais ips {ips} (manque current_ip) -- vpn_manager.py:1903 tunnel sans réponse"
             )
-    except Exception:
-        pass
     return ok("6/15 current_ip 4 distinctes (vpn_manager.py:1765)")
 
 
@@ -176,7 +181,9 @@ def check_7_docker_ps():
         )
         if out_a.strip():
             return fail(
-                f"7/15 FAIL: docker ps vide mais ps -a={out_a.strip()[:300]} -- containers Exited (H2) docker-compose.yml:22 30s×3 start-period 60s"
+                f"7/15 FAIL: docker ps vide mais ps -a={out_a.strip()[:300]} -- containers Exited (H2) "
+                f"docker-compose.yml:22 30s×3 start-period "
+                f"60s"
             )
         return fail("7/15 FAIL: docker ps vide -- docker non dispo ou 0/4 (H2) -- opencode.py:2276 gather")
     lines = [l for l in out.splitlines() if "opencode-vpn" in l]
@@ -187,7 +194,9 @@ def check_7_docker_ps():
             ["docker", "ps", "-a", "--filter", "name=opencode-vpn", "--format", "{{.Names}} {{.Status}}"], timeout=10
         )
         return fail(
-            f"7/15 FAIL: docker ps {len(lines)}/4 Up (healthy) -- ps={out.strip()[:200]} ps -a={out_a.strip()[:200]} -- H2 docker-compose.yml:22"
+            f"7/15 FAIL: docker ps {len(lines)}/4 Up (healthy) -- ps={out.strip()[:200]} ps -a={out_a.strip()[:200]} "
+            f"-- H2 "
+            f"docker-compose.yml:22"
         )
     bad = [l for l in lines if "Up" not in l or "unhealthy" in l.lower()]
     if bad:
@@ -206,7 +215,9 @@ def check_8_inspect():
         )
         if "no such object" in out.lower():
             return fail(
-                f"8/15 FAIL: docker inspect {name} No such object -- H2 Confirmed (docker-compose.yml:227 profiles) -- opencode.py:1774 heal"
+                f"8/15 FAIL: docker inspect {name} No such object -- H2 Confirmed (docker-compose.yml:227 profiles) -- "
+                f"opencode.py:1774 "
+                f"heal"
             )
         parts = out.strip().split()
         if parts and parts[0].lower() == "false":
@@ -237,7 +248,9 @@ def check_9_compose():
                 f"9/15 docker compose config {cnt}/4 but yml {cnt_yml}/4 services vpn-gluetun (docker fallback) -> OK"
             )
         return fail(
-            f"9/15 FAIL: compose services vpn-gluetun {cnt}/4 (yml {cnt_yml}) -- docker-compose.yml:126,225,301,323 profiles services={services[:4]}"
+            f"9/15 FAIL: compose services vpn-gluetun {cnt}/4 (yml {cnt_yml}) -- docker-compose.yml:126,225,301,323 "
+            f"profiles "
+            f"services={services[:4]}"
         )
     return ok("9/15 docker compose config 4 services vpn-gluetun")
 
@@ -252,7 +265,9 @@ def check_10_env():
     cnt = len(stations)
     if cnt != 4:
         return fail(
-            f"10/15 FAIL: .env VPN_TYPE_STATION {cnt}/4 stations={sorted(stations)} -- vpn_manager.py:2326 _apply_stack / make_credentials_env.py (expected 1,2,3,4)"
+            f"10/15 FAIL: .env VPN_TYPE_STATION {cnt}/4 stations={sorted(stations)} -- vpn_manager.py:2326 "
+            f"_apply_stack / make_credentials_env.py (expected "
+            f"1,2,3,4)"
         )
     return ok("10/15 .env 4 VPN_TYPE_STATION")
 

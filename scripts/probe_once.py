@@ -19,7 +19,7 @@ station = int(sys.argv[1])
 model = sys.argv[2] if len(sys.argv) > 2 else "deepseek-v4.1-flash-free"
 probe = StationProbe(validate_sse=False)
 body = probe._wire_bytes(model, "2.4.1")
-headers = probe._headers("0.0.0.0", "2.4.1")
+headers = probe._headers("0.0.0.0", "2.4.1")  # noqa: S104
 
 # L'IP réelle de la station sert de graine d'identité, comme dans le probe.
 import subprocess  # noqa: E402
@@ -33,7 +33,7 @@ try:
 except Exception:
     ip = ""
 print("ip station:", ip, flush=True)
-headers = probe._headers(ip or "0.0.0.0", "2.4.1")
+headers = probe._headers(ip or "0.0.0.0", "2.4.1")  # noqa: S104
 if len(sys.argv) > 3 and sys.argv[3] == "fresh":
     import random
     import string

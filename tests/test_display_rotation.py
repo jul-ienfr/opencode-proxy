@@ -1,5 +1,5 @@
 """test_display_rotation.py — P2-13 : rotation cascade + debug_kv + writes concurrents."""
-
+import contextlib
 import threading
 
 import dashboard.display as dd
@@ -15,11 +15,9 @@ def _setup(tmp_path, monkeypatch, *, max_size=1024, keep=3):
 
 
 def _teardown(monkeypatch):
-    try:
+    with contextlib.suppress(Exception):
         if dd._debug_file is not None:
             dd._debug_file.close()
-    except Exception:
-        pass
     monkeypatch.setattr(dd, "_debug_file", None)
     monkeypatch.setattr(dd, "_debug_file_path", None)
 
@@ -58,7 +56,7 @@ def test_debug_kv_format(tmp_path, monkeypatch, capsys):
     _setup(tmp_path, monkeypatch, max_size=10**9)
     try:
         dd.debug_kv("db writer", req_id="abc", batch=32)
-        content = open(tmp_path / "debug.log", encoding="utf-8").read()
+        content = open(tmp_path / "debug.log", encoding="utf-8").read()  # noqa: SIM115
         assert "db writer req_id=abc batch=32" in content
     finally:
         _teardown(monkeypatch)
@@ -83,7 +81,7 @@ def test_concurrent_debug_writes_no_crash(tmp_path, monkeypatch):
             t.join(timeout=30)
         assert not any(t.is_alive() for t in ts)
         assert errors == []
-        lines = open(tmp_path / "debug.log", encoding="utf-8").read().splitlines()
+        lines = open(tmp_path / "debug.log", encoding="utf-8").read().splitlines()  # noqa: SIM115
         assert len(lines) == 800, f"aucune ligne perdue/entrelacée : {len(lines)}"
         assert all(l.startswith("[") and "] w" in l for l in lines)
     finally:

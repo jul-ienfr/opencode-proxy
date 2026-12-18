@@ -23,6 +23,7 @@ Exemples :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -49,7 +50,11 @@ SPEC_PATH = ROOT / "free" / "impersonation.json"
 PAYLOAD_PATH = ROOT / "free" / "official_payload.json"
 LOG_PATH = ROOT / "logs" / "opencode_client_sync.log"
 FEED_URL = "https://opencode.ai/update/api/latest/desktop/opencode/"
-_CLI_SUFFIX = ".exe" if sys.platform == "win32" else ""  # platform-audit: allow suffixe du binaire officiel installé  # platform-audit: allow suffixe d'exécutable du client officiel (adapter)
+_CLI_SUFFIX = (
+    ".exe"  # platform-audit: allow suffixe du binaire officiel / exécutable client (adapter)
+    if sys.platform == "win32"
+    else ""
+)
 DEFAULT_CLI = (
     Path(os.environ.get("LOCALAPPDATA", ""))
     / "Programs"
@@ -66,12 +71,10 @@ _CAPTURE_LOCK = threading.Lock()
 def log(message: str) -> None:
     line = f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {message}"
     print(line, flush=True)
-    try:
+    with contextlib.suppress(Exception):
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
         with LOG_PATH.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
-    except Exception:
-        pass
 
 
 # ── feed / version ───────────────────────────────────────────────────────────

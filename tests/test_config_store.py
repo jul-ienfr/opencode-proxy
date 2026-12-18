@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import subprocess
 import sys
@@ -225,10 +226,8 @@ def test_transaction_holds_lock_cross_process(tmp_path):
             with pytest.raises(portalocker.LockException):
                 probe.acquire()
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 probe.release()
-            except Exception:
-                pass
     finally:
         release.write_text("go", encoding="utf-8")
         _, err = proc.communicate(timeout=30)
@@ -290,6 +289,6 @@ def test_transaction_fails_closed_when_lock_acquisition_fails(tmp_path, monkeypa
             raise OSError("lock unavailable")
 
     monkeypatch.setattr(portalocker, "Lock", _Boom)
-    with pytest.raises(store.ConfigLockError, match="lock unavailable"):
+    with pytest.raises(store.ConfigLockError, match="lock unavailable"):  # noqa: SIM117
         with store.transaction(str(tmp_path / "cfg.yaml")):
             pass

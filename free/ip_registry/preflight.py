@@ -13,6 +13,7 @@ not import Docker or the provider adapters.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import socket
 import time
 from collections.abc import Awaitable, Callable, Iterable
@@ -271,10 +272,8 @@ class PreflightProber:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
                 sock.settimeout(min(0.5, max(0.05, timeout)))
                 sock.sendto(b"\x00", (ip, int(port)))
-                try:
+                with contextlib.suppress(TimeoutError, OSError):
                     sock.recvfrom(2048)
-                except (TimeoutError, OSError):
-                    pass
             return (time.monotonic() - started) * 1000.0
 
         return await asyncio.to_thread(_send)

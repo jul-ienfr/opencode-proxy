@@ -20,6 +20,7 @@ Déplacement PUR depuis ``opencode.py`` (§ « fetch_quotas sur 429 » +
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Awaitable, Callable
 
@@ -56,19 +57,14 @@ async def fetch_quotas_cached(
     Fail-soft côté cache uniquement : toute erreur du fetch remonte à
     l'appelant (qui bascule sur la pause par défaut, comportement historique).
     """
-    try:
+    with contextlib.suppress(Exception):
         _hit = cache.get(wid)
-        if _hit is not None and (time.monotonic() - _hit[0]) < ttl_s:
-            if isinstance(_hit[1], dict):
-                return _hit[1]
-    except Exception:
-        pass
+        if _hit is not None and (time.monotonic() - _hit[0]) < ttl_s and isinstance(_hit[1], dict):
+            return _hit[1]
     quotas = await fetch_fn(wid, cookie)
-    try:
+    with contextlib.suppress(Exception):
         if isinstance(quotas, dict):
             cache[wid] = (time.monotonic(), quotas)
-    except Exception:
-        pass
     return quotas
 
 
@@ -79,22 +75,18 @@ def bump_ttfb_failover(
     stage: str,
 ) -> None:
     """Métrique proxy_ttfb_failover_total{key_alias, retry_stage} — fail-soft."""
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with lock:
             k = (str(key_alias or "?"), str(stage))
             counts[k] = counts.get(k, 0) + 1
-    except Exception:
-        pass
 
 
 def alias_for_api_key(keys, api_key: str) -> str:
     """Alias lisible d'une clé (métriques TTFB) — "?" si inconnue."""
-    try:
+    with contextlib.suppress(Exception):
         for _e in keys or ():
             if _e.get("api_key") == api_key:
                 return str(_e.get("alias", "?"))
-    except Exception:
-        pass
     return "?"
 
 

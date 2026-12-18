@@ -24,6 +24,7 @@ au loup à chaque hoquet rendrait l'alerte inutilisable.
 
 from __future__ import annotations
 
+import contextlib
 import time
 
 __all__ = [
@@ -62,13 +63,11 @@ def record(probe: str, ok: bool, *, latency_ms: float = 0.0, detail: str = "") -
         "ms": round(float(latency_ms or 0.0), 1),
         "detail": str(detail or "")[:200],
     }
-    try:
+    with contextlib.suppress(Exception):
         history = _STATE.setdefault(name, [])
         history.append(entry)
         if len(history) > HISTORY:
             del history[: len(history) - HISTORY]
-    except Exception:
-        pass
     return entry
 
 
@@ -125,7 +124,5 @@ def snapshot() -> dict:
 
 
 def clear() -> None:
-    try:
+    with contextlib.suppress(Exception):
         _STATE.clear()
-    except Exception:
-        pass

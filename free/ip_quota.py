@@ -18,6 +18,7 @@ Aucun réseau, aucun Docker : les résultats réels sont poussés par le pool.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -242,12 +243,10 @@ class IpQuotaLease:
         if int(status or 0) != 429:
             return self.state
         if reset_at_monotonic is not None:
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 self.blocked_until = max(
                     float(self.blocked_until), float(reset_at_monotonic)
                 )
-            except (TypeError, ValueError):
-                pass
         if self.success_count <= 0:
             # 429 sans aucun succès : l'IP est écartée de la sélection dès
             # maintenant (BAD) ; sa réutilisation ne redevient possible

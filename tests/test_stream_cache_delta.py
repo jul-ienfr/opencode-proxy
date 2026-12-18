@@ -152,7 +152,7 @@ def _data_lines(events):
         text = ev.decode() if isinstance(ev, bytes) else str(ev)
         for line in text.splitlines():
             if line.startswith("data: "):
-                out.append(json.loads(line[6:]))
+                out.append(json.loads(line[6:]))  # noqa: PERF401
     return out
 
 
@@ -206,9 +206,13 @@ def test_les_deux_sites_appellent_le_helper():
     """Garde anti-révert partiel : le correctif doit couvrir la boucle de
     suivi partagée ET la boucle de conversion P4. Un seul appel laisserait
     l'autre jambe à 0."""
-    src = oc.__dict__["_stream_cache_delta"].__code__.co_filename
-    with open(src, encoding="utf-8") as fh:
-        body = fh.read()
+    from pathlib import Path
+
+    src = Path(oc.__dict__["_stream_cache_delta"].__code__.co_filename).resolve()
+    body = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in [src, *(src.parent / "app" / "handlers").glob("*.py")]
+    )
     # Deux appels (les deux boucles) + la définition.
     assert body.count("_stream_cache_delta(") >= 3, "un site d'appel a perdu le helper F2"
 

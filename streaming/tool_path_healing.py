@@ -37,7 +37,7 @@ class ToolPathHealingMiddleware:
             try:
                 if bytes(key).lower() == b"content-type":
                     return bytes(value).decode("latin-1", "replace").lower()
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         return ""
 

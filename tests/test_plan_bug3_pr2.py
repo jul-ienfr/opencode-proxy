@@ -3,6 +3,7 @@
 import time
 
 import pytest
+from _control_overlays import seed_control_overlays
 from test_vpn_freshness import FakeVPNManager, _cfg
 
 import vpn_manager as vm
@@ -132,7 +133,9 @@ async def test_canary_cache_invalidated_after_ov_to_wg_flip(tmp_path):
 
     tmpdir = str(tmp_path)
     compose = os.path.join(tmpdir, "docker-compose.yml")
-    open(compose, "w").write("services: {}")
+    open(compose, "w").write("services: {}")  # noqa: SIM115
+    # [P1.D/025, INV-6] Overlay obligatoire pour _station_compose_command.
+    seed_control_overlays(tmp_path)
     m._compose_file_path = lambda: compose
     m._stack_effective = "openvpn"
     m._wg_canary_state = {"ok": True, "at": clock()}
@@ -140,7 +143,7 @@ async def test_canary_cache_invalidated_after_ov_to_wg_flip(tmp_path):
     ok = await m._apply_stack("wireguard", reason="test", auto=True, stations=[1])
     # _apply_stack refuses WG without key -> create key
     if not ok:
-        open(m._wg_key_file, "w").write("k")
+        open(m._wg_key_file, "w").write("k")  # noqa: SIM115
         ok = await m._apply_stack("wireguard", reason="test", auto=True, stations=[1])
     assert m._wg_canary_state == {"ok": None, "at": None}
 

@@ -202,7 +202,6 @@ ip_rotation:
     ledger_bucket_mode: default
     ledger_daily_limit: 0
     ledger_enabled: true
-    ledger_max_block_s: 0
     ledger_path: logs/registry.db
     quota_reserve_pct: 10
     rotation_threshold_pct: 20
@@ -230,7 +229,7 @@ ip_rotation:
     window: 20
   max_free_attempts: 2
   max_inflight_per_model_ip: 4
-  model_global_429_min_ips: 3
+  model_global_429_min_ips: 2
   model_global_429_window_s: 60
   model_global_cooldown_s: 60
   model_slot_fail_closed: true

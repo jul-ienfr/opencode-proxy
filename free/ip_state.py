@@ -20,6 +20,8 @@ Le module est volontairement sans I/O réseau : il ne lit que SQLite.
 
 from __future__ import annotations
 
+import builtins
+import contextlib
 import sqlite3
 import threading
 import time
@@ -111,9 +113,7 @@ class IPState:
         """True si l'IP peut servir du trafic client à ``now``."""
         if self.state not in _SELECTABLE:
             return False
-        if wire_fp and self.wire_fp and wire_fp != self.wire_fp:
-            return False
-        return True
+        return not (wire_fp and self.wire_fp and wire_fp != self.wire_fp)
 
     def reset_elapsed(self, now: float | None = None) -> bool:
         """True si le reset/burn est écoulé (re-preuve possible)."""
@@ -188,14 +188,12 @@ class IPStateStore:
                 conn.execute(stmt)
             repaired = self._repair_invalid_burns(conn)
         if repaired:
-            try:
+            with contextlib.suppress(Exception):
                 from free.probe_budget import ProbeBudget
 
                 budget = ProbeBudget(self.path)
                 for provider, bucket in repaired:
                     budget.reset(provider, bucket)
-            except Exception:
-                pass
 
     @contextmanager
     def _conn(self):
@@ -211,12 +209,10 @@ class IPStateStore:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=5000")
         # [024 T310] Rename legacy ip_state (023 provider/ip schema) to egress_ip_state.
-        try:
+        with contextlib.suppress(Exception):
             cols = [row[1] for row in conn.execute("PRAGMA table_info(ip_state)")]
             if "provider" in cols:
                 conn.execute("ALTER TABLE ip_state RENAME TO egress_ip_state")
-        except Exception:
-            pass
         return conn
 
     @staticmethod
@@ -321,7 +317,7 @@ class IPStateStore:
         *,
         wire_fp: str | None = None,
         now: float | None = None,
-    ) -> list[IPState]:
+    ) -> builtins.list[IPState]:
         return [
             st
             for st in self.list(provider)
@@ -365,9 +361,7 @@ class IPStateStore:
             # reutilisation ``OPENCODE_PROOF_MAX_AGE_S``). SERVING ne re-mesure
             # rien : il conserve la preuve d'origine.
             proven_at = current.proven_at if current else None
-            if new_state == PROVEN:
-                proven_at = ts
-            elif new_state == SERVING and proven_at is None:
+            if new_state == PROVEN or new_state == SERVING and proven_at is None:
                 proven_at = ts
             serving_at = current.serving_at if current else None
             if new_state == SERVING:
@@ -591,7 +585,7 @@ class IPStateStore:
             )
             return int(cur.lastrowid or 0)
 
-    def events(self, *, since: float = 0.0, limit: int = 200) -> list[dict[str, Any]]:
+    def events(self, *, since: float = 0.0, limit: int = 200) -> builtins.list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, created_at, kind, provider, ip, bucket_key, "

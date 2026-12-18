@@ -27,6 +27,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import subprocess
@@ -180,10 +181,8 @@ def _merge(catalogs: list[dict]) -> dict:
     for catalog in catalogs:
         if not isinstance(catalog, dict):
             continue
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             version = max(version, int(catalog.get("version") or 0))
-        except (TypeError, ValueError):
-            pass
         for server in catalog.get("servers") or []:
             if not isinstance(server, dict):
                 continue

@@ -13,6 +13,8 @@ Configuration (optionnelle, via paramètres à is_compaction_shape) :
 
 from __future__ import annotations
 
+import contextlib
+
 # Marqueurs explicites posés par les clients dans le texte user.
 # Couvre les shapes qui ne sont PAS 100 % user-only :
 # - Hermes Agent : "[CONTEXT COMPACTION – REFERENCE ONLY]"
@@ -176,9 +178,7 @@ def _responses_shape(body: dict, min_chars_implicit: int = _DEFAULT_MIN_CHARS_IM
     if not _no_tools(body):
         return False
     instr = body.get("instructions")
-    if isinstance(instr, str) and instr.strip():
-        return False
-    return True
+    return not (isinstance(instr, str) and instr.strip())
 
 
 def _marker_shape(body: dict) -> bool:
@@ -311,11 +311,9 @@ def is_compaction_shape(body: dict, min_chars_implicit: int | None = None) -> bo
     try:
         if not isinstance(body, dict):
             return False
-        try:
+        with contextlib.suppress(Exception):
             if bool(is_native_compaction(body)):
                 return True
-        except Exception:
-            pass
         bound = _DEFAULT_MIN_CHARS_IMPLICIT if min_chars_implicit is None else min_chars_implicit
         if _messages_shape(body, bound):
             return True

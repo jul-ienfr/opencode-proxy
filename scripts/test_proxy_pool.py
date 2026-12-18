@@ -12,7 +12,8 @@ egress 200 sans rebinder les stations. Aucun secret n'est envoyé : uniquement
 
 Exemples :
     python scripts/test_proxy_pool.py --proxies-file proxies.txt --limit 50
-    python scripts/test_proxy_pool.py --url https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt --limit 30
+    python scripts/test_proxy_pool.py --url https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt
+    --limit 30
 """
 
 from __future__ import annotations

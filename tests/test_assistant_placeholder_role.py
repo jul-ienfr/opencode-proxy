@@ -149,7 +149,7 @@ def test_no_input_text_on_any_assistant_across_a_conversation():
         if isinstance(it, dict) and it.get("role") == "assistant":
             for b in it.get("content") or []:
                 if isinstance(b, dict) and b.get("type") == "input_text":
-                    offenders.append(it)
+                    offenders.append(it)  # noqa: PERF401
     assert not offenders, f"l'upstream renverrait 400 : {offenders!r}"
 
 
@@ -197,5 +197,5 @@ def test_schema_invariant_holds_for_every_block(role):
                 continue
             for p in it.get("content") or []:
                 if isinstance(p, dict) and p.get("type") not in _ALLOWED[role]:
-                    offenders.append((blk.get("type"), p.get("type")))
+                    offenders.append((blk.get("type"), p.get("type")))  # noqa: PERF401
     assert not offenders, f"role={role} : combinaisons invalides {offenders!r}"

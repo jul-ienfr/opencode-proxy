@@ -27,6 +27,7 @@ server's 5 s busy_timeout — worst case one insert is lost (auto-repairing).
 """
 
 import argparse
+import contextlib
 import os
 import re
 import shutil
@@ -187,7 +188,8 @@ def main() -> None:
 
     free, needed, enough = _check_disk(db_path)
     print(
-        f"  disk free: {free / 1e9:.2f} GiB, needed: {needed / 1e9:.2f} GiB (2.5x DB+WAL) -> {'OK' if enough else 'INSUFFICIENT'}"
+        f"  disk free: {free / 1e9:.2f} GiB, needed: {needed / 1e9:.2f} GiB (2.5x DB+WAL) -> "
+        f"{'OK' if enough else 'INSUFFICIENT'}"
     )
     backup_path = os.path.join(
         args.backup_dir or os.path.dirname(db_path), os.path.basename(db_path) + ".bak-<timestamp>"
@@ -224,10 +226,8 @@ def main() -> None:
     except SystemExit:
         raise
     except Exception as e:
-        try:
+        with contextlib.suppress(Exception):
             rw.execute("ROLLBACK")
-        except Exception:
-            pass
         rw.close()
         raise SystemExit(f"ERROR: migration failed ({type(e).__name__}: {e}) — ROLLED BACK, DB intact") from e
 

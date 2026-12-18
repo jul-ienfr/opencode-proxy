@@ -6,6 +6,7 @@ Le mécanisme reste ici ; la politique commune vient de
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 from free.egress_probe import resolve_egress
@@ -141,7 +142,7 @@ class WarpProvider:
     def probe(self, spec: DesiredEndpointSpec) -> SlotObservation:
         endpoint = self._endpoint(spec)
         if endpoint is not None:
-            try:
+            with contextlib.suppress(Exception):
                 ip = resolve_egress(
                     proxy_url=f"socks5h://{getattr(endpoint, 'host', '127.0.0.1')}:"
                     f"{int(getattr(endpoint, 'port', 0) or 0)}",
@@ -154,8 +155,6 @@ class WarpProvider:
                         client_usable=True,
                         health="healthy",
                     )
-            except Exception:
-                pass
         return self.observe(spec)
 
     def persist(self, spec: DesiredEndpointSpec, observation: SlotObservation) -> None:

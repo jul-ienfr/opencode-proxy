@@ -54,7 +54,7 @@ def _offenders(source: str, relative: str) -> list[str]:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name.split(".")[0] in SHELL_MODULES:
-                    findings.append(f"{relative}: import {alias.name}")
+                    findings.append(f"{relative}: import {alias.name}")  # noqa: PERF401
         elif isinstance(node, ast.ImportFrom):
             module = (node.module or "").split(".")[0]
             if module in SHELL_MODULES:

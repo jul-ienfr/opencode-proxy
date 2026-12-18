@@ -16,6 +16,7 @@ Hermetic matrix (no network, tmp_path only):
     (the router was already live; discovery just mutates the map).
 """
 
+import contextlib
 import re
 import sys
 from pathlib import Path
@@ -121,20 +122,16 @@ def _isolated_settings(tmp_path, monkeypatch, yaml_data):
     # reload yaml_data from tmp file
     st._yaml_data = yaml.safe_load(cfg.read_text(encoding="utf-8")) or {}
     # isolate ip_rotation + free_parallel (our new state)
-    try:
+    with contextlib.suppress(Exception):
         st.IP_ROTATION.clear()
         st.IP_ROTATION.update(st._yaml_data.get("ip_rotation") or {})
         if hasattr(st, "FREE_PARALLEL") and hasattr(st, "_normalize_free_parallel"):
             st.FREE_PARALLEL.clear()
             st.FREE_PARALLEL.update(st._normalize_free_parallel(st.IP_ROTATION.get("free_parallel", {})))
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         from pathlib import Path as _P
 
         st._config_yaml_mtime = _P(cfg).stat().st_mtime
-    except Exception:
-        pass
     # rebuild MODELS/free map from yaml
     st.MODELS.clear()
     for k, v in (st._yaml_data.get("models") or {}).items():
@@ -165,7 +162,8 @@ def _isolated_settings(tmp_path, monkeypatch, yaml_data):
 
 
 def _restore_settings(st, old):
-    # old is list after st: [old_path, old_yaml, old_models, old_map, old_pool, old_free, old_state, cfg, old_ip, old_fp, old_mtime]
+    # old is list after st: [old_path, old_yaml, old_models, old_map, old_pool, old_free, old_state, cfg, old_ip,
+    # old_fp, old_mtime]
     # support both old 8-len and new 11-len
     old_path = old[0] if len(old) > 0 else ""
     old_yaml = old[1] if len(old) > 1 else {}
@@ -191,22 +189,16 @@ def _restore_settings(st, old):
     st._FREE_DISCOVERY_STATE.clear()
     st._FREE_DISCOVERY_STATE.update(old_state)
     # restore ip_rotation / free_parallel if we isolated them
-    try:
+    with contextlib.suppress(Exception):
         if isinstance(old_ip, dict):
             st.IP_ROTATION.clear()
             st.IP_ROTATION.update(old_ip)
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         if hasattr(st, "FREE_PARALLEL") and isinstance(old_fp, dict):
             st.FREE_PARALLEL.clear()
             st.FREE_PARALLEL.update(old_fp)
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         st._config_yaml_mtime = old_mtime
-    except Exception:
-        pass
 
 
 # ── pure detects ───────────────────────────────────────────────────
@@ -365,6 +357,13 @@ class TestApplyPersist:
             payload = _payload("mimo-v2.5-free", "acme-x-free")
             mapping = {u: _FakeResp(200, payload) for u in urls}
             _install_fake_httpx(monkeypatch, mapping)
+            # [025 P1.E INV-7] Promotion uniquement sur verdict de sonde
+            # explicite : le double accepte tout ce qui est annoncé.
+            monkeypatch.setattr(
+                st,
+                "_FREE_PROBE_GATE",
+                lambda announced, known, base: (set(announced), {"results": {}}),
+            )
             st._ensure_free_models_sync()
             # both frees discovered, both in MODELS
             assert {"mimo-v2.5-free", "acme-x-free"} <= st.FREE_MODELS

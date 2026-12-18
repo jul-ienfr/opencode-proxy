@@ -157,44 +157,93 @@ une IP qui sert (IV/XVIII).
   image déployée. **Preuve** : `git ls-files gluetun` non vide (ou
   `.gitmodules` présent) ; clone propre → build → `/v1/vpn/switch` présent.
   (FR-013, INV-5)
+  - **Rouvert par la base 019 (`df82e76`, 2026-12-15)** : pin
+    `deploy/compose/gluetun-pin.txt` supprimé et test P1.C retiré — choix
+    « DNS legacy assumé » de la base, repris tel quel à la fusion. Le fork
+    `gluetun/` reste versionné ; le pin par digest reste à re-prouver ou
+    à abandonner explicitement (décision à trancher, pas faite ici).
 - [ ] T016 [P1] [US4] Une seule config DNS : retirer
   `DNS_UPSTREAM_RESOLVER_TYPE` forcé divergent (`docker-compose.yml:76-78`
   `doh` ; overlays control-plane `dot` ; dns-chain `plain`) ; garder
   l'échelle `doh,dot,plain` + plain NordVPN en dernier étage ; le legacy ne
   reste qu'en filet documenté (fork D2). **Preuve** : `docker inspect` —
   aucun type forcé divergent, échelle active. (FR-011, INV-4)
+  - **Rouvert par la base 019 (`df82e76`)** : types forcés divergents
+    restaurés dans les trois sources (doh/dot/plain), échelle conservée.
+    Non prouvé live (re-création avec overlays requise, inchangé).
 - [ ] T017 [P1] [US4] Trancher `HEALTH_RESTART_VPN` : retirer « off »
   (healthcheck icmp par IP + 600 s tenu) ou documenter + autre signal de
   tunnel muet ; healthcheck Docker sur IP, pas `api.ipify.org`.
   **Preuve** : 0 `ladder exhausted` sur 6 min en live borné. (FR-012, SC-004)
+  - **Rouvert par la base 019 (`df82e76`)** : `HEALTH_RESTART_VPN=off`
+    restauré et healthcheck Docker revenu sur `api.ipify.org` — choix de la
+    base repris à la fusion ; l'alternative (retrait + icmp par IP) reste
+    la cible FR-012 à re-prouver au rollout.
 - [ ] T018 [P1] [US4] [P] Aligner `deploy/compose/README.md` (table
   `DNS_LADDER`) et les commentaires des overlays sur la config unique ;
   documenter la priorité vérifiée (échelle prime, legacy dernier recours,
   `ladder_middleware.go:36-38`).
+  - **Rouvert par la base 019 (`df82e76`)** : README et commentaires
+    réalignés sur la config legacy restaurée.
 
 ### P1.D — Bascule bornée et overlays obligatoires (US5)
 
-- [ ] T019 [P1] [US5] Deadline **globale** de switch côté client
+- [x] T019 [P1] [US5] Deadline **globale** de switch côté client
   (`free/control_plane/client.py:454-457,488` : timeout HTTP = wait + 135 s
   rejoué ×3 aujourd'hui) ; rendre les overlays control-plane obligatoires
   (compose principal ou garde-fou boot). **Preuve** : durée totale d'un
   switch en échec ≤ borne mesurée ; station sans overlay = erreur explicite
   au boot. (FR-014, INV-6, SC-005)
+  — fait 2026-12-16 : deadline globale câblée dans `switch`/`rotate`/
+  `rollback` (POST borné à la fenêtre restante, retries et backoff arrêtés
+  à l'échéance, attente du job sans +5 s) ; `_http_timeout` ne rajoute plus
+  135 s. Overlays obligatoires via
+  `vpn.compose_layout.required_control_plane_overlay` (erreur explicite
+  `missing-overlay:` côté binder, `MissingControlPlaneOverlay` côté
+  manager). Tests `tests/test_p1d_deadline_overlay.py` rouges avant
+  (6 échecs), verts après (6/6) ; harnais binder réalimenté avec les
+  overlays versionnés nominaux.
 
 ### P1.E — Horloges unifiées et promotion prouvée (US6)
 
-- [ ] T020 [P1] [US6] Unifier les horloges : la couche pool ne bloque pas
+- [x] T020 [P1] [US6] Unifier les horloges : la couche pool ne bloque pas
   au-delà du verdict ledger (900 s pool vs 120 s ledger,
   `free/pool/__init__.py:2464-2466` vs `free/quota_ledger.py:468`) ; un seul
   200 n'efface pas tout l'historique modèle (confirmation en 2 temps,
   `:2428-2434`). **Preuve** : IP libérée par le ledger = routable partout ;
   429 global sur ≥ 2 IP avant cooldown modèle. (FR-015, INV-7)
-- [ ] T021 [P1] [US6] Supprimer la promotion `announce-only` sans preuve
+  - **Réalisé (2026-12-15)** : plafond ledger explicite à l'écriture ET à la
+    lecture (`QuotaLedger.cooling_remaining` + `_ledger_cooling_remaining` :
+    cooling expiré ou verdict `hot` ⇒ quarantaine locale tombée ; `unproven`
+    préserve la durée pool) ; confirmation modèle en 2 temps = 2×200 sur IP
+    distinctes (un 429 réarme) ; plancher code 2 IP distinctes, config
+    livrée `model_global_429_min_ips: 2`. Preuve :
+    `tests/test_p1e_clocks_promotion.py` (horloge, ≥2 IP, 1×200, 4×200 même
+    IP) + `test_three_distinct_ips_open_model_global_backoff` réécrit.
+  - **Fusion 019 (2026-12-15, `95cbcb3`/`df82e76`)** : le contrat provider
+    2026-12-13 porté par la base est l'autorité des horloges — échéance
+    ledger (`provider_reset_at`) alignée pool + lease, jamais raccourcie
+    par un minuteur local ; sans échéance provider connue, aucun minuteur
+    local n'est inventé (ni `bad_ip_ttl_s` ni `quota_ip_block_s`), et le
+    plafond ledger à la lecture borne le reste. T020 reste `[x]` sur cette
+    base (INV-7 tenu par les deux côtés).
+- [x] T021 [P1] [US6] Supprimer la promotion `announce-only` sans preuve
   (`config/settings.py:1863-1869`) ou marquer `unproven` non routable ;
   activer `stations.quality.enabled` après mesure (sondes légères) ;
   documenter le dimensionnement WARP sur IPv6 distinctes (IPv4 NAT partagée
   `104.28.230.202` = 1 bucket). **Preuve** : `/api/free-models` — 0 `served`
   non prouvé. (FR-016, SC-006)
+  - **Réalisé (2026-12-15)** : gate absente/levée/`None` ⇒ aucune promotion
+    appliquée (les ids déjà connus ne sont ni ajoutés ni purgés) ; 3 tests
+    historiques announce-only réécrits + `test_free_discovery` passe par un
+    verdict explicite. `/api/free-models` dérive `served` de `leg_ok_models`
+    (200 réel), inchangé et désormais cohérent : rien de non prouvé ne
+    devient routable. `stations.quality.enabled` RESTE `false` : l'activation
+    exige la mesure live T022 (sondes légères bornées sur egress distincts),
+    pas un flip à l'aveugle. Dimensionnement WARP documenté dans le
+    CHANGELOG (chaque IPv6 distincte = 1 bucket ; IPv4 NAT partagée
+    `104.28.230.202` = 1 bucket, confirmé par les blocs `egress_ip` de
+    `config.yaml`).
 - [x] T022 [P1] [US6] [P] Mesurer les leviers identité/TLS un par un, un seul
   à la fois, sur egress distincts (baseline → identité → TLS ; 200 + contenu
   sur Chat **et** Responses ; 2 IP neuves). **Preuve** : tableau
@@ -207,8 +256,15 @@ une IP qui sert (IV/XVIII).
   (variations distinctes) — 200 + contenu sur Chat et Responses partout ;
   tableau et JSON dans `docs/evidence/leviers-identite-tls-2026-12-15.*`.
 
-**Checkpoint P1** : quickstart P1 vert ; invariants INV-1..INV-7 tests verts ;
-live borné 6 min sans `ladder exhausted`.
+**Checkpoint P1 (2026-12-15)** : quickstart P1 vert (sélection
+`mask/station_identity/quota_ledger/control_plane/free_pool/free_models`
+exit 0) ; tests P1.C/D/E 20/20 verts ; observation DNS bornée 6 min en lecture
+seule : 0 `ladder exhausted`, 6/6 healthy. T022 est marqué fait par la base
+019 (`49bf5f1`, preuve `docs/evidence/leviers-identite-tls-2026-12-15.*`),
+fusionné tel quel, non rejoué ici. **Reste non prouvé** : FR-011 live
+(conteneurs encore sur l'ancien env `DNS_UPSTREAM_RESOLVER_TYPE=dot`,
+recréation avec overlays requise). Preuves :
+`docs/evidence/025-checkpoint-p1-2026-12-15.md`.
 
 ---
 
@@ -217,28 +273,149 @@ live borné 6 min sans `ladder exhausted`.
 **Objectif** : strangler, façade de compat maintenue, suite verte après
 chaque extraction. Ordre imposé par la taille des spans et les couplages.
 
-- [ ] T023 [P2] [US7] Handlers + ponts streaming → `app/handlers/`
+- [x] T023 [P2] [US7] Handlers + ponts streaming → `app/handlers/`
   (`messages` 3 658 l., `chat_completions` 3 012, `responses` 1 971,
   `systemone` + générateurs) ; alias de ré-export dans `opencode.py`.
   **Preuve** : suite verte ; imports par l'ancien chemin OK. (FR-018)
-- [ ] T024 [P2] [US7] Orchestration free → `free/engine.py`
+  - **Réalisé (2026-12-16)** : tous les handlers T023 extraits vers
+    `app/handlers/` — `systemone` (1 163 l.), `responses_compact` (103 l.),
+    `responses` (2 099 l.), `chat_completions` (3 194 l.), `messages`
+    (3 851 l., + alias `/anthropic/v1/messages`) — avec le proxy runtime
+    `app/handlers/_runtime.py` (résolution tardive ; patchs `oc.*` actifs) et
+    toutes les routes ré-enregistrées dans la façade. `opencode.py` passe de
+    33 081 à 23 316 l. Preuve : `tests/test_p2_t023_handlers.py` (5/5, toutes
+    tranches) ; contrats de source adaptés (lecture combinée façade +
+    `app/handlers/`) ; suite complète verte ; `quality_gate --with-soak` 9/9
+    PASS ; `ci_contracts` 519/519 ; ruff/mypy verts ; ratchets (`opencode.py`
+    23 316, handlers 103 à 3 851). **Réserve** : `responses` (2 099),
+    `chat_completions` (3 194) et `messages` (3 851) dépassent 1 500 l. et
+    restent des baselines intermédiaires assumées ; leur découpe est à
+    planifier (checkpoint P2 non clos).
+- [x] T024 [P2] [US7] Orchestration free → `free/engine.py`
   (`_try_free_model_first`, `_open_free_stream`, cooldowns, probes,
   `_free_wire_body`) avec état explicite injecté. **Preuve** : quota/429
   testable sans boot complet ; suite verte. (FR-019)
-- [ ] T025 [P2] [US7] Boot → `server/lifespan.py` (`lifespan` 1 192 l. +
+  - **Réalisé (2026-12-17)** : `_try_free_model_first` (1 374 l.) dans
+    `free/engine.py`, `_open_free_stream` (773 l., décoré
+    `@asynccontextmanager`, `free/engine_stream.py`) et `_free_wire_body`
+    (495 l., `free/engine_wire.py`) déplacés verbatim (seule la ligne
+    `global _free_ip_pool`, sans aucun rebind dans le corps, est retirée) ;
+    `opencode.py` passe de 23 316 à 20 897 l. et les ré-exporte (ancien
+    chemin `oc._...` conservé). Les globales de la façade sont injectées par
+    `core.runtime.RuntimeProxy` (`free/_engine_runtime.py`, partagé avec
+    `app/handlers/_runtime.py`) résolu À L'APPEL : patchs `oc.*` actifs,
+    `free/engine*.py` n'importe pas `opencode`. Cooldowns, sondes et quota
+    restent dans la façade et sont lus via le proxy (`_set_free_cooldown`,
+    `_free_retry_delay_seconds`, …). Preuve :
+    `tests/test_p2_t024_free_engine.py` (6/6, dont la branche quota/429
+    `strict_free` rejouée en sous-processus sans import d'`opencode` avec un
+    namespace factice injecté, et le contrôle du décorateur unique de
+    `_open_free_stream` / `_open_via_pool`) ; 41 fichiers de tests liés
+    verts ; suite complète verte ; `quality_gate --with-soak` 9/9 PASS ;
+    `ci_contracts` 519/519 ; ruff, mypy verts ; ratchets alignés
+    (`opencode.py` 20 897, `free/engine.py` 1 374, `engine_stream.py` 773,
+    `engine_wire.py` 495, `core/runtime.py` 30, `free/_engine_runtime.py` 25,
+    `app/handlers/_runtime.py` 28, `server/supervisors.py` 56). Correctif
+    collatéral : `server/supervisors.py` décode la sortie OEM de `tasklist`
+    en octets tolérants (le mode `-X utf8` de Python faisait échouer
+    `lock_pid_alive` sous Windows, test T025 compris).
+- [x] T025 [P2] [US7] Boot → `server/lifespan.py` (`lifespan` 1 192 l. +
   superviseurs subprocess dédupliqués ×4). **Preuve** : imports tardifs du
   boot en baisse mesurée ; boot ≤ 1 200 ms tenu. (FR-020, SC-008)
-- [ ] T026 [P2] [US7] [P] DB writer → `app/db/writer.py` (`_db_writer_loop`,
+  - **Réalisé (2026-12-16)** : corps du lifespan déplacé verbatim dans
+    `server/lifespan.py` (1 285 l.) ; `opencode.py` passe de 34 297 à
+    33 081 l. L'état et les helpers de la façade sont injectés par un proxy
+    runtime (`_LifespanRuntimeProxy`) résolu À L'APPEL : les monkeypatches de
+    test (`oc._debug`, `oc._db_conn`, …) restent actifs. Superviseurs
+    subprocess dédupliqués dans `server/supervisors.py` (`lock_pid_alive`,
+    `spawn_detached`) : les blocs PID-lock/`Popen` dupliqués fresh-chain et
+    station SLO n'existent plus dans `opencode.py`. Imports tardifs
+    d'`opencode.py` : 259 → 224 (-35). Preuve :
+    `tests/test_p2_t025_boot_extraction.py` (6/6) ; gardes de source
+    historiques (`test_boot_lifespan_nonblocking`, `test_boot_fanout`,
+    `test_boot_db_phase2`) et budget d'import verts ;
+    `quality_gate --with-soak` 9/9 PASS ; `ci_contracts` 519/519 ; ruff,
+    mypy 23 sources (+ `server/*`), ratchets alignés (`opencode.py` 33 081,
+    `server/lifespan.py` 1 285, `server/supervisors.py` 56 depuis T024).
+- [x] T026 [P2] [US7] [P] DB writer → `app/db/writer.py` (`_db_writer_loop`,
   `_save_request`, token counters) — extraction mécanique, retire la
   connexion créée à l'import. **Preuve** : suite verte. (FR-021)
-- [ ] T027 [P2] [US7] Routes admin restantes → `dashboard/routers/` ; sortir
+  - **Réalisé (2026-12-15)** : `app/db/writer.py` (653 l.) porte
+    `_db_writer_loop`, `_save_request`, les compteurs de tokens
+    (`_restore_token_counters`, `_token_counters_backfill_bg`,
+    `_restore_token_counters_async`, `_bump_token_counters_sync`,
+    `_token_usage`/`_token_lock`), l'attribution d'hôte et les registres
+    C1/O2. `opencode.py` garde les alias de façade et injecte un
+    `WriterRuntime` dont les lambdas relisent ses globales À L'APPEL (seams
+    `oc._conn`/`oc._db_queue`/`oc._debug` intacts). Plus aucune connexion
+    sqlite à l'import : `_db_conn()` ouvre la connexion et crée les schémas à
+    la première utilisation (lifespan avant la migration de fond ; dashboard
+    via `conn_getter`). Preuve :
+    `tests/test_p2_t026_db_writer_extraction.py` (3/3, sous-processus
+    `_conn is None` à l'import) ; suite complète verte ;
+    `quality_gate --with-soak` 9/9 PASS ; `ci_contracts` 519/519 ; ruff,
+    mypy 23 sources, ratchets alignés (`opencode.py` 34 266,
+    `dashboard/api.py` 3 103, `app/db/writer.py` 653).
+- [x] T027 [P2] [US7] Routes admin restantes → `dashboard/routers/` ; sortir
   les 19 imports prod d'`opencode` vers des modules neutres (`ops/`,
   `free/fp.py`, `config/geo.py`…). **Preuve** : plus aucun import prod
   d'`opencode` hors façade ; cycle cassé. (FR-022)
-- [ ] T028 [P2] [US7] Dé-substituer `free/pool/__init__.py` (8 907 l.) et
+  - **Réalisé (2026-12-16)** : `dashboard/api.py` ne définit plus aucune route
+    (`@app.*`) ; les 19 imports prod d'`opencode` (13 fichiers) sont sortis :
+    ponts neutres `free/fp.py` (fournisseurs fp/requester liés par la façade
+    et résolus à l'appel, `serialize_json_body`, `OPENCODE_PROJECT`) et
+    `observability/boot.py` (`BOOT_T0`, `log_boot_phase`). Dashboard et
+    routers reçoivent des callbacks injectés par `register_dashboard`
+    (`rebuild_key_cache`, `set_api_key_routing`, `apply_station_count`,
+    `geo_stats_getter`, `direct_cache_getter`, corrélations). Preuve :
+    `tests/test_p2_t027_opencode_cycle.py` (4/4, scan AST prod = 0 import
+    hors façade) ; `quality_gate --with-soak` 9/9 PASS ; `ci_contracts`
+    519/519 ; ruff, mypy 23 sources + `free/fp.py`/`observability/boot.py`,
+    ratchets alignés (`opencode.py` 34 297, `dashboard/api.py` 3 112,
+    `free/fp.py` 138, `observability/boot.py` 27).
+- [x] T028 [P2] [US7] Dé-substituer `free/pool/__init__.py` (8 907 l.) et
   `vpn/manager.py` (11 576 l.) en sous-modules par responsabilité.
   **Preuve** : `test_module_size_gate` vert sans relever la baseline ;
   `module_size_audit` vert. (FR-023, INV-9, SC-007)
+  - **Réalisé (2026-12-17)** : les deux monolithes sont dé-substitués en
+    mixins par responsabilité, hérités par `FreeIPPool` et `VPNManager`
+    (197 et 203 méthodes réparties ; aucune méthode ne reste dans les
+    classes hôtes, anciens chemins et shims inchangés ; corps vérifiés
+    identiques à `HEAD` hors blocs d'alias runtime).
+    - `free/pool/__init__.py` : 9 317 → **720 l.** ; 13 mixins :
+      `quota_state.py` (1 084 l., quota/cooldowns/slots + `ModelSlotTimeout`),
+      `state_mixin.py` (1 021 l.), `request_flow_mixin.py` (1 290 l.),
+      `rotation_mixin.py` (825 l.), `routing_mixin.py` (797 l.),
+      `public_proxies_mixin.py` (654 l.), `egress_mixin.py` (652 l.),
+      `status_mixin.py` (652 l.), `bad_mark_mixin.py` (614 l.),
+      `socks5_mixin.py` (477 l.), `health_mixin.py` (468 l.),
+      `settings_mixin.py` (452 l.), `persistence_mixin.py` (177 l.) ;
+      `free/pool/_runtime.py` (41 l.) lie les globales de `free.pool` à
+      l'appel (patchs de test actifs) ; les imports historiques restent
+      ré-exportés.
+    - `vpn/manager.py` : 11 607 → **1 388 l.** ; 16 mixins :
+      `watchdog_loop_mixin.py` (1 287 l.), `core_mixin.py` (975 l.),
+      `health_mixin.py` (921 l.), `lifecycle_mixin.py` (895 l.),
+      `stack_mixin.py` (869 l.), `config_mixin.py` (865 l.),
+      `probe_mixin.py` (790 l.), `docker_control_mixin.py` (789 l.),
+      `watchdog_decision_mixin.py` (711 l.), `auth_mixin.py` (670 l.),
+      `country_mixin.py` (545 l.), `server_catalog_mixin.py` (506 l.),
+      `state_mixin.py` (344 l.), `auto_flip_mixin.py` (318 l.),
+      `update_mixin.py` (310 l.), `activity_mixin.py` (30 l.) ;
+      `vpn/reconcile.py` (178 l., `reconcile_orphan_containers` extrait) et
+      `vpn/_runtime.py` (41 l.) ; ré-exports historiques restaurés
+      (`station_repair`, `vpn.auth`, `shared_state`, `under_test`…).
+    - Contrat commun : `rt = get_runtime()` + alias `NAME = rt.NAME` injectés
+      en tête de méthode (après docstring ; annotations exclues via
+      `TYPE_CHECKING`) ; `VPNManager.refresh_status` reste enveloppé par
+      `_serialized_refresh`.
+    Preuve : `tests/test_p2_t028_mixins.py` (9/9) ; 130 fichiers de tests
+    liés verts ; suite complète verte ; `quality_gate --with-soak` 9/9 PASS ;
+    `ci_contracts` 519/519 ; `ruff check .` vert ; `module_size_audit` et
+    `test_module_size_gate` verts sans relever la baseline (tous les modules
+    `free/pool` et `vpn` ≤ 1 500 l., max `vpn/manager.py` 1 388 l. ;
+    baselines abaissées : `free/pool/__init__.py` 720, `vpn/manager.py`
+    1 388).
 
 **Checkpoint P2** : aucun fichier prod > 1 500 lignes hors baseline assumée
 et justifiée ; imports tardifs en forte baisse ; suite complète verte.
@@ -247,13 +424,73 @@ et justifiée ; imports tardifs en forte baisse ; suite complète verte.
 
 ## Phase P3 — Hygiène durable (US8, FR-024..FR-028)
 
-- [ ] T029 [P3] [US8] Ruff par paliers : réactiver `B023`, appliquer `E501`
+- [x] T029 [P3] [US8] Ruff par paliers : réactiver `B023`, appliquer `E501`
   (ou assumer `line-length`), ajouter `S` + `PERF`/`SIM` en warning puis
   bloquant. **Preuve** : `ruff check .` vert à chaque palier. (FR-024)
-- [ ] T030 [P3] [US8] Mypy par paliers : `check_untyped_defs=true` sur les
+  - **Terminé au 2026-12-18** (paliers 1-2 au commit `f9110c3`, palier 3
+    bloquant dans ce commit) :
+    - Palier 1 `B023` : réactivé, 24 sites corrigés par binding explicite
+      (`chat_completions.py`, `station_identity.py`, `_webview_main.py`,
+      `bench_perf.py`, `fresh_chain_supervisor.py`, `test_geo_routing.py`).
+    - Palier 2 `E501` : réactivé, 293 lignes > 120 corrigées dans 109
+      fichiers (0 ligne ajoutée > 120, AST vérifié, marqueurs `platform-audit`
+      conservés, monolithes compactés sans relever la baseline).
+    - Palier 3 `S`/`PERF`/`SIM` : stock 18 364 → 0 et règles passées
+      **bloquantes** (`select = [..., "S", "PERF", "SIM"]`, étape warning
+      `continue-on-error` retirée de `.github/workflows/ci.yml`).
+      - 1 118 `S110` : 370 supprimés par les corrections `SIM105`
+        automatiques, 719 convertis en `contextlib.suppress(...)` (passes AST
+        559 + 160, commentaires conservés), 29 restants en `# noqa: S110`.
+      - 16 000 `S101` : `tests/**` dérogé (asserts pytest, 15 917) ;
+        `scripts/smoke_*.py` et `scripts/test_session_id.py` dérogés (72) ;
+        10 asserts prod/scripts remplacés par des contrôles explicites
+        (1 `noqa` justifié dans `app/handlers/systemone.py`, pool non-None
+        garanti par `pool_ok`).
+      - `SIM`/`PERF` : corrections automatiques (673 `SIM`/`PERF`, tri
+        d'imports et syntaxe) et manuelles (`SIM103`, `SIM108`, 9 `SIM105`
+        restants). 52 occurrences `x in row.keys()` sur `sqlite3.Row`
+        restaurées (le fix unsafe `SIM118` produisait `in row`, qui teste les
+        valeurs, et `row.get()` inexistant) + per-file ignore `SIM118` sur
+        `dashboard/routers/history_routes.py`, `free/egress_store.py`,
+        `free/ip_registry/sqlite_registry.py` et
+        `rotation/infrastructure/db/migrate_legacy.py`.
+      - 396 `# noqa` ciblés pour les motifs intentionnels (S112, PERF401,
+        SIM102, SIM115, S608, SIM117, S603, S104, S110, S607, ...) ; per-file
+        ignores `tests/**` (11 codes bandit) et `scripts/**` (8 codes
+        réseau/subprocess/XML), `scripts/smoke_*.py`/`test_session_id.py`
+        (`S101`).
+      - Preuves : `ruff check . --no-cache` = « All checks passed! » (S, PERF,
+        SIM inclus, 0 violation) ; `module_size_audit --ratchet` files=542
+        violations=0 ; `git diff --check` exit 0 ; 320 fichiers .py parsés
+        sans erreur ; `python scripts/ci_contracts.py` 519/519 ; suite
+        complète `pytest -p no:homeassistant -q -m "not docker"` exit 0.
+- [x] T030 [P3] [US8] Mypy par paliers : `check_untyped_defs=true` sur les
   packages extraits (P2), puis liste bloquante étendue à `free/`, `vpn/`,
   `app/protocol/`. **Preuve** : 383 erreurs résorbées par périmètre, jamais
   par abaissement de config silencieuse. (FR-024)
+  - Réalisation : `check_untyped_defs = true` dans `pyproject.toml` (aucun
+    override par package) ; l'étape bloquante `.github/workflows/ci.yml`
+    « Mypy (gate code production) » ajoute `free vpn app/protocol` aux
+    23 sources historiques.
+  - Résorption : 2 364 erreurs mesurées au HEAD `feaeb29` sur la liste
+    bloquante étendue avec `--check-untyped-defs` → 0. Contrôles :
+    `mypy <23 sources> free vpn app/protocol --no-incremental
+    --ignore-missing-imports --follow-imports=silent` = 0 erreur ;
+    `mypy app server observability core free vpn --no-incremental ...` = 0.
+  - Corrections de typage seules : contrats `Any` des mixins
+    (`free/pool/_mixin_base.py`, `vpn/_mixin_base.py`), annotations
+    d'attributs (`free/pool/state_mixin.py`, `quota_state.py`,
+    `vpn/core_mixin.py`, `docker_control_mixin.py`), ré-exports explicites
+    dans `app/protocol/mapping.py`, narrowing des ternaires `isinstance`
+    (gemini, handlers, compaction, `opencode.py`), `str | Path` pour
+    `free.chain_state`, gardes `None` (`shared_state.py`, `server/lifespan.py`,
+    dashboard, `opencode.py`). Aucune règle mypy désactivée, aucun
+    `type: ignore` ajouté.
+  - Preuves : `ruff check . --no-cache` = « All checks passed! » ;
+    `scripts/ci_contracts.py` 519/519 ; `config_audit --strict` 0/0 ;
+    `platform_audit --strict` 0 violation ; `quality_gate.py --with-soak`
+    9/9 PASS ; suite complète `pytest -p no:homeassistant -q -m "not docker"`
+    exit 0 ; `git diff --check` exit 0.
 - [ ] T031 [P3] [US8] Couverture par module sur les critiques
   (`vpn/manager.py`, handlers protocole, `free/pool`) en plus du global
   60 % ; traiter les 67 « pending » (implémenter ou supprimer). **Preuve** :

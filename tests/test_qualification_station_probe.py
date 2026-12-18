@@ -19,7 +19,13 @@ def _payload():
                 "model_usable": True,
                 "client_usable": True,
                 "model": "example-free",
-                "last_evidence": {"status": 200, "source": "free-client", "at": 1000.0, "model": "example-free", "egress_ip": "1.2.3.4"},
+                "last_evidence": {
+                    "status": 200,
+                    "source": "free-client",
+                    "at": 1000.0,
+                    "model": "example-free",
+                    "egress_ip": "1.2.3.4",
+                },
                 "vpn": {
                     "status": "connected",
                     "current_host": "se1.nordvpn.com",

@@ -52,7 +52,7 @@ def prune(
     for table, key, days_key in PRUNE_TABLES:
         cutoff = ts - max(0.0, float(cfg[days_key])) * 86400.0
         try:
-            cur = conn.execute(f"DELETE FROM {table} WHERE {key} < ?", (cutoff,))
+            cur = conn.execute(f"DELETE FROM {table} WHERE {key} < ?", (cutoff,))  # noqa: S608
         except sqlite3.OperationalError:
             # Table absente d'une base plus ancienne : rien à purger.
             deleted[table] = 0

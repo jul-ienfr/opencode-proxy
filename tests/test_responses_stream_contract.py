@@ -660,7 +660,11 @@ def test_no_bare_terminal_site_remains_in_the_handler():
     import re
     from pathlib import Path
 
-    src = Path(__file__).resolve().parent.parent.joinpath("opencode.py").read_text(encoding="utf-8", errors="replace")
+    root = Path(__file__).resolve().parent.parent
+    src = "\n".join(
+        path.read_text(encoding="utf-8", errors="replace")
+        for path in [root / "opencode.py", *(root / "app" / "handlers").glob("*.py")]
+    )
     # Motif d'origine : un payload `response.completed` fabriqué à la main pour
     # le wire SSE (et non la séquence construite par l'émetteur).
     bare = re.findall(r'\{\s*"type":\s*"response\.completed"\s*,\s*"response":\s*oai_resp\s*\}', src)
@@ -686,7 +690,11 @@ def test_handler_uses_the_emitter_for_every_streaming_return():
     """
     from pathlib import Path
 
-    src = Path(__file__).resolve().parent.parent.joinpath("opencode.py").read_text(encoding="utf-8", errors="replace")
+    root = Path(__file__).resolve().parent.parent
+    src = "\n".join(
+        path.read_text(encoding="utf-8", errors="replace")
+        for path in [root / "opencode.py", *(root / "app" / "handlers").glob("*.py")]
+    )
     sse_sites = src.count("responses_stream_sse(")
     assert sse_sites, "aucun site SSE : le streaming Responses a disparu"
     # Chaque corps SSE doit être construit par ``responses_stream_events``.

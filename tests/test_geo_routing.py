@@ -335,9 +335,9 @@ class TestEstoniaNonRegression:
             # Track every pin attempt
             m._pin_log = []
 
-            async def _fake_pin(country, **kw):
-                m._pin_log.append(country)
-                m._current_country = country
+            async def _fake_pin(country, _station=m, **kw):
+                _station._pin_log.append(country)
+                _station._current_country = country
                 return True
 
             m._control_pin_country = _fake_pin
@@ -508,7 +508,7 @@ class TestEstoniaNonRegression:
 
         async def _consume():
             async for chunk in result.body_iterator:
-                body_parts.append(chunk)
+                body_parts.append(chunk)  # noqa: PERF401
 
         asyncio.run(_consume())
         full_body = b"".join(body_parts)

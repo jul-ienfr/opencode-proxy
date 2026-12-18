@@ -6,7 +6,8 @@ n'ont rien à voir entre elles.
 
 | Cause | Ce que dit l'amont | Ce qu'il faut faire |
 |---|---|---|
-| `gate` | 403 : la requête n'a pas la forme attendue | **tourner ne sert à rien** — c'est le corps/les en-têtes, pas l'IP |
+| `gate` | 403 : la requête n'a pas la forme attendue | **tourner ne sert à rien** — c'est le corps/les en-têtes, pas
+l'IP |
 | `quota` | 429 | tourner utile, avec un cooldown honnête |
 | `transit` | 5xx / 502 / 503 / 504 | cooldown court, retenter la même station peut suffire |
 | `auth` | 401 « Missing API key » | le modèle est fermé aux anonymes : inutile de réessayer |
@@ -25,6 +26,8 @@ C'est l'erreur que la classification rend visible.
 """
 
 from __future__ import annotations
+
+import contextlib
 
 __all__ = [
     "FREE_FAILURE_KINDS",
@@ -117,13 +120,11 @@ def classify_free_failure(status: int | None, body: str | bytes | None = None) -
 
 def note_free_failure(kind: str) -> None:
     """Compteur par classe d'échec (fail-soft, borné)."""
-    try:
+    with contextlib.suppress(Exception):
         key = kind if kind in FREE_FAILURE_KINDS else "unknown"
         if key not in _STATS and len(_STATS) >= _STATS_MAX_KEYS:
             return
         _STATS[key] = int(_STATS.get(key, 0)) + 1
-    except Exception:
-        pass
 
 
 def free_failure_stats() -> dict:
@@ -136,11 +137,9 @@ def free_failure_stats() -> dict:
 
 def reset_free_failure_stats() -> None:
     """Réinitialise les compteurs (tests, ou rotation d'observation)."""
-    try:
+    with contextlib.suppress(Exception):
         _STATS.clear()
         _GATE_FACTORS.clear()
-    except Exception:
-        pass
 
 
 # ── V6.1.2 : quel facteur de la porte a refusé ────────────────────────────────
@@ -155,14 +154,12 @@ _GATE_FACTORS: dict[str, int] = {}
 
 def note_gate_factors(factors) -> None:
     """Compte les facteurs en échec d'un refus de porte (fail-soft)."""
-    try:
+    with contextlib.suppress(Exception):
         for factor in factors or ():
             key = str(factor)
             if len(_GATE_FACTORS) >= _STATS_MAX_KEYS and key not in _GATE_FACTORS:
                 continue
             _GATE_FACTORS[key] = int(_GATE_FACTORS.get(key, 0)) + 1
-    except Exception:
-        pass
 
 
 def gate_factor_stats() -> dict:

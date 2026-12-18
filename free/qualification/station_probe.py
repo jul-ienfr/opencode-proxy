@@ -64,7 +64,7 @@ class HttpStationProbe:
                 return {"error": f"{type(exc).__name__}: {exc}"}
         url = f"{self.base_url}{self.path}"
         try:
-            request = urllib.request.Request(url, headers={"Accept": "application/json"})
+            request = urllib.request.Request(url, headers={"Accept": "application/json"})  # noqa: S310
             with urllib.request.urlopen(request, timeout=self.timeout_s) as response:  # noqa: S310
                 return json.loads(response.read().decode("utf-8", "replace"))
         except Exception as exc:

@@ -104,18 +104,25 @@ def test_model_usable_rejects_draining_ip_and_selector_picks_fresh_one():
     assert chosen is st2
 
 
-def test_strict_health_rejects_auth_failed_and_stale_egress():
+def test_strict_health_rejects_auth_failed_and_stale_egress(monkeypatch):
+    import free.station_health as station_health
+
+    # Horloge du contrat fixee : sur un runner/VM frais, time.monotonic()
+    # (uptime systeme sous Linux) peut etre < 180 s, ce qui rendait la pose
+    # « now - 600 borne a 0.5 » non stale et le test flaky.
+    monkeypatch.setattr(station_health, "_now", lambda now=None: 1000.0)
     pool, st1, st2 = _pool()
+    # Horloge contrat fixee a 1000 s : recaler les preuves posees avec
+    # l'horloge reelle de la construction (_RelStation utilise monotonic()).
+    st1._last_effective_ok_at = 990.0
+    st2._last_effective_ok_at = 990.0
     st1._auth_failed = True
     assert pool.station_usable(st1) is False
     assert pool.model_usable("m", st1)[0] is False
     st1._auth_failed = False
-    # Fenetre stale effective = max(180, cfg 60) = 180 s (pool). Sur un
-    # runner frais, monotonic() < 600 donnerait une valeur NEGATIVE :
-    # last_ok <= 0 desactive le controle stale (station_contract ignore
-    # les preuves <= 0). On vise donc une preuve bien dans le passe
-    # relatif a l'horloge courante, jamais negative.
-    st1._last_effective_ok_at = max(1.0, time.monotonic() - 600.0)
+    # Fenetre stale effective = max(180, cfg 60) = 180 s (pool) : une preuve
+    # positive vieille de 900 s doit rejeter la station, quel que soit l'uptime.
+    st1._last_effective_ok_at = 100.0
     # Le contrat prend aussi health.last_ok_at en compte (preuve watchdog) :
     # sur un pool neuf il vaut 0.0, donc stale doit rejeter. Si un etat
     # restaure a laisse une preuve recente, on la neutralise explicitement.

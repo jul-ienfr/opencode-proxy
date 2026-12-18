@@ -99,7 +99,11 @@ async def test_real_429_is_recorded_as_quota(monkeypatch):
     assert result["probed"][0]["proof"] == 429
     assert pool.calls and pool.calls[0][2] == 429
     assert pool.calls[0][3]["error_type"] == "FreeUsageLimitError"
-    assert pool.calls[0][3]["retry_after"] > 0
+    # [2026-12-15 contrat provider] La sonde ne fabrique plus de
+    # Retry-After synthétique (avant : 1200 s fixe) ; l'en-tête du
+    # provider n'est pas lu ici et le pool/ledger applique son échéance
+    # (Retry-After explicite sinon reset journalier) au moment du note.
+    assert pool.calls[0][3]["retry_after"] is None
 
 
 @pytest.mark.asyncio

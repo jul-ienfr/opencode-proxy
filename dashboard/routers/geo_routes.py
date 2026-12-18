@@ -19,6 +19,7 @@ def register_geo_routes(
     config_yaml_mtime: Callable[[], float],
     config_yaml_known_mtime_setter: Callable[[float], Any],
     root: str,
+    direct_cache_getter: Callable[[], dict[str, Any]] | None = None,
 ) -> None:
     @app.get("/api/geo-policies")
     async def get_geo_policies(request: Request):
@@ -133,13 +134,7 @@ def register_geo_routes(
             with open(path, encoding="utf-8") as handle:
                 data = json.load(handle) or []
             try:
-                from opencode import _direct_country_cache, _direct_ip_cache
-
-                current = {
-                    "direct_country": _direct_country_cache.get("country", ""),
-                    "direct_ip": _direct_country_cache.get("ip", "")
-                    or _direct_ip_cache.get("ip", ""),
-                }
+                current = direct_cache_getter() if direct_cache_getter is not None else {}
             except Exception:
                 current = {}
             return {"notifications": data[-20:], "current": current}

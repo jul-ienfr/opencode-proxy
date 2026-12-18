@@ -13,6 +13,7 @@ One CLI run = one request. No synthetic body is sent, ever.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import shutil
@@ -45,7 +46,13 @@ def classify_cli_output_line(line: str) -> str:
     return "ok" if clean.strip() == "OK" else ""
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_CLI = ROOT / "_research" / "oc-1.19.3" / "bin" / "opencode.exe"  # platform-audit: allow binaire officiel du dépôt (adapter)
+DEFAULT_CLI = (
+    ROOT
+    / "_research"
+    / "oc-1.19.3"
+    / "bin"
+    / "opencode.exe"  # platform-audit: allow binaire officiel du dépôt (adapter)
+)
 DEFAULT_HOME = ROOT / "logs" / "oc-cli-home"
 
 
@@ -176,6 +183,9 @@ class CliStationProbe:
                 error=f"{type(exc).__name__}: {exc}"[:200],
             )
 
+        if proc.stdout is None:
+            return ProbeResult(status=0, tested_at=tested_at, error="cli-no-stdout")
+
         # The CLI keeps the session open after a refusal, so read its output
         # as it comes: a limit is visible in ~2 s, a content answer in a few
         # seconds. Kill it as soon as the verdict is known.
@@ -198,14 +208,10 @@ class CliStationProbe:
             if verdict:
                 break
         if proc.returncode is None:
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 proc.kill()
-            except ProcessLookupError:
-                pass
-        try:
+        with contextlib.suppress(Exception):  # reap best effort
             await asyncio.wait_for(proc.wait(), timeout=5.0)
-        except Exception:  # noqa: BLE001 - reap best effort
-            pass
         if not verdict and proc.returncode == 0 and chunks:
             # The client finished cleanly: the gate answered, even when the
             # model did not print exactly "OK" (punctuation, extra words).

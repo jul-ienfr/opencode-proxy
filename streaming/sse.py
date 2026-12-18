@@ -10,6 +10,7 @@ les passe — y compris via ses wrappers ``_sse_keepalive`` /
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 DEFAULT_PING_INTERVAL = 15.0  # s, même défaut que config.yaml
 DEFAULT_COALESCE_MAX = 64 * 1024  # plafond micro-batch (B3)
@@ -29,10 +30,8 @@ def _notifier(on_error, exc) -> None:
     """
     if on_error is None:
         return
-    try:
+    with contextlib.suppress(Exception):
         on_error(exc)
-    except Exception:
-        pass
 
 
 async def sse_pump(

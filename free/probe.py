@@ -10,6 +10,7 @@ signal de vivacité.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from typing import Any
 
@@ -17,7 +18,7 @@ from free.quality import QualityConfig, get_quality_registry
 
 
 def _probe_url() -> str:
-    try:
+    with contextlib.suppress(Exception):
         from config.settings import API_BASE_FREE, yaml_get
 
         configured = str(yaml_get("free_prewarm", "url", "") or "").strip()
@@ -28,8 +29,6 @@ def _probe_url() -> str:
         parts = urlsplit(str(API_BASE_FREE or ""))
         if parts.scheme and parts.netloc:
             return f"{parts.scheme}://{parts.netloc}/robots.txt"
-    except Exception:
-        pass
     return "https://opencode.ai/robots.txt"
 
 
@@ -56,16 +55,14 @@ async def probe_station(station: Any, *, url: str | None = None, timeout: float 
         # Same Bun/TLS replay as the inference leg: a plain httpx GET is
         # fingerprinted and can fail for the wrong reason. The static
         # robots.txt target keeps this probe at zero inference quota.
-        try:
-            import opencode as oc
+        with contextlib.suppress(Exception):
+            from free.fp import get_free_fp_kwargs
 
-            impersonate, fp = oc._get_free_fp_kwargs("2.4.1")
+            impersonate, fp = get_free_fp_kwargs("2.4.1")
             if impersonate:
                 kwargs["impersonate"] = impersonate
             if fp:
                 kwargs.update(fp)
-        except Exception:
-            pass
         return curl_requests.get(target, **kwargs)
 
     try:
@@ -107,15 +104,13 @@ async def probe_once(
     async def _one(m):
         async with sem:
             res = await probe_station(m, url=target, timeout=cfg.probe_timeout_s)
-            try:
+            with contextlib.suppress(Exception):
                 registry.observe_probe(
                     int(res["station"]),
                     str(res["ip"]),
                     float(res["ms"] or cfg.probe_timeout_s * 1000.0),
                     bool(res["ok"]),
                 )
-            except Exception:
-                pass
             return res
 
     return list(await asyncio.gather(*(_one(m) for m in managers if m is not None), return_exceptions=False))

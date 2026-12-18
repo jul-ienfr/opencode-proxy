@@ -277,7 +277,7 @@ async def test_buffered_worker_streams_synthesized_sse(monkeypatch):
     assert len(calls) == 2, "refetch sur tiny attendu"
     chunks = []
     async for chunk in resp.body_iterator:
-        chunks.append(chunk if isinstance(chunk, bytes) else str(chunk).encode())
+        chunks.append(chunk if isinstance(chunk, bytes) else str(chunk).encode())  # noqa: PERF401
     raw = b"".join(chunks).decode()
     assert "RESUME-COMPLET" in raw
     assert "message_stop" in raw
@@ -371,7 +371,7 @@ async def test_buffered_worker_engages_with_tools_declared(monkeypatch):
     assert len(calls) == 2, "refetch sur tiny attendu"
     chunks = []
     async for chunk in resp.body_iterator:
-        chunks.append(chunk if isinstance(chunk, bytes) else str(chunk).encode())
+        chunks.append(chunk if isinstance(chunk, bytes) else str(chunk).encode())  # noqa: PERF401
     assert "RESUME-OUTILS" in b"".join(chunks).decode()
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -29,10 +30,8 @@ def register_proxy_routes(
         """
         refresh = getattr(manager, "refresh_state", None)
         if callable(refresh):
-            try:
+            with contextlib.suppress(Exception):
                 refresh()
-            except Exception:
-                pass
 
     @app.get("/api/proxy/status")
     async def proxy_status():

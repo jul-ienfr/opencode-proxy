@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -47,10 +48,8 @@ def register_stats_routes(
 
         station_cond, station_params = "", []
         if station is not None and str(station).strip() != "":
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 station_cond, station_params = " AND station = ?", [int(station)]
-            except (TypeError, ValueError):
-                pass
 
         def _query_stats(db):
             row, rows, acct_rows, c1m, c1h = read_models.stats_aggregates(
@@ -180,7 +179,7 @@ def register_stats_routes(
         where, params = build_where(from_date, to_date, station=station)
 
         if granularity == "hour" and from_date and to_date:
-            try:
+            with contextlib.suppress(Exception):
                 start = datetime.fromisoformat(str(from_date).replace("Z", "+00:00"))
                 end = datetime.fromisoformat(str(to_date).replace("Z", "+00:00"))
                 if start.tzinfo is not None:
@@ -189,8 +188,6 @@ def register_stats_routes(
                     end = end.astimezone(UTC).replace(tzinfo=None)
                 if (end - start).total_seconds() > 7 * 86400:
                     granularity = "day"
-            except Exception:
-                pass
 
         cache_key = f"timeseries:{granularity}:{where}:{tuple(params)}"
         cached = stats_cache.get(cache_key)

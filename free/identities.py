@@ -24,6 +24,7 @@ Zéro import projet (pas de cycle opencode ↔ free).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -37,12 +38,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _identities_dir() -> str:
-    try:
+    with contextlib.suppress(Exception):
         _ov = (os.getenv("OPENCODE_IDENTITIES_DIR", "") or "").strip()
         if _ov:
             return _ov
-    except Exception:
-        pass
     return os.path.join(ROOT, "logs", "identities")
 
 
@@ -288,7 +287,7 @@ class IpIdentity:
 
     def _load_or_mint(self) -> None:
         now = time.time()
-        try:
+        with contextlib.suppress(Exception):
             with open(self._file, encoding="utf-8") as f:
                 data = json.load(f)
             ses = str(data.get("ses") or "")
@@ -320,7 +319,7 @@ class IpIdentity:
                 self.project = project_for(self.ip, "global", self.generation)
                 migrated = True
             # Migration : dérivation canonique différente du figé → adopter.
-            try:
+            with contextlib.suppress(Exception):
                 canon_ver = version_for(self.ip)
                 canon_cli = client_name_for(self.ip)
                 if not self._forced_version() and self.version != canon_ver and canon_ver in KNOWN_CLIENT_VERSIONS:
@@ -329,15 +328,11 @@ class IpIdentity:
                     pass  # stabilité primauté : on garde le figé sauf forçage
                 if not self._forced_client() and self.client != canon_cli and canon_cli in KNOWN_CLIENT_NAMES:
                     pass
-            except Exception:
-                pass
             if ses.startswith("ses_") and len(ses) == 30 and (now - ts) < _SES_ROTATE_S:
                 self.ses_global, self.ses_ts = ses, ts
                 if migrated:
                     self._persist()
                 return
-        except Exception:
-            pass
         self.ses_global = _mint("ses", "descending", self._id_state)
         self.ses_ts = now
         self._persist()
@@ -351,7 +346,7 @@ class IpIdentity:
     def _persist(self) -> None:
         if not getattr(self, "_persist_enabled", True):
             return
-        try:
+        with contextlib.suppress(Exception):
             os.makedirs(os.path.dirname(self._file), exist_ok=True)
             tmp = self._file + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
@@ -367,8 +362,6 @@ class IpIdentity:
                     f,
                 )
             os.replace(tmp, self._file)
-        except Exception:
-            pass
 
     def _rotate_if_stale(self) -> None:
         # [audit-2026-10-24] ne jamais faire d'I/O sous _lock en asyncio :
@@ -383,10 +376,8 @@ class IpIdentity:
                     self.ses_ts = time.time()
                     _need_persist = True
             if _need_persist:
-                try:
+                with contextlib.suppress(Exception):
                     self._persist()
-                except Exception:
-                    pass
 
     def session_for(self, conv_key: str | None) -> str:
         """`ses_` stable PAR CONVERSATION pour CETTE IP (parité request.ts :
@@ -436,18 +427,14 @@ class IpIdentity:
             "x-session-affinity": ses,
             "x-session-id": ses,
         }
-        try:
+        with contextlib.suppress(Exception):
             from free.impersonation import apply_spec
 
             out = apply_spec(out, ses, self.version)
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             from free.console_auth import apply_console_auth
 
             out = apply_console_auth(out)
-        except Exception:
-            pass
         return out
 
     def session_header_items(self, ses: str) -> list[tuple[str, str]]:
@@ -497,24 +484,20 @@ class IdentityVault:
             # [audit-2026-10-24 Phase3] forçage invalide = warning explicite
             # (avant : ignoré silencieusement, incohérence wire).
             if forced_client and forced_client not in KNOWN_CLIENT_NAMES:
-                try:
+                with contextlib.suppress(Exception):
                     import logging as _lg
 
                     _lg.getLogger("free.identities").warning(
                         "[identities] forced_client %r ignoré (attendu %s)", forced_client, KNOWN_CLIENT_NAMES
                     )
-                except Exception:
-                    pass
                 forced_client = ""
             if forced_version and forced_version not in KNOWN_CLIENT_VERSIONS:
-                try:
+                with contextlib.suppress(Exception):
                     import logging as _lg
 
                     _lg.getLogger("free.identities").warning(
                         "[identities] forced_version %r ignorée (attendu %s)", forced_version, KNOWN_CLIENT_VERSIONS
                     )
-                except Exception:
-                    pass
                 forced_version = ""
             self._forced_client = forced_client if forced_client in KNOWN_CLIENT_NAMES else ""
             self._forced_version = forced_version if forced_version in KNOWN_CLIENT_VERSIONS else ""
@@ -538,10 +521,8 @@ class IdentityVault:
                     ident.version = self._forced_version
                     _dirty = True
                 if _dirty:
-                    try:
+                    with contextlib.suppress(Exception):
                         ident._persist()
-                    except Exception:
-                        pass
                 self._ids[key] = ident
                 self._enforce_cap_locked(keep=key)
             return ident
@@ -557,7 +538,7 @@ class IdentityVault:
             os.remove(path)
         except OSError:
             pass
-        except Exception:
+        except Exception:  # noqa: S110
             pass
 
     def _enforce_cap_locked(self, keep: str = "") -> None:
@@ -662,7 +643,7 @@ class IdentityVault:
         """
         removed = 0
         cutoff = time.time() - max(0.0, float(max_age_days)) * 86400.0
-        try:
+        with contextlib.suppress(Exception):
             base_dir = _identities_dir()
             for name in os.listdir(base_dir):
                 if not name.endswith(".json"):
@@ -675,8 +656,6 @@ class IdentityVault:
                     removed += 1
                 except OSError:
                     continue
-        except Exception:
-            pass
         return removed
 
     def prune(self, active_ips: set[str], max_ids: int = 512) -> int:
@@ -715,10 +694,8 @@ def get_vault(base_project: str = "", forced_client: str = "", forced_version: s
             # [2026-10-25] Balayage unique au boot : les fichiers des IP
             # jamais revues ne sont jamais chargés, donc jamais évincés par
             # le plafond mémoire. Coût : un listdir + stat sur ~550 fichiers.
-            try:
+            with contextlib.suppress(Exception):
                 _VAULT.cleanup_stale_files()
-            except Exception:
-                pass
         elif base_project or forced_client or forced_version:
             _VAULT.configure(base_project, forced_client, forced_version)
         return _VAULT

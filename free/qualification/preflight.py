@@ -117,7 +117,9 @@ class PreflightService:
                     next_eligible_at=ts + self.backoff_s,
                     now=ts,
                 )
-            return PreflightReport(requested=len(candidates), failed=len(candidates), errors={type(exc).__name__: len(candidates)})
+            return PreflightReport(
+                requested=len(candidates), failed=len(candidates), errors={type(exc).__name__: len(candidates)}
+            )
 
         ok = 0
         failed = 0

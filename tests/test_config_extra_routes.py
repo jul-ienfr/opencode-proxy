@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from types import SimpleNamespace
 
 from fastapi import FastAPI
@@ -12,7 +11,7 @@ from fastapi.testclient import TestClient
 from dashboard.routers import config_extra_routes
 
 
-def _app(*, token_error=None, custom_error=None):
+def _app(*, token_error=None, custom_error=None, rebuild_key_cache=None, set_api_key_routing=None):
     yaml = {}
     saved_routes = []
     saved_keys = []
@@ -64,6 +63,8 @@ def _app(*, token_error=None, custom_error=None):
         save_api_keys=save_keys,
         save_env=lambda updates: env.append(updates),
         debug=debug.append,
+        rebuild_key_cache=rebuild_key_cache,
+        set_api_key_routing=set_api_key_routing,
     )
     return app, yaml, saved_routes, saved_keys, env, debug, merged
 
@@ -154,18 +155,15 @@ def test_web_fetch_get_and_update():
     assert yaml[("web_fetch", "via_vpn")] is True
 
 
-def test_api_keys_mask_and_update(monkeypatch):
+def test_api_keys_mask_and_update():
+    """[025 T027] Les mutations runtime passent par les callbacks injectés
+    (plus d'import opencode dans le router)."""
     rebuilt = []
-
-    class FakeOpencode:
-        API_KEY_ROUTING = ""
-
-        @staticmethod
-        def _rebuild_key_cache():
-            rebuilt.append(True)
-
-    monkeypatch.setitem(sys.modules, "opencode", FakeOpencode)
-    app, _, _, saved, env, debug, merged = _app()
+    routing = []
+    app, _, _, saved, env, debug, merged = _app(
+        rebuild_key_cache=lambda: rebuilt.append(True),
+        set_api_key_routing=routing.append,
+    )
     client = TestClient(app)
     payload = client.get("/api/config/api-keys").json()
     assert payload["api_keys"][0]["api_key_masked"] == "abcd****ijkl"
@@ -184,7 +182,7 @@ def test_api_keys_mask_and_update(monkeypatch):
     assert merged == [([{"api_key": "new"}], True)]
     assert saved == [[{"api_key": "new", "merged": True}]]
     assert env == [{"API_KEY_ROUTING": "failover"}]
-    assert FakeOpencode.API_KEY_ROUTING == "failover"
+    assert routing == ["failover"]
     assert rebuilt == [True]
     assert debug
 

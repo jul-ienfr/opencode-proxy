@@ -7,6 +7,7 @@ does not expose secrets.  The wire remains the production free gate.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from types import SimpleNamespace
 
@@ -30,10 +31,11 @@ async def probe_proxy_free_gate(
     if not proxy_url:
         return ProbeOutcome(status=0, error="proxy_url vide")
     if requester is None:
-        import opencode as oc
+        from config.settings import API_BASE_FREE
+        from free.fp import get_free_requester
 
-        requester = oc._do_free_request_curl_cffi
-        endpoint = oc.API_BASE_FREE
+        requester = get_free_requester()
+        endpoint = API_BASE_FREE
     else:
         endpoint = "https://opencode.ai/zen/v1/chat/completions"
     station = SimpleNamespace(
@@ -72,10 +74,8 @@ async def probe_proxy_free_gate(
     body = str(getattr(response, "text", "") or "")
     close = getattr(response, "aclose", None)
     if callable(close):
-        try:
+        with contextlib.suppress(Exception):
             await close()
-        except Exception:
-            pass
     return ProbeOutcome(
         status=status,
         latency_ms=(time.monotonic() - started) * 1000.0,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from typing import Any
 
@@ -19,6 +20,7 @@ def register_egress_mode_routes(
     persist_vpn_config: Callable[[dict[str, Any]], Any],
     egress_audit: Callable[[str, dict[str, Any]], Any],
     debug: Callable[[str], Any],
+    apply_station_count: Callable[[int], Any] | None = None,
 ) -> None:
     @app.get("/api/vpn/public-proxies")
     async def get_vpn_public_proxies():
@@ -195,7 +197,7 @@ def register_egress_mode_routes(
         )
         if mode == "auto_egress":
             persist_vpn_config({"socks5_fallback_enabled": True})
-        try:
+        with contextlib.suppress(Exception):
             pool = pool_getter()
             if pool is not None and hasattr(pool, "set_egress_config"):
                 pool.set_egress_config(
@@ -205,8 +207,6 @@ def register_egress_mode_routes(
                 )
             elif pool is not None:
                 pool._egress_providers = list(providers)
-        except Exception:
-            pass
         if runtime_mode in ("vpn", "socks5"):
             try:
                 try:
@@ -218,10 +218,8 @@ def register_egress_mode_routes(
                     wanted = resolved_station_count(
                         getattr(runtime_settings, "IP_ROTATION", {}) or {}
                     )
-                    if wanted > len(managers):
-                        from opencode import _apply_station_count
-
-                        await _apply_station_count(wanted)
+                    if wanted > len(managers) and apply_station_count is not None:
+                        await apply_station_count(wanted)
                         managers = managers_getter()
                         for manager in managers:
                             manager.proxy_mode = runtime_mode
@@ -233,7 +231,7 @@ def register_egress_mode_routes(
                         getattr(manager, "status", "disconnected")
                         or "disconnected"
                     ) not in ("connected", "degraded"):
-                        starts.append(
+                        starts.append(  # noqa: PERF401
                             asyncio.create_task(
                                 manager.start(),
                                 name=(

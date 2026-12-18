@@ -88,7 +88,7 @@ def route_for(
         for r in sorted_routes:
             # Only the 3 manual aliases have match == opus/sonnet/haiku (checked via small set)
             mlist = [m.lower() for m in r.get("match", []) if isinstance(m, str)]
-            if any(m in ("opus", "sonnet", "haiku") for m in mlist):
+            if any(m in ("opus", "sonnet", "haiku") for m in mlist):  # noqa: SIM102
                 if any(m in name for m in r.get("match", [])):
                     if debug_fn:
                         debug_fn(f"  [route] DISABLE_MAPPING manual alias match: '{name}' → {r.get('model')}")

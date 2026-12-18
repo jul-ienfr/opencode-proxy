@@ -7,6 +7,7 @@ templatés. `opencode.py` l'active derrière `free.station_identity`.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -139,7 +140,7 @@ def build_headers(
     )
     headers["x-opencode-client"] = "cli"
     headers["x-opencode-project"] = runtime.identity.project
-    try:
+    with contextlib.suppress(Exception):
         from free.impersonation import apply_spec
 
         # [T322] Utiliser la version du PROFIL (corps/UA/TLS cohérents), pas
@@ -147,14 +148,10 @@ def build_headers(
         # un UA 2.4.1 sur un corps 2.3.0 (ou l'inverse), ce qui suffit à
         # déclencher un `FreeUsageLimitError` de format.
         headers = apply_spec(headers, session, runtime.version)
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         from free.console_auth import apply_console_auth
 
         headers = apply_console_auth(headers)
-    except Exception:
-        pass
     return headers
 
 

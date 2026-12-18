@@ -56,7 +56,9 @@ def count_tokens(
     if fn is not None:
         return int(fn(body, estimate_fn=estimate_fn))
     if estimate_fn is None:
-        from protocol.tokens import estimate_input_tokens as estimate_fn
+        from protocol.tokens import estimate_input_tokens
+
+        estimate_fn = estimate_input_tokens
     return int(estimate_fn(body))
 
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from typing import Any
 
 from ..domain import BindResult
 from .compose_binder import ComposeHostnameBinder
@@ -32,7 +33,7 @@ class HybridBinder:
     def __init__(
         self,
         *,
-        control: object,
+        control: Any,
         compose: ComposeHostnameBinder,
         clock: Callable[[], float] = time.monotonic,
         cache_s: float = 300.0,

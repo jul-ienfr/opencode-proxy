@@ -48,14 +48,14 @@ def rates_db(tmp_path):
     rows = []
     # N lignes récentes (dans la minute) — station 1 sauf une (station 2).
     for i in range(3):
-        rows.append((f"m{i}", _ts(now - timedelta(seconds=30)), "glm", None, 10, 5, 5, 0, 1, "a", None, 1))
+        rows.append((f"m{i}", _ts(now - timedelta(seconds=30)), "glm", None, 10, 5, 5, 0, 1, "a", None, 1))  # noqa: PERF401
     rows.append(("m3", _ts(now - timedelta(seconds=20)), "glm", None, 10, 5, 5, 0, 1, "a", None, 2))
     # M lignes dans l'heure mais hors minute.
     for i in range(5):
-        rows.append((f"h{i}", _ts(now - timedelta(minutes=30)), "glm", None, 10, 5, 5, 0, 1, "a", None, 1))
+        rows.append((f"h{i}", _ts(now - timedelta(minutes=30)), "glm", None, 10, 5, 5, 0, 1, "a", None, 1))  # noqa: PERF401
     # Vieilles lignes hors fenêtre (dans la période 7j, hors 1h).
     for i in range(2):
-        rows.append((f"o{i}", _ts(now - timedelta(days=1)), "glm", None, 10, 5, 5, 0, 1, "a", None, 1))
+        rows.append((f"o{i}", _ts(now - timedelta(days=1)), "glm", None, 10, 5, 5, 0, 1, "a", None, 1))  # noqa: PERF401
     conn.executemany(
         "INSERT INTO requests(id, timestamp, model, original_model, duration_ms,"
         " tokens_input, tokens_output, tokens_cache, success, account_alias, tools_used, station)"

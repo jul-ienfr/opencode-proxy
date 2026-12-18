@@ -7,7 +7,7 @@ import urllib.request
 
 KEY = [
     l.split("=", 1)[1].strip()
-    for l in open("credentials.env", encoding="utf-8-sig").read().splitlines()
+    for l in open("credentials.env", encoding="utf-8-sig").read().splitlines()  # noqa: SIM115
     if l.startswith("VPN_CONTROL_API_KEY=")
 ][0]
 
@@ -34,14 +34,15 @@ def sh(c, cmd, t=25):
 def good(c):
     ip = sh(
         c,
-        'wget -q -T 8 -O - http://104.16.132.229/cdn-cgi/trace --header="Host: cloudflare.com" 2>/dev/null | grep -m1 "^ip="',
+        'wget -q -T 8 -O - http://104.16.132.229/cdn-cgi/trace --header="Host: cloudflare.com" 2>/dev/null | grep -m1 '
+        '"^ip="',
     )
     dns = sh(c, 'nslookup opencode.ai 2>/dev/null | grep -c "Address: 1"')
     oc = sh(c, "wget -q -T 10 -O /dev/null --no-check-certificate https://opencode.ai/ && echo OK", t=30)
     return bool(ip), (dns in ("1", "2")), ("OK" in oc), ip
 
 
-d = json.load(open("logs/gluetun_nordvpn.json", encoding="utf-8"))["servers"]
+d = json.load(open("logs/gluetun_nordvpn.json", encoding="utf-8"))["servers"]  # noqa: SIM115
 cands = []
 seen = set()
 for s in d:
@@ -82,5 +83,5 @@ for st, c, port in targets:
             used.add(host)
             found[st] = (host, real)
             break
-open("logs/found-hosts.json", "w").write(json.dumps(found))
+open("logs/found-hosts.json", "w").write(json.dumps(found))  # noqa: SIM115
 print("FOUND", json.dumps(found), flush=True)

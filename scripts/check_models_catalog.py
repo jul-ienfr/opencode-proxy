@@ -24,6 +24,7 @@ Usage :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 from datetime import UTC, datetime
@@ -58,10 +59,8 @@ def _cfg_flag_enabled(default: bool = False) -> bool:
 
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
-        try:
+        with contextlib.suppress(Exception):
             stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
-        except Exception:
-            pass
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--force", action="store_true", help="outrepasser models_catalog.enabled (manuel)")

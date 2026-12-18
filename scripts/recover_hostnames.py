@@ -13,7 +13,7 @@ host_to_country: dict[str, str] = {}
 for p in logs.glob("fresh_chain_state_*.json"):
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
+    except Exception:  # noqa: S112
         continue
     for r in data.get("results") or []:
         if not isinstance(r, dict):
@@ -45,7 +45,7 @@ for p in logs.glob("fresh_chain_*.log"):
                 ip_to_host[ip] = last_host
                 if last_country:
                     host_to_country[last_host] = last_country
-    except Exception:
+    except Exception:  # noqa: S112
         continue
 
 print("ip->host mappings:", len(ip_to_host))

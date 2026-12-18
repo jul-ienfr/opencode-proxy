@@ -7,6 +7,7 @@ authoritative in :mod:`free.quota_ledger`.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from typing import Any
 
@@ -60,10 +61,8 @@ def apply_quota_config(
         except (TypeError, ValueError):
             quota = 0
         if quota:
-            try:
+            with contextlib.suppress(Exception):
                 profile.default_quota = quota
-            except Exception:
-                pass
         current = getattr(
             vpn,
             "_quota_per_ip",
@@ -77,15 +76,13 @@ def apply_quota_config(
                 state["last_quota_per_ip"] = current
     by_model = cfg.get("quota_per_ip_by_model")
     if isinstance(by_model, dict):
-        try:
+        with contextlib.suppress(Exception):
             from free.ip_quota import QuotaProfile
 
             refreshed = QuotaProfile.from_config(
                 {"quota_per_ip_by_model": by_model}
             )
             profile.by_model = refreshed.by_model
-        except Exception:
-            pass
 
 
 __all__ = ["apply_quota_config", "ledger_ip"]

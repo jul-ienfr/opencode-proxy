@@ -7,6 +7,7 @@ copy is idempotent and never overwrites a newer target row.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import time
 from pathlib import Path
@@ -111,8 +112,6 @@ def migrate_ip_registry(
         conn.commit()
         return {"servers": servers, "ips": ips, "spares": spares}
     finally:
-        try:
+        with contextlib.suppress(Exception):
             conn.execute("DETACH DATABASE legacy")
-        except Exception:
-            pass
         conn.close()

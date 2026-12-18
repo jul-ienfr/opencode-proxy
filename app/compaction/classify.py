@@ -17,6 +17,8 @@ Ne lève jamais : tout input inattendu → False.
 
 from __future__ import annotations
 
+import contextlib
+
 
 def has_free_leg(
     model_id: str,
@@ -30,20 +32,16 @@ def has_free_leg(
         return False
     try:
         if callable(is_free_route_fn):
-            try:
+            with contextlib.suppress(Exception):
                 if bool(is_free_route_fn(model_id)):
                     return True
-            except Exception:
-                pass
         fmap = free_model_map if isinstance(free_model_map, dict) else {}
         if fmap.get(model_id):
             return True
         if free_models is not None:
-            try:
+            with contextlib.suppress(Exception):
                 if model_id in free_models:
                     return True
-            except Exception:
-                pass
         return False
     except Exception:
         return False

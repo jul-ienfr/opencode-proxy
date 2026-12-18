@@ -20,7 +20,7 @@ import opencode as oc
 async def _consume(gen):
     out = []
     async for chunk in gen:
-        out.append(chunk)
+        out.append(chunk)  # noqa: PERF401
     return out
 
 

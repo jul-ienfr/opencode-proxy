@@ -49,7 +49,7 @@ def test_no_hardcoded_albania_hosts_or_ip_range():
     for path in FILES:
         for value in _string_literals(path):
             if FORBIDDEN.search(value):
-                offenders.append((path.name, value))
+                offenders.append((path.name, value))  # noqa: PERF401
     assert offenders == [], f"hardcoded geo values: {offenders}"
 
 

@@ -20,7 +20,7 @@ import os
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 logger = logging.getLogger("config.store")
 
@@ -93,10 +93,8 @@ def transaction(path: str):
                 exc,
             )
             if lock is not None:
-                try:
+                with suppress(Exception):
                     lock.release()
-                except Exception:
-                    pass
             raise ConfigLockError(
                 f"verrou {os.path.basename(path)} indisponible: {exc}"
             ) from exc
@@ -110,10 +108,8 @@ def transaction(path: str):
         finally:
             held.discard(path)
             if lock is not None:
-                try:
+                with suppress(Exception):
                     lock.release()
-                except Exception:
-                    pass
 
 
 def atomic_write(path: str, text: str, *, reason: str) -> bool:
@@ -139,10 +135,8 @@ def atomic_write(path: str, text: str, *, reason: str) -> bool:
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
                 f.write(text)
                 f.flush()
-                try:
+                with suppress(OSError):
                     os.fsync(f.fileno())
-                except OSError:
-                    pass
             last: OSError | None = None
             for attempt in range(_REPLACE_ATTEMPTS):
                 try:

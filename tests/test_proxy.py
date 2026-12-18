@@ -1269,7 +1269,8 @@ class TestWebSearchWebFetch:
 
         monkeypatch.setattr(m, "_execute_ddg_search", fake_hang)
         monkeypatch.setattr(m, "_is_web_tool_native", lambda x: False)
-        # handler has retry and timeout handling; we test that _execute_ddg_search itself is bounded via wait_for in handler
+        # handler has retry and timeout handling; we test that _execute_ddg_search itself is bounded via wait_for in
+        # handler
         # Instead test directly wait_for
         try:
             await asyncio.wait_for(m._execute_ddg_search("q", 5, timeout=1), timeout=3)

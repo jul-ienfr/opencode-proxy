@@ -11,10 +11,25 @@ extend-exclude = [".kilo/", ".venv/", "logs/", "__pycache__/", ".git/", "Lib/", 
 [tool.ruff.lint]
 # [P6] ignore dédoublonné ; E722/B904 RETIRÉS des ignores et corrigés dans
 # le code (bare except → except Exception ; raise ... from e).
-select = ["E", "F", "I", "UP", "B", "C4"]
-ignore = ["E501", "B007", "B905", "B011", "C401", "E741", "B023", "UP031"]
+select = ["E", "F", "I", "UP", "B", "C4", "S", "PERF", "SIM"]
+ignore = ["B007", "B905", "B011", "C401", "E741", "UP031"]
 
 [tool.ruff.lint.per-file-ignores]
+# Tests : `assert` est le contrat pytest ; faux secrets, binds 0.0.0.0,
+# subprocess et SQL de fixtures ne sont pas des surfaces de production.
+"tests/**" = ["S101", "S104", "S105", "S106", "S108", "S110", "S112", "S603", "S604", "S607", "S608"]
+# Scripts opérateur : subprocess/urlopen/XML pilotés par l'opérateur, hors
+# surface réseau du service.
+"scripts/**" = ["S310", "S311", "S603", "S604", "S606", "S607", "S608", "S314"]
+# Scripts de smoke/test manuels : les asserts sont le contrat de vérification.
+"scripts/smoke_*.py" = ["S101"]
+"scripts/test_session_id.py" = ["S101"]
+# sqlite3.Row : `in row` teste les valeurs, pas les colonnes, et row.get()
+# n'existe pas ; `in row.keys()` est le seul test d'appartenance valide.
+"dashboard/routers/history_routes.py" = ["SIM118"]
+"free/egress_store.py" = ["SIM118"]
+"free/ip_registry/sqlite_registry.py" = ["SIM118"]
+"rotation/infrastructure/db/migrate_legacy.py" = ["SIM118"]
 # Fixtures pytest ré-exportées d'un autre module de test puis utilisées comme
 # paramètres (pattern test_free_vpn_required.py) : le shadowing est volontaire.
 "tests/test_no_valid_keys_guard.py" = ["F811"]
@@ -40,7 +55,10 @@ warn_return_any = false
 warn_unused_configs = true
 ignore_missing_imports = true
 disallow_untyped_defs = false
-check_untyped_defs = false
+# [025 T030] Paliers mypy : tous les checks bloquants (gate code production +
+# free/, vpn/, app/protocol/) sont vérifiés sous check_untyped_defs=true.
+# Le pas progressif `mypy .` reste non bloquant (dette tests/scripts).
+check_untyped_defs = true
 no_implicit_optional = false
 strict = false
 # _research/ = sondes et protocoles jetables (probe_*/diagnose_*) : jamais

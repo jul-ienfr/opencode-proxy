@@ -33,9 +33,9 @@ Tests:
                             applied, deferred, or "no update available" — the
                             same guard path rollback goes through on failure
 """
-
 import argparse
 import asyncio
+import contextlib
 import os
 import subprocess
 import sys
@@ -119,17 +119,16 @@ async def test_smoke_stream(base: str) -> None:
         "messages": [{"role": "user", "content": "Count to 3"}],
     }
     chunks = 0
-    async with httpx.AsyncClient(base_url=base, timeout=180) as client:
-        async with client.stream(
-            "POST",
-            "/v1/messages",
-            json=payload,
-            headers={"x-api-key": FAKE_KEY, "anthropic-version": "2023-06-01"},
-        ) as r:
-            check("stream → HTTP 200", r.status_code == 200, f"HTTP {r.status_code}")
-            async for line in r.aiter_lines():
-                if line.startswith("data:") and line.strip() != "data: [DONE]":
-                    chunks += 1
+    async with httpx.AsyncClient(base_url=base, timeout=180) as client, client.stream(
+        "POST",
+        "/v1/messages",
+        json=payload,
+        headers={"x-api-key": FAKE_KEY, "anthropic-version": "2023-06-01"},
+    ) as r:
+        check("stream → HTTP 200", r.status_code == 200, f"HTTP {r.status_code}")
+        async for line in r.aiter_lines():
+            if line.startswith("data:") and line.strip() != "data: [DONE]":
+                chunks += 1
     check("stream → SSE chunks", chunks > 0, f"{chunks} chunks")
 
 
@@ -238,12 +237,10 @@ async def test_graceful_failure(base: str) -> None:
         # wait for reconnection (up to 120 s)
         st = {}
         for _ in range(60):
-            try:
+            with contextlib.suppress(Exception):
                 st = await vpn_status(client)
                 if st.get("vpn_status") == "connected":
                     break
-            except Exception:
-                pass
             await asyncio.sleep(2)
     check("reconnected", st.get("vpn_status") == "connected", st.get("vpn_status", ""))
 

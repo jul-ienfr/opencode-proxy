@@ -20,7 +20,7 @@ PROXY = 8887 + STATION
 
 
 def key() -> str:
-    for line in open("credentials.env", encoding="utf-8-sig"):
+    for line in open("credentials.env", encoding="utf-8-sig"):  # noqa: SIM115
         if line.startswith("VPN_CONTROL_API_KEY="):
             return line.split("=", 1)[1].strip()
     raise SystemExit("clé absente")

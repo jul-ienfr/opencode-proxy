@@ -7,6 +7,7 @@ tombe à zéro ; le reste est renormalisé à 100. Module pur, testable sans poo
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 from free.auto_egress import normalize_weights
@@ -26,16 +27,12 @@ def parse_config(raw: Any) -> dict:
     out = dict(DEFAULTS)
 
     def _float(key: str, low: float, high: float) -> None:
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             out[key] = max(low, min(high, float(data.get(key, out[key]))))
-        except (TypeError, ValueError):
-            pass
 
     def _int(key: str, low: int, high: int) -> None:
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             out[key] = max(low, min(high, int(data.get(key, out[key]))))
-        except (TypeError, ValueError):
-            pass
 
     out["enabled"] = bool(data.get("enabled", out["enabled"]))
     _float("window_s", 30.0, 3600.0)

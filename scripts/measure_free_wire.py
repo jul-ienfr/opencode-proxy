@@ -113,7 +113,7 @@ def _responses_text(obj: dict) -> str:
             continue
         for part in item.get("content") or []:
             if isinstance(part, dict) and part.get("type") in ("output_text", "text"):
-                parts.append(str(part.get("text") or ""))
+                parts.append(str(part.get("text") or ""))  # noqa: PERF401
     return "".join(parts)
 
 

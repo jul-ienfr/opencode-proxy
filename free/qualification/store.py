@@ -10,6 +10,7 @@ second source of truth.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
@@ -130,11 +131,8 @@ class QualificationStore(EpochStoreMixin):
         self._conn.commit()
 
     def close(self) -> None:
-        with self._lock:
-            try:
-                self._conn.close()
-            except Exception:
-                pass
+        with self._lock, contextlib.suppress(Exception):
+            self._conn.close()
 
     # ── ingestion ─────────────────────────────────────────────────────────
 
@@ -411,7 +409,7 @@ class QualificationStore(EpochStoreMixin):
                     UPDATE qualification_candidates
                     SET status='skipped', skipped_reason=?, updated_at=?
                     WHERE hostname IN ({placeholders})
-                    """,
+                    """,  # noqa: S608
                     (str(reason), ts, *chunk),
                 )
         return len(missing)
@@ -633,7 +631,7 @@ class QualificationStore(EpochStoreMixin):
             values.append(int(station))
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT * FROM incidents WHERE {' AND '.join(clauses)} ORDER BY id",
+                f"SELECT * FROM incidents WHERE {' AND '.join(clauses)} ORDER BY id",  # noqa: S608
                 tuple(values),
             ).fetchall()
         return [
@@ -780,12 +778,18 @@ class QualificationStore(EpochStoreMixin):
                 ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(station) DO UPDATE SET
                     state=excluded.state,
-                    current_option_key=COALESCE(NULLIF(excluded.current_option_key,''), station_runtime.current_option_key),
-                    current_egress_ip=COALESCE(NULLIF(excluded.current_egress_ip,''), station_runtime.current_egress_ip),
-                    current_transport=COALESCE(NULLIF(excluded.current_transport,''), station_runtime.current_transport),
-                    standby_option_key=COALESCE(NULLIF(excluded.standby_option_key,''), station_runtime.standby_option_key),
-                    standby_egress_ip=COALESCE(NULLIF(excluded.standby_egress_ip,''), station_runtime.standby_egress_ip),
-                    standby_transport=COALESCE(NULLIF(excluded.standby_transport,''), station_runtime.standby_transport),
+                    current_option_key=COALESCE(NULLIF(excluded.current_option_key,''),
+                    station_runtime.current_option_key),
+                    current_egress_ip=COALESCE(NULLIF(excluded.current_egress_ip,''),
+                    station_runtime.current_egress_ip),
+                    current_transport=COALESCE(NULLIF(excluded.current_transport,''),
+                    station_runtime.current_transport),
+                    standby_option_key=COALESCE(NULLIF(excluded.standby_option_key,''),
+                    station_runtime.standby_option_key),
+                    standby_egress_ip=COALESCE(NULLIF(excluded.standby_egress_ip,''),
+                    station_runtime.standby_egress_ip),
+                    standby_transport=COALESCE(NULLIF(excluded.standby_transport,''),
+                    station_runtime.standby_transport),
                     lease_until=excluded.lease_until,
                     last_cutover_at=COALESCE(excluded.last_cutover_at, station_runtime.last_cutover_at),
                     cutover_ms=COALESCE(excluded.cutover_ms, station_runtime.cutover_ms),
@@ -1219,7 +1223,8 @@ class QualificationStore(EpochStoreMixin):
             ).fetchone()[0]
             infra = int(
                 self._conn.execute(
-                    "SELECT COUNT(*) FROM qualification_attempts WHERE status IN ('no_egress','bind_error','timeout','duplicate')"
+                    "SELECT COUNT(*) FROM qualification_attempts WHERE status IN "
+                    "('no_egress','bind_error','timeout','duplicate')"
                 ).fetchone()[0]
             )
         return {
@@ -1292,7 +1297,7 @@ class QualificationStore(EpochStoreMixin):
         with self._lock, self._conn:
             for table, column in targets:
                 cur = self._conn.execute(
-                    f"DELETE FROM {table} WHERE {column} < ?",
+                    f"DELETE FROM {table} WHERE {column} < ?",  # noqa: S608
                     (cutoff,),
                 )
                 deleted += int(cur.rowcount or 0)

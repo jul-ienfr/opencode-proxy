@@ -19,6 +19,7 @@ refresh_status/_startup_connect en prod — et on verifie :
 """
 
 import asyncio
+import contextlib
 
 import shared_state
 
@@ -63,10 +64,8 @@ async def _run_fanout_sequence(managers, stagger_s):
 
     async def _start_one(_m):
         async with _boot_sem:
-            try:
+            with contextlib.suppress(Exception):
                 await _m.start()
-            except Exception:
-                pass
             await asyncio.sleep(oc._boot_stagger_s())
 
     async def _boot_fanout():

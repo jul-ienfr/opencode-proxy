@@ -24,6 +24,7 @@ import subprocess
 import time
 
 import pytest
+from _control_overlays import seed_control_overlays
 from test_vpn_freshness import FakeVPNManager, _cfg
 
 import vpn_manager as vm
@@ -987,6 +988,8 @@ def _stack_mgr(tmp_path, monkeypatch, key=True, **cfg_over):
     read-modify-write and the compose argv both stay in tmp (the real .env
     holds secrets). ``key=True`` pre-creates tmp_path/wireguard.env so the
     "auto" resolution (and the wireguard flip guard) see a key."""
+    # [P1.D/025, INV-6] Overlay obligatoire : fournir les 6 overlays nominaux.
+    seed_control_overlays(tmp_path)
     monkeypatch.setenv("VPN_DOCKER_COMPOSE_FILE", str(tmp_path / "docker-compose.yml"))
     if key:
         (tmp_path / "wireguard.env").write_text("WIREGUARD_PRIVATE_KEY=abc\n")
@@ -1026,10 +1029,15 @@ class TestStackSelector:
         assert "VPN_TYPE_STATION2=wireguard" in env
         # Exactly ONE compose call for BOTH stations, no pull.
         assert mgr.calls["docker_run"] == 1
+        _ov = tmp_path / "deploy" / "compose"
         assert mgr.run_args[-1] == [
             "compose",
             "-f",
             str(tmp_path / "docker-compose.yml"),
+            "-f",
+            str(_ov / "compose-control-plane-1.yml"),
+            "-f",
+            str(_ov / "compose-control-plane-2.yml"),
             "up",
             "-d",
             "--force-recreate",

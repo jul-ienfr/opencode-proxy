@@ -41,8 +41,11 @@ jobs:
         run: ruff format --check .
         continue-on-error: true
       # [P6] mypy bloquant sur TOUT le code de production (26/08 : rachat
-      # terminé — 0 erreur sur les 15 cibles). Le pas progressif ne couvre
+      # terminé - 0 erreur sur les 15 cibles). Le pas progressif ne couvre
       # plus que tests/ pour visibilité.
+      # [025 T030] Liste étendue aux packages extraits (free/, vpn/,
+      # app/protocol/) et check_untyped_defs=true (pyproject.toml) : tous les
+      # corps non typés de ces cibles sont vérifiés, sans override.
       - name: Mypy (gate code production)
         run: >-
           mypy traffic_capture.py docker_events.py trust.py shared_rotation.py
@@ -51,6 +54,7 @@ jobs:
           free_ip_pool.py station_supervisor.py app/db/__init__.py
           gui/window.py gui/tray.py gui/__init__.py gui/icon.py gui/_webview_main.py
           scripts/make_credentials_env.py scripts/bench_perf.py scripts/bench.py
+          free vpn app/protocol
           --ignore-missing-imports --follow-imports=silent
       - name: Mypy (progressif, non bloquant)
         run: mypy . --ignore-missing-imports

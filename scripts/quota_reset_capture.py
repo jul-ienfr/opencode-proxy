@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -81,11 +82,9 @@ def _ensure_dirs() -> None:
 
 def _append_attempt(line: str) -> None:
     _ensure_dirs()
-    try:
+    with contextlib.suppress(Exception):  # noqa: SIM117
         with open(ATTEMPTS, "a", encoding="utf-8") as f:
             f.write(line + "\n")
-    except Exception:
-        pass
 
 
 def _rotate_attempts(max_bytes: int = 2_000_000, keep: int = 10) -> None:
@@ -105,18 +104,14 @@ def _rotate_attempts(max_bytes: int = 2_000_000, keep: int = 10) -> None:
     except Exception:
         return
     # ne garde que les N archives les plus recentes
-    try:
+    with contextlib.suppress(Exception):
         archives = sorted(
             (n for n in os.listdir(OUT_DIR) if n.startswith(os.path.basename(ATTEMPTS) + ".")),
             reverse=True,
         )
         for old in archives[keep:]:
-            try:
+            with contextlib.suppress(Exception):
                 os.remove(os.path.join(OUT_DIR, old))
-            except Exception:
-                pass
-    except Exception:
-        pass
 
 
 def _save_full(record: dict, kind: str, directory: str | None = None) -> str:
@@ -145,7 +140,7 @@ def _acquire_lock() -> bool:
     _ensure_dirs()
     try:
         if os.path.exists(LOCK):
-            pid = (open(LOCK, encoding="ascii", errors="replace").read() or "").strip()
+            pid = (open(LOCK, encoding="ascii", errors="replace").read() or "").strip()  # noqa: SIM115
             if pid.isdigit():
                 import subprocess
 
@@ -167,10 +162,8 @@ def _acquire_lock() -> bool:
 
 
 def _release_lock() -> None:
-    try:
+    with contextlib.suppress(Exception):
         os.remove(LOCK)
-    except Exception:
-        pass
 
 
 async def pick_targets(oc) -> list[tuple[int, str]]:
@@ -263,10 +256,8 @@ async def probe(oc, station: int, ip: str, model: str) -> dict:
                     if sum(len(c) for c in chunks) > 4000:
                         break
             finally:
-                try:
+                with contextlib.suppress(Exception):
                     await resp.aclose()
-                except Exception:
-                    pass
             rec["response"] = {
                 "status": resp.status_code,
                 "headers": list(dict(resp.headers).items()),
@@ -281,10 +272,8 @@ async def probe(oc, station: int, ip: str, model: str) -> dict:
             }
         finally:
             if pool is not None and slot is not None:
-                try:
+                with contextlib.suppress(Exception):
                     await pool.checkin(slot)
-                except Exception:
-                    pass
         return rec
 
 
@@ -456,11 +445,9 @@ async def watch(max_seconds: float, dry_run: bool, full: bool, until_reset: bool
             elif st == 429:
                 refusals += 1
                 if full and not dry_run:
-                    try:
+                    with contextlib.suppress(Exception):  # noqa: SIM117
                         with open(EVIDENCE, "a", encoding="utf-8") as f:
                             f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
-                    except Exception:
-                        pass
                 ra = next(
                     (v for k, v in resp.get("headers") or [] if str(k).lower() == "retry-after"),
                     None,

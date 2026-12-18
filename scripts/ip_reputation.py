@@ -68,7 +68,7 @@ def local_evidence(ip: str, *, root: Path = ROOT) -> dict[str, Any]:
                 "FROM egress_options WHERE host=? OR egress_ip=?",
                 (ip, ip),
             ):
-                catalog.append(dict(row))
+                catalog.append(dict(row))  # noqa: PERF401
             conn.close()
         except sqlite3.Error:
             pass

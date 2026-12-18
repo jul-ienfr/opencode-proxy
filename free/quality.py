@@ -13,6 +13,7 @@ tokens de sortie, tok/s, quarantaine slow lane).
 
 from __future__ import annotations
 
+import contextlib
 import math
 import sqlite3
 import time
@@ -218,8 +219,10 @@ class IpQuality:
             self.server_host = str(server_host)
         duration = max(1.0, float(duration_ms or 1.0))
         alpha = 0.3
-        self.total_ewma_ms = duration if self.total_ewma_ms is None else alpha * duration + (1.0 - alpha) * self.total_ewma_ms
-        self.last_stop_reason = (str(stop_reason)[:64] if stop_reason else None)
+        self.total_ewma_ms = (
+            duration if self.total_ewma_ms is None else alpha * duration + (1.0 - alpha) * self.total_ewma_ms
+        )
+        self.last_stop_reason = str(stop_reason)[:64] if stop_reason else None
         try:
             out = int(output_tokens or 0)
         except (TypeError, ValueError):
@@ -227,12 +230,10 @@ class IpQuality:
         # [audit 2026-10-30] A truncated/failed stream was already counted as
         # a success at first byte. Correct the counters at completion.
         if not success:
-            try:
+            with contextlib.suppress(Exception):
                 if self.success > 0:
                     self.success -= 1
                 self.errors += 1
-            except Exception:
-                pass
         if out > 0:
             tps = out / (duration / 1000.0)
             if tps > 0.0:
@@ -453,7 +454,7 @@ class QualityRegistry:
                 sid = int(row["sid"])
                 ip = str(row["ip"] or "").strip()
                 host = str(row["server_host"] or "").strip()
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
             if sid <= 0 or not ip or not host:
                 continue

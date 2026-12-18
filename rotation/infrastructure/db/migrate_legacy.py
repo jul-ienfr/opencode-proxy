@@ -150,7 +150,11 @@ def migrate_legacy(
                         float(row["updated_at"] or ts) if "updated_at" in row.keys() else ts,
                         float(row["last_tested_at"] or ts) if "last_tested_at" in row.keys() else ts,
                         float(row["last_ok_at"] or 0) if "last_ok_at" in row.keys() else 0.0,
-                        float(row["last_tested_at"] or 0) if "last_status" in row.keys() and int(row["last_status"] or 0) == 429 else 0.0,
+                        (
+                            float(row["last_tested_at"] or 0)
+                            if "last_status" in row.keys() and int(row["last_status"] or 0) == 429
+                            else 0.0
+                        ),
                         float(row["reset_at"] or 0) if "reset_at" in row.keys() else 0.0,
                         int(row["successes"] or 0) if "successes" in row.keys() else 0,
                         int(row["failures"] or 0) if "failures" in row.keys() else 0,

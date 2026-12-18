@@ -129,7 +129,9 @@ def _lean_tool_message(msg, max_chars: int) -> tuple[dict, int]:
             t, cut = _lean_text(content, max_chars)
             nm["content"] = t
         elif isinstance(content, list):
-            _whole = msg.get("role") in ("tool", "function") or str(msg.get("type", "")).lower() == "function_call_output"
+            _whole = (
+                msg.get("role") in ("tool", "function") or str(msg.get("type", "")).lower() == "function_call_output"
+            )
             if _whole:
                 nm["content"], cut = _lean_blocks(content, max_chars)
             else:

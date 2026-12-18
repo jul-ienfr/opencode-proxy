@@ -128,7 +128,7 @@ async def test_stream(base: str, model: str) -> None:
                         chunks += 1
                         try:
                             evt = json.loads(data_str)
-                        except Exception:
+                        except Exception:  # noqa: S112
                             continue
                         t = evt.get("type", "")
                         if t == "content_block_delta":

@@ -43,7 +43,7 @@ def _check_golden_dir(check: dict) -> list[str]:
         case = json.loads(f.read_text(encoding="utf-8"))
         for field in check.get("required_fields", []):
             if field not in case:
-                errors.append(f"{f.name}: champ '{field}' manquant")
+                errors.append(f"{f.name}: champ '{field}' manquant")  # noqa: PERF401
     return errors
 
 

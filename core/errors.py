@@ -14,6 +14,7 @@ AUCUN import du projet (``fastapi.responses`` seul) :
 
 from __future__ import annotations
 
+import contextlib
 import email.utils
 import re
 
@@ -245,10 +246,8 @@ def free_refusal_response(
     _fb_body = getattr(exc, "body", "") or ""
     if status == 429 and is_free_quota_failure(status, _fb_body):
         if on_429 is not None:
-            try:
+            with contextlib.suppress(Exception):
                 on_429(reason)
-            except Exception:
-                pass
         if _ra_out:
             _msg = f"Free quota exhausted on all VPN stations. Retry after {_ra_out}s."
         else:
@@ -410,14 +409,12 @@ def _strip_gateway_label(body: object) -> str:
     """
     if not isinstance(body, str) or not body:
         return ""
-    try:
+    with contextlib.suppress(Exception):
         import re as _re
 
         m = _re.match(r"\s*\[([A-Za-z0-9_.-]+)\]\s*(.*)", body, re.DOTALL)
         if m:
             return f"{m.group(1)} {m.group(2)}"
-    except Exception:
-        pass
     return body if isinstance(body, str) else ""
 
 
@@ -590,11 +587,9 @@ def classify_status_class(status: object, body: object = "") -> str:
     hay = body if isinstance(body, str) else ""
     if not hay and isinstance(body, (bytes, bytearray)):
         hay = bytes(body).decode("utf-8", "replace")
-    try:
+    with contextlib.suppress(Exception):
         if re.search(r"content[-_\s]?policy|content_filter|safety", hay, re.IGNORECASE):
             return "content_policy"
-    except Exception:
-        pass
     if statut == 401:
         return "authentication"
     if statut == 403:

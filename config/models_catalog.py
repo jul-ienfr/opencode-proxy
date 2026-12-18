@@ -166,8 +166,8 @@ def endpoint_leg(endpoint: str) -> str | None:
 def fetch_catalog(url: str = CATALOG_URL, timeout: float = CATALOG_TIMEOUT) -> dict:
     """Télécharge le catalogue (lecture seule). Lève en cas d'échec réseau :
     un diagnostic doit échouer bruyamment plutôt que rendre un verdict muet."""
-    req = Request(url, headers={"User-Agent": "opencode-proxy-plan/1.0"})
-    with urlopen(req, timeout=timeout) as resp:
+    req = Request(url, headers={"User-Agent": "opencode-proxy-plan/1.0"})  # noqa: S310
+    with urlopen(req, timeout=timeout) as resp:  # noqa: S310
         payload = json.loads(resp.read().decode("utf-8"))
     if not isinstance(payload, dict):
         raise ValueError(f"catalogue inattendu ({type(payload).__name__})")
@@ -527,7 +527,7 @@ def format_report(report: dict) -> str:
         out.append("")
         out.append("%s (%d) —" % (verdict.upper(), len(rows)))
         for row in rows:
-            out.append(
+            out.append(  # noqa: PERF401
                 "  %-34s jambe=%s  payé=%s(%s) anonyme=%s(%s)"
                 % (
                     row["id"],
@@ -543,7 +543,7 @@ def format_report(report: dict) -> str:
         out.append("")
         out.append("ABSENTS DE CONFIG (%d) — le repli implicite les routerait côté payant :" % len(missing))
         for row in missing:
-            out.append(
+            out.append(  # noqa: PERF401
                 "  %-34s catalogue=%s  repli=%s" % (row["id"], row["jambe_catalogue"], row["repli_jambe"] or "interne")
             )
     return "\n".join(out)

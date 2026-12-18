@@ -11,6 +11,7 @@ recreates the target station and waits for the egress to answer.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import subprocess
@@ -19,7 +20,11 @@ import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from vpn.compose_layout import control_plane_overlay
+from vpn.compose_layout import (
+    MissingControlPlaneOverlay,
+    control_plane_overlay,
+    required_control_plane_overlay,
+)
 
 from ..domain import BindResult
 
@@ -315,6 +320,12 @@ class ComposeHostnameBinder:
         country = str(country or "").strip() or None
         if not hostname:
             return BindResult(False, hostname, error="empty-hostname")
+        # [P1.D/025, INV-6] Sans overlay control-plane, la station démarrerait
+        # sur l'image upstream sans /v1/* : échec explicite avant tout compose.
+        try:
+            overlay = required_control_plane_overlay(self._root, int(station))
+        except MissingControlPlaneOverlay as exc:
+            return BindResult(False, hostname, error=f"missing-overlay:{exc}")
         try:
             override_path = self.override_path_for(station)
             override_path.parent.mkdir(parents=True, exist_ok=True)
@@ -342,9 +353,7 @@ class ComposeHostnameBinder:
             "-f",
             str(override_path),
         ]
-        overlay = control_plane_overlay(self._root, int(station))
-        if overlay is not None:
-            command += ["-f", str(overlay)]
+        command += ["-f", str(overlay)]
         for extra_file in self._extra_compose_files:
             extra_path = self._root / extra_file
             if extra_path != overlay and extra_path.is_file():
@@ -352,12 +361,10 @@ class ComposeHostnameBinder:
         # [6/6] Marqueur d'op propre pour le détecteur externe du manager
         # (process séparé) : sans lui, chaque recreate légitime de la
         # chaîne était dénoncé « HORS proxy ».
-        try:
+        with contextlib.suppress(Exception):
             _marker = self._root / "logs" / f"own_docker_ops_{int(station)}.marker"
             _marker.parent.mkdir(parents=True, exist_ok=True)
             _marker.write_text("", encoding="utf-8")
-        except Exception:
-            pass
         command += [
             "up",
             "-d",
@@ -426,7 +433,7 @@ class ComposeHostnameBinder:
         }
         if self._project_name:
             env["COMPOSE_PROJECT_NAME"] = self._project_name
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603
             command,
             cwd=cwd,
             env=env,

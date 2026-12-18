@@ -172,7 +172,7 @@ def run_hidden(
     if "input" in options:
         options.pop("stdin", None)
     _force_hidden(options, detach=detach)
-    return subprocess.run(list(args), **options)
+    return subprocess.run(list(args), **options)  # noqa: S603
 
 
 def popen_hidden(
@@ -194,7 +194,7 @@ def popen_hidden(
     if "input" in options:
         options.pop("stdin", None)
     _force_hidden(options, detach=detach)
-    return subprocess.Popen(list(args), **options)
+    return subprocess.Popen(list(args), **options)  # noqa: S603
 
 
 async def create_subprocess_hidden(
@@ -237,10 +237,13 @@ async def run_hidden_async(
     kwargs = hidden_kwargs(detach=detach, **kwargs)
     proc = await asyncio.create_subprocess_exec(*args, **kwargs)
     stdout, stderr = await proc.communicate(input)
+    out: Any = stdout
+    err: Any = stderr
     if text:
-        stdout = stdout.decode("utf-8", "replace") if isinstance(stdout, (bytes, bytearray)) else stdout
-        stderr = stderr.decode("utf-8", "replace") if isinstance(stderr, (bytes, bytearray)) else stderr
-    result = subprocess.CompletedProcess(list(args), proc.returncode, stdout, stderr)
+        out = out.decode("utf-8", "replace") if isinstance(out, (bytes, bytearray)) else out
+        err = err.decode("utf-8", "replace") if isinstance(err, (bytes, bytearray)) else err
+    rc = proc.returncode if proc.returncode is not None else 0
+    result = subprocess.CompletedProcess(list(args), rc, out, err)
     if check:
         result.check_returncode()
     return result

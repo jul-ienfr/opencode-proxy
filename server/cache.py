@@ -8,6 +8,7 @@ le fast-path orjson).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import time
@@ -83,16 +84,15 @@ class ResponseCache:
             oldest, _ = self._access_order.popitem(last=False)  # O(1) pop oldest
             entry = self._store.pop(oldest, None)
             if entry is not None:
-                try:
+                with contextlib.suppress(Exception):
                     self._total_bytes -= len(entry[1])
-                except Exception:
-                    pass
             evicted += 1
             if not self._store:
                 break
         if evicted > 0:
             self._debug_fn(
-                f"  [cache] _evict: evicted {evicted} entries, store_size={len(self._store)}/{self._max_size} bytes={self._total_bytes}/{self._max_bytes}"
+                f"  [cache] _evict: evicted {evicted} entries, store_size={len(self._store)}/{self._max_size} "
+                f"bytes={self._total_bytes}/{self._max_bytes}"
             )
 
     def get(self, key: str) -> tuple[bytes, dict] | None:
@@ -103,14 +103,13 @@ class ResponseCache:
         ts, body, headers = entry
         if time.monotonic() - ts > self._ttl:
             self._debug_fn(
-                f"  [cache] get: TTL expired (age={time.monotonic() - ts:.1f}s > ttl={self._ttl}s), evicting key={key[:16]}..."
+                f"  [cache] get: TTL expired (age={time.monotonic() - ts:.1f}s > ttl={self._ttl}s), evicting "
+                f"key={key[:16]}..."
             )
             self._store.pop(key, None)
             self._access_order.pop(key, None)
-            try:
+            with contextlib.suppress(Exception):
                 self._total_bytes -= len(body)
-            except Exception:
-                pass
             self._misses += 1
             return None
         # Move to end of access order (most recently used) — O(1)
@@ -129,19 +128,16 @@ class ResponseCache:
             return
         if key in self._store:
             self._access_order.pop(key, None)
-            try:
+            with contextlib.suppress(Exception):
                 self._total_bytes -= len(self._store[key][1])
-            except Exception:
-                pass
         self._store[key] = (time.monotonic(), body, dict(headers))
-        try:
+        with contextlib.suppress(Exception):
             self._total_bytes += len(body)
-        except Exception:
-            pass
         self._access_order[key] = None  # append to end — O(1)
         self._evict()
         self._debug_fn(
-            f"  [cache] put: key={key[:16]}... store_size={len(self._store)}/{self._max_size} bytes={self._total_bytes}/{self._max_bytes}"
+            f"  [cache] put: key={key[:16]}... store_size={len(self._store)}/{self._max_size} "
+            f"bytes={self._total_bytes}/{self._max_bytes}"
         )
 
     def make_key(

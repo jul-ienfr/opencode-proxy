@@ -7,6 +7,7 @@ an expired lease or a consistent assignment, never a silent half-state.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import threading
 import time
@@ -105,10 +106,8 @@ class SqliteIpRegistry:
         self._conn.execute("COMMIT")
 
     def _rollback(self) -> None:
-        try:
+        with contextlib.suppress(Exception):
             self._conn.execute("ROLLBACK")
-        except Exception:
-            pass
 
     # ── catalog ───────────────────────────────────────────────────────────
 
@@ -195,7 +194,7 @@ class SqliteIpRegistry:
             chunk = missing[start : start + 500]
             placeholders = ",".join("?" for _ in chunk)
             self._conn.execute(
-                f"UPDATE servers SET active=0, last_seen_at=? "
+                f"UPDATE servers SET active=0, last_seen_at=? "  # noqa: S608
                 f"WHERE hostname IN ({placeholders})",
                 (ts, *chunk),
             )
@@ -276,7 +275,7 @@ class SqliteIpRegistry:
         params.extend([max(1, int(limit)), max(0, int(offset))])
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT * FROM servers {where} ORDER BY hostname LIMIT ? OFFSET ?",
+                f"SELECT * FROM servers {where} ORDER BY hostname LIMIT ? OFFSET ?",  # noqa: S608
                 params,
             ).fetchall()
         return [self._server_from_row(row) for row in rows]
@@ -467,7 +466,7 @@ class SqliteIpRegistry:
         existing = self.get(egress_ip)
         if existing is not None and existing.assigned_station not in (None, int(station)):
             return None
-        if existing is not None and existing.assigned_station == int(station):
+        if existing is not None and existing.assigned_station == int(station):  # noqa: SIM102
             if existing.state is IpState.ASSIGNED:
                 return existing
         if existing is None:
@@ -526,7 +525,7 @@ class SqliteIpRegistry:
             params.append(country)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = (
-            f"SELECT * FROM ip_state {where} "
+            f"SELECT * FROM ip_state {where} "  # noqa: S608
             "ORDER BY score DESC, latency_ms ASC, last_tested_at DESC "
             "LIMIT ? OFFSET ?"
         )
@@ -558,7 +557,7 @@ class SqliteIpRegistry:
             clauses.append(f"country IN ({','.join('?' for _ in countries)})")
             params.extend(countries)
         sql = (
-            "SELECT * FROM ip_state WHERE "
+            "SELECT * FROM ip_state WHERE "  # noqa: S608
             + " AND ".join(clauses)
             + " ORDER BY score DESC, latency_ms ASC, last_tested_at DESC"
         )
@@ -933,7 +932,7 @@ class SqliteIpRegistry:
         successes = record.successes + (1 if result.ok else 0)
         failures = record.failures + (0 if result.ok else 1)
         latency = result.latency_ms if result.latency_ms is not None else record.latency_ms
-        common = {
+        common: dict[str, Any] = {
             "tests": tests,
             "successes": successes,
             "failures": failures,

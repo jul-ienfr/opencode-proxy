@@ -83,11 +83,7 @@ def case_req_tools():
             {
                 "name": "get_weather",
                 "description": "Get current weather",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {"city": {"type": "string"}},
-                    "required": ["city"],
-                },
+                "input_schema": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"],},
             }
         ],
         "tool_choice": {"type": "auto"},
@@ -127,10 +123,7 @@ def case_resp_text():
     """Réponse texte simple OpenAI -> contrat V1 Anthropic."""
     oai = {
         "choices": [
-            {
-                "message": {"role": "assistant", "content": "Bonjour ! Comment puis-je aider ?"},
-                "finish_reason": "stop",
-            }
+            {"message": {"role": "assistant", "content": "Bonjour ! Comment puis-je aider ?"}, "finish_reason": "stop",}
         ],
         "usage": {
             "prompt_tokens": 12,
@@ -458,7 +451,9 @@ def case_req_tools_complex():
     return {
         "fn": "anthropic_to_openai",
         "input": {"body": anthro, "model": "muse-spark-1.2-contributor"},
-        "note": "complex schema — anyOf null + type array null + additionalProperties + format + description truncate + nesting flatten + enum vide + $ref",
+        "note": "complex schema — anyOf null + type array null + additionalProperties + format + description truncate "
+        "+ nesting flatten + enum vide + "
+        "$ref",
     }
 
 
@@ -820,7 +815,9 @@ def case_p2_documents_pdf_url_file_text():
             },
             "model": "deepseek-v4-flash",
         },
-        "note": "axe documents : PDF base64 → file_data ; URL sans repli fichier → placeholder texte ; file_id → file_data ; texte",
+        "note": "axe documents : PDF base64 → file_data ; URL sans repli fichier → placeholder texte ; file_id → "
+        "file_data ; "
+        "texte",
     }
 
 
@@ -876,7 +873,8 @@ def case_p2_documents_tool_result_media():
             },
             "model": "deepseek-v4-flash",
         },
-        "note": "axe documents+images : tool_result multimodal → parts image_url/file + placeholders [document:url]/[audio]",
+        "note": "axe documents+images : tool_result multimodal → parts image_url/file + placeholders "
+        "[document:url]/[audio]",
     }
 
 
@@ -948,7 +946,8 @@ def case_p4_tool_result_media():
                 ],
             }
         },
-        "note": "axe documents+images P4 : tool rôle multimodal → tool_result [text,image,document file_id,document base64]",
+        "note": "axe documents+images P4 : tool rôle multimodal → tool_result [text,image,document file_id,document "
+        "base64]",
     }
 
 
@@ -1320,7 +1319,8 @@ def case_p6_request_tool_choice_required():
                 "input": [{"type": "function_call_output", "call_id": "call_x", "output": "orphan"}],
             }
         },
-        "note": "axe tools tool_choice P6 : dict → {type:tool,name} ; function_call_output sans call précédent conservé",
+        "note": "axe tools tool_choice P6 : dict → {type:tool,name} ; function_call_output sans call précédent "
+        "conservé",
     }
 
 

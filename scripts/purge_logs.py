@@ -21,16 +21,15 @@ Usage :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from pathlib import Path
 
 for _stream in (sys.stdout, sys.stderr):
     _reconf = getattr(_stream, "reconfigure", None)
     if _reconf is not None:
-        try:
+        with contextlib.suppress(Exception):
             _reconf(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG_DIR = ROOT / "logs"

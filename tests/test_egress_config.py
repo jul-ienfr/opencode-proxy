@@ -78,7 +78,11 @@ def test_egress_disabled_provider_not_in_runtime():
         # Direct check via internal provider map keys/policies.
 
         # Disabled providers are not materialized as selectable runtime policies.
-        enabled = {str(p.provider.value if hasattr(p.provider, "value") else p.provider) for p in runtime.policies.values() if getattr(p, "enabled", True)}
+        enabled = {
+            str(p.provider.value if hasattr(p.provider, "value") else p.provider)
+            for p in runtime.policies.values()
+            if getattr(p, "enabled", True)
+        }
         assert "public" not in enabled
         assert "nordvpn" not in enabled
         assert "warp" in enabled

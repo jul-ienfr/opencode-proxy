@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -196,12 +197,10 @@ def register_station_control_routes(
         manager._note_pool_health(ok, cause="probe")
         if ok:
             manager._note_pool_health(True, cause="probe")
-            try:
+            with contextlib.suppress(Exception):
                 manager._error = None
                 manager._auth_failed = False
                 manager._set_status("connected")
-            except Exception:
-                pass
         return {"ok": ok, "station": sid, "ip": ip}
 
     @app.post("/api/vpn/station/{sid}/restart")

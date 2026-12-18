@@ -12,6 +12,7 @@ propres verrous) et parallèles entre stations avec un sémaphore borné.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from typing import Any
 
@@ -34,21 +35,17 @@ class FleetController:
         return None
 
     def _sync_pool_primary(self) -> None:
-        try:
+        with contextlib.suppress(Exception):
             if self._pool is not None and self._managers:
                 self._pool._vpn = self._managers[0]
-        except Exception:
-            pass
 
     @staticmethod
     def _ensure_watchdog(manager: Any) -> None:
         """Démarre le watchdog d'une station créée à chaud (010/six stations)."""
         starter = getattr(manager, "ensure_watchdog", None)
         if callable(starter):
-            try:
+            with contextlib.suppress(Exception):
                 starter()
-            except Exception:
-                pass
 
     async def set_enabled_all(self, enabled: bool) -> dict:
         """Active/désactive la flotte entière, pas seulement la station 1."""
@@ -61,7 +58,7 @@ class FleetController:
                     continue
                 m.enabled = enabled
                 m._desired_connected = enabled
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         if enabled:
             await self.connect_all()
@@ -167,12 +164,10 @@ class FleetController:
             await m.stop()
             if hasattr(m, "stop_container"):
                 await m.stop_container()
-            try:
+            with contextlib.suppress(Exception):
                 m._status = "disconnected"
                 m._current_ip = None
                 m._error = None
-            except Exception:
-                pass
             return {"ok": True, "station": int(sid)}
         except Exception as e:
             return {"ok": False, "station": int(sid), "error": str(e)[:200]}

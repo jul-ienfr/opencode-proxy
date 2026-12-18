@@ -7,7 +7,7 @@ import urllib.request
 
 KEY = [
     l.split("=", 1)[1].strip()
-    for l in open("credentials.env", encoding="utf-8-sig").read().splitlines()
+    for l in open("credentials.env", encoding="utf-8-sig").read().splitlines()  # noqa: SIM115
     if l.startswith("VPN_CONTROL_API_KEY=")
 ][0]
 
@@ -32,7 +32,9 @@ def alive(container):
                 container,
                 "sh",
                 "-c",
-                'wget -q -T 6 -O - http://104.16.132.229/cdn-cgi/trace --header="Host: cloudflare.com" 2>/dev/null | grep -m1 "^ip="',
+                'wget -q -T 6 -O - http://104.16.132.229/cdn-cgi/trace --header="Host: cloudflare.com" 2>/dev/null | '
+                'grep -m1 '
+                '"^ip="',
             ],
             capture_output=True,
             text=True,
@@ -43,7 +45,7 @@ def alive(container):
         return False
 
 
-d = json.load(open("logs/gluetun_nordvpn.json", encoding="utf-8"))["servers"]
+d = json.load(open("logs/gluetun_nordvpn.json", encoding="utf-8"))["servers"]  # noqa: SIM115
 used = {
     "al109.nordvpn.com",
     "al110.nordvpn.com",

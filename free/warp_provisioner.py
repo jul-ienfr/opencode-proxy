@@ -63,8 +63,8 @@ class ProvisionAction:
 
 
 def _default_runner(args: list[str], timeout: int = 120) -> str:
-    proc = subprocess.run(
-        ["docker", *args],
+    proc = subprocess.run(  # noqa: S603
+        ["docker", *args],  # noqa: S607
         capture_output=True,
         text=True,
         timeout=timeout,

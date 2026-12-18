@@ -2,7 +2,7 @@
 Phase 4 — Hot-reload tests (sans full_restart)
 Vérifie que chaque réglage GUI prend effet sans restart complet.
 """
-
+import contextlib
 import copy
 import os
 from unittest.mock import MagicMock, patch
@@ -62,7 +62,7 @@ def _restore_globals(snap):
         elif isinstance(target, set) and isinstance(saved, set):
             target.clear()
             target.update(saved)
-    try:
+    with contextlib.suppress(Exception):
         import opencode as oc
 
         oc_map = getattr(oc, "FREE_MODEL_MAP", None)
@@ -70,8 +70,6 @@ def _restore_globals(snap):
         if isinstance(oc_map, dict) and isinstance(saved_oc, dict):
             oc_map.clear()
             oc_map.update(saved_oc)
-    except Exception:
-        pass
 
 
 def _restore_in_memory(snapshot, globals_snap=None):
@@ -164,10 +162,9 @@ def test_free_model_map_hot_reload_no_restart(config_path):
         cfg.FREE_MODEL_MAP.update(new_map)
         import opencode as oc
 
-        if hasattr(oc, "FREE_MODEL_MAP"):
-            if oc.FREE_MODEL_MAP is not cfg.FREE_MODEL_MAP:
-                oc.FREE_MODEL_MAP.clear()
-                oc.FREE_MODEL_MAP.update(new_map)
+        if hasattr(oc, "FREE_MODEL_MAP") and oc.FREE_MODEL_MAP is not cfg.FREE_MODEL_MAP:
+            oc.FREE_MODEL_MAP.clear()
+            oc.FREE_MODEL_MAP.update(new_map)
 
         # Verify YAML persisted
         with open(config_path, encoding="utf-8") as f:
@@ -175,7 +172,7 @@ def test_free_model_map_hot_reload_no_restart(config_path):
         assert on_disk.get("free_model_map") == new_map, "YAML not persisted"
 
         # Verify in-memory hot-reloaded (no restart needed)
-        assert cfg.FREE_MODEL_MAP == new_map
+        assert new_map == cfg.FREE_MODEL_MAP
         # opencode should see new mapping immediately
         from config import FREE_MODEL_MAP as cfg_fmm
 
@@ -309,7 +306,10 @@ async def test_port_hot_restart_not_full_restart(config_path, monkeypatch):
     conn = sqlite3.connect(":memory:", check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute(
-        "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, timestamp TEXT, model TEXT, original_model TEXT, duration_ms INTEGER, tokens_input INTEGER, tokens_output INTEGER, tokens_cache INTEGER, success INTEGER, error TEXT)"
+        "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, timestamp TEXT, model TEXT, original_model TEXT, "
+        "duration_ms INTEGER, tokens_input INTEGER, tokens_output INTEGER, tokens_cache INTEGER, success INTEGER, "
+        "error "
+        "TEXT)"
     )
     static_dir = os.path.join(ROOT, "static")
 

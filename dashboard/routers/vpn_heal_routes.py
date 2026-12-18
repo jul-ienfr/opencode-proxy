@@ -25,11 +25,9 @@ def register_vpn_heal_routes(
         return int(resolved_station_count(IP_ROTATION))
 
     async def _apply(count: int) -> Any:
-        if apply_station_count is not None:
-            return await apply_station_count(count)
-        from opencode import _apply_station_count
-
-        return await _apply_station_count(count)
+        if apply_station_count is None:
+            raise RuntimeError("apply_station_count non injecté")
+        return await apply_station_count(count)
 
     @app.post("/api/vpn/heal")
     async def heal_vpn(request: Request):

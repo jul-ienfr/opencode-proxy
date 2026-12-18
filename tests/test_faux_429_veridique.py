@@ -7,6 +7,7 @@ E4: collect-stream (/v1/messages stream=true) + free 503 → 503 api_error, pas 
 E5: free 503 station1, 200 station2 → succès 200 (B1), usage loggé 2 essais
 E6: 503 SANS Retry-After → réponse SANS header fabriqué (+ 429 sans RA → sans header)
 """
+import contextlib
 
 import pytest
 
@@ -155,13 +156,11 @@ def free_cfg():
         "hedge_delay_ms": 300,
         "hedge_max_attempts": 1,
     }
-    try:
+    with contextlib.suppress(Exception):
         import config.settings as _st
 
         _st.FREE_PARALLEL.clear()
         _st.FREE_PARALLEL.update(_st._normalize_free_parallel(oc.IP_ROTATION["free_parallel"]))
-    except Exception:
-        pass
     yield
     for k, v in saved.items():
         if v is None:
@@ -290,8 +289,15 @@ def test_E4_collect_stream_503_anthropique_veridique():
     assert "quota" not in err.get("message", "").lower()
     # décision C1 documentée en code (HTTP JSON véridique, pas SSE)
     import inspect
+    from pathlib import Path
 
-    src = inspect.getsource(oc)
+    root = Path(oc.__file__).resolve().parent
+    src = "\n".join(
+        [
+            inspect.getsource(oc),
+            *(p.read_text(encoding="utf-8") for p in (root / "app" / "handlers").glob("*.py")),
+        ]
+    )
     assert "Lot C1" in src and "_free_refusal_response" in src
 
 

@@ -25,7 +25,7 @@ async def _consume(gen):
     """Collect all chunks from the wrapped generator (with a watchdog)."""
     out = []
     async for chunk in gen:
-        out.append(chunk)
+        out.append(chunk)  # noqa: PERF401
     return out
 
 

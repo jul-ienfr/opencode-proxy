@@ -11,7 +11,7 @@ Hermetic matrix (no network, json dispatch stubs only):
   * probe_free_models — budget max_ids respecté (les f/jev non sondables
     consomment un slot sans dispatch), transport error → unknown.
   * settings hook — gate DI : promotion filtrée (ghost non appliqué), gate
-    absente / levée / None → comportement historique announce-only.
+    absente / levée / None → aucune promotion (025 P1.E INV-7).
   * gate runtime (opencode) — promotion + dead frozen dead_ttl_s + recheck
     unknown périmés + skip usage DB récent (source traffic) + budget max_ids.
 """
@@ -358,17 +358,16 @@ def test_hook_fetch_vide_fait_tourner_la_gate_pour_la_maintenance(monkeypatch):
     assert "known-free" in _st.FREE_MODELS  # l'apply vide n'a pas purgé
 
 
-def test_hook_sans_gate_comportement_historique(monkeypatch):
+def test_hook_sans_gate_aucune_promotion(monkeypatch):
     _isolated_st(monkeypatch, _probe_doc(None))
     _fake_fetch(monkeypatch, ["a-free", "b-free"])
     monkeypatch.setattr(_st, "_FREE_PROBE_GATE", None)
-    assert _st._ensure_free_models_sync() == 2
-    # [CORRECTION 2026-10-20] La decouverte ne possede plus FREE_MODELS seule :
-    # les ids verifies en direct (`_EXPOSED_VERIFIED_IDS`, ex. big-pickle) sont
-    # re-ajoutes apres chaque passe, sinon la passe suivante les effacait et le
-    # pipeline les renvoyait sur la voie payante. On compare donc la PART
-    # decouverte ; l'overlay a son propre test (test_free_models_exposed.py).
-    assert _st.FREE_MODELS - _st._EXPOSED_VERIFIED_IDS == {"a-free", "b-free"}
+    # [025 P1.E INV-7] Sans gate, aucun id annoncé n'est promu (plus de
+    # announce-only routable) ; les ids déjà connus restent intacts.
+    assert _st._ensure_free_models_sync() == 0
+    assert "a-free" not in _st.FREE_MODELS
+    assert "a-free" not in _st.MODELS
+    assert "b-free" not in _st.FREE_MODELS
     assert "probe" not in _st._FREE_DISCOVERY_STATE
 
 
@@ -376,27 +375,19 @@ def test_hook_gate_non_un_set_ne_fait_rien(monkeypatch):
     _isolated_st(monkeypatch, _probe_doc(None))
     _fake_fetch(monkeypatch, ["a-free", "b-free"])
     monkeypatch.setattr(_st, "_FREE_PROBE_GATE", _FakeGate(accepted=None, state=None))
-    # accepted None → l'apply garde l'annonce complète (comportement historique)
-    assert _st._ensure_free_models_sync() == 2
-    # [CORRECTION 2026-10-20] La decouverte ne possede plus FREE_MODELS seule :
-    # les ids verifies en direct (`_EXPOSED_VERIFIED_IDS`, ex. big-pickle) sont
-    # re-ajoutes apres chaque passe, sinon la passe suivante les effacait et le
-    # pipeline les renvoyait sur la voie payante. On compare donc la PART
-    # decouverte ; l'overlay a son propre test (test_free_models_exposed.py).
-    assert _st.FREE_MODELS - _st._EXPOSED_VERIFIED_IDS == {"a-free", "b-free"}
+    # [025 P1.E INV-7] accepted None = pas de preuve → aucune promotion.
+    assert _st._ensure_free_models_sync() == 0
+    assert "a-free" not in _st.FREE_MODELS
+    assert "b-free" not in _st.FREE_MODELS
 
 
-def test_hook_gate_levee_fallback_announce_only(monkeypatch):
+def test_hook_gate_levee_aucune_promotion(monkeypatch):
     _isolated_st(monkeypatch, _probe_doc({"enabled": True}))
     _fake_fetch(monkeypatch, ["a-free", "b-free"])
     monkeypatch.setattr(_st, "_FREE_PROBE_GATE", _FakeGate(raises=True))
-    assert _st._ensure_free_models_sync() == 2
-    # [CORRECTION 2026-10-20] La decouverte ne possede plus FREE_MODELS seule :
-    # les ids verifies en direct (`_EXPOSED_VERIFIED_IDS`, ex. big-pickle) sont
-    # re-ajoutes apres chaque passe, sinon la passe suivante les effacait et le
-    # pipeline les renvoyait sur la voie payante. On compare donc la PART
-    # decouverte ; l'overlay a son propre test (test_free_models_exposed.py).
-    assert _st.FREE_MODELS - _st._EXPOSED_VERIFIED_IDS == {"a-free", "b-free"}
+    # [025 P1.E INV-7] Gate levée → aucune promotion ce cycle.
+    assert _st._ensure_free_models_sync() == 0
+    assert "a-free" not in _st.FREE_MODELS
     assert "probe" not in _st._FREE_DISCOVERY_STATE
 
 

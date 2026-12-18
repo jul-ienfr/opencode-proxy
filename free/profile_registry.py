@@ -25,7 +25,7 @@ STATUS_VERIFIED = "verified"
 STATUS_STALE = "stale"
 STATUS_REJECTED = "rejected"
 
-VERDICT_PASS = "pass"
+VERDICT_PASS = "pass"  # noqa: S105
 VERDICT_QUOTA = "quota"
 VERDICT_REJECT = "reject"
 VERDICT_TRANSIENT = "transient"
@@ -419,7 +419,7 @@ class ProfileRegistry:
     def select_for_station(
         self,
         label: str,
-        secret: str,
+        secret: str | bytes,
         *,
         now: float | None = None,
         allowed_versions: Iterable[str] | None = None,
@@ -535,7 +535,9 @@ class ProfileRegistry:
         return {
             "schema": 1,
             "updated_at": _now(),
-            "profiles": [profile.as_dict() for profile in sorted(self.profiles.values(), key=lambda item: item.profile_id)],
+            "profiles": [
+                profile.as_dict() for profile in sorted(self.profiles.values(), key=lambda item: item.profile_id)
+            ],
         }
 
     @classmethod

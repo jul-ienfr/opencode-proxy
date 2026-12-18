@@ -8,6 +8,7 @@ watchdog can re-apply it after a restart, without recreating the container.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
@@ -73,10 +74,8 @@ def save(
             handle.write("\n")
         os.replace(tmp_name, PATH)
     except Exception:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(tmp_name)
-        except OSError:
-            pass
         raise
 
 
@@ -90,7 +89,7 @@ def settings_body(desired: dict) -> dict:
     }
     if vpn_type == "wireguard":
         selection["wireguard"] = {
-            "endpoint_ip": "0.0.0.0",
+            "endpoint_ip": "0.0.0.0",  # noqa: S104
             "endpoint_port": 0,
             "public_key": "",
         }
@@ -100,7 +99,7 @@ def settings_body(desired: dict) -> dict:
             protocol = "udp"
         selection["openvpn"] = {
             "protocol": protocol,
-            "endpoint_ip": "0.0.0.0",
+            "endpoint_ip": "0.0.0.0",  # noqa: S104
             "custom_port": 0,
         }
     return {"type": vpn_type, "provider": {"server_selection": selection}}

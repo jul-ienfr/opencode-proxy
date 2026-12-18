@@ -284,9 +284,7 @@ def is_claimable(candidate: Candidate, now: float) -> bool:
         reset = float(candidate.quota_reset_at or 0.0)
         if reset > float(now):
             return False
-    if not candidate.transports:
-        return False
-    return True
+    return bool(candidate.transports)
 
 
 __all__ = [

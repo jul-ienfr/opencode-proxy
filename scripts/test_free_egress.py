@@ -15,6 +15,7 @@ Sortie : un JSON par requête, puis un résumé 200/403/429.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import secrets
 import string
@@ -125,10 +126,7 @@ def post_once(
             raw = json.dumps(capture.get("body") or {}, separators=(",", ":"), ensure_ascii=False)
         data = body_for(raw, model)
         headers = dict(capture.get("headers") or {})
-        if reuse_session and capture.get("session"):
-            session = str(capture["session"])
-        else:
-            session = canonical_session()
+        session = str(capture["session"]) if reuse_session and capture.get("session") else canonical_session()
         for name in (
             "x-opencode-session",
             "x-opencode-session-id",
@@ -202,10 +200,8 @@ def post_once(
         response = requests.post(FREE_URL, **kwargs)
         latency = round((time.time() - started) * 1000, 1)
         retry_after = 0.0
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             retry_after = float(response.headers.get("retry-after") or 0)
-        except (TypeError, ValueError):
-            pass
         text = response.text or ""
         return {
             "egress": proxy or "direct",

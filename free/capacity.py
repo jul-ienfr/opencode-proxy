@@ -418,7 +418,7 @@ def evaluate_capacity(
 
     for name in selected_names:
         provider = report.providers[name]
-        if provider.configured > 0 and provider.enabled < provider.configured:
+        if provider.configured > 0 and provider.enabled < provider.configured:  # noqa: SIM102
             if provider.deficit > 0 or report.total_usable < target:
                 warnings.append(
                     _message(
@@ -503,8 +503,8 @@ def evaluate_capacity(
     for item in endpoint_observed or []:
         if not isinstance(item, dict):
             continue
-        provider = str(item.get("provider") or "").strip().lower()
-        if provider not in selected_names:
+        provider_name = str(item.get("provider") or "").strip().lower()
+        if provider_name not in selected_names:
             continue
         try:
             requests = int(item.get("requests", 0) or 0)
@@ -512,26 +512,26 @@ def evaluate_capacity(
             continue
         if requests > 0:
             endpoint_counts.append(
-                (provider, str(item.get("endpoint") or ""), requests)
+                (provider_name, str(item.get("endpoint") or ""), requests)
             )
     if len(endpoint_counts) >= 3:
         values = sorted(requests for _provider, _endpoint, requests in endpoint_counts)
         median_value = float(median(values))
         hot = [
-            (provider, endpoint, requests)
-            for provider, endpoint, requests in endpoint_counts
+            (provider_name, endpoint, requests)
+            for provider_name, endpoint, requests in endpoint_counts
             if median_value > 0 and requests > 2.0 * median_value
         ]
         if hot:
-            provider, endpoint, requests = max(hot, key=lambda item: item[2])
+            provider_name, endpoint, requests = max(hot, key=lambda item: item[2])
             ratio = requests / median_value
             warnings.append(
                 _message(
                     "endpoint_hotspot",
-                    f"Endpoint {endpoint or '?'} ({provider_label(provider)}) : "
+                    f"Endpoint {endpoint or '?'} ({provider_label(provider_name)}) : "
                     f"{requests} requêtes, {ratio:.1f}× la médiane. Vérifie son "
                     "quota ou ajuste les poids.",
-                    f"Endpoint {endpoint or '?'} ({provider_label(provider)}): "
+                    f"Endpoint {endpoint or '?'} ({provider_label(provider_name)}): "
                     f"{requests} requests, {ratio:.1f}× the median. Check its quota "
                     "or adjust the weights.",
                     "warn",
@@ -701,9 +701,8 @@ def evaluate_capacity(
         failover_capacity = report.total_usable - primary.usable
         report.verdict = "degraded" if failover_capacity < target or primary.usable < target else "ok"
     elif policy == "proportional" and any(
-        report.providers[name].required is not None
-        and report.providers[name].usable < report.providers[name].required
-        for name in selected_names
+        prov.required is not None and prov.usable < prov.required
+        for prov in (report.providers[name] for name in selected_names)
     ):
         report.verdict = "degraded"
     else:

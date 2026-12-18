@@ -13,6 +13,7 @@ config.yaml et credentials.env divergent.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import stat
@@ -28,22 +29,18 @@ def _read_yaml_key(text: str) -> tuple[str | None, str | None]:
 
 
 def _credentials_key() -> str | None:
-    try:
+    with contextlib.suppress(Exception):
         for line in (ROOT / "credentials.env").read_text(encoding="utf-8").splitlines():
             if line.strip().startswith("VPN_CONTROL_API_KEY="):
                 return line.strip().split("=", 1)[1]
-    except Exception:
-        pass
     return None
 
 
 def _env_has_key() -> bool:
-    try:
+    with contextlib.suppress(Exception):
         for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
             if line.strip().startswith("VPN_CONTROL_API_KEY="):
                 return True
-    except Exception:
-        pass
     return False
 
 
@@ -62,7 +59,8 @@ def main() -> int:
         print("déjà migré : aucune control_api_key dans config.yaml")
         return 0
     # la paire (key, line) est toujours les deux nulles ou les deux fournies
-    assert line is not None
+    if line is None:
+        raise RuntimeError("control_api_key présent sans ligne source")
     cred = _credentials_key()
     if cred and cred != key:
         print("REFUS : config.yaml et credentials.env divergent — corriger d'abord")
@@ -81,10 +79,8 @@ def main() -> int:
     if existing and not existing.endswith("\n"):
         existing += "\n"
     env_path.write_text(existing + f"VPN_CONTROL_API_KEY={key}\n", encoding="utf-8")
-    try:
+    with contextlib.suppress(OSError):
         os.chmod(env_path, stat.S_IRUSR | stat.S_IWUSR)
-    except OSError:
-        pass
 
     # 2) retirer la ligne du YAML
     new_text = text.replace(line + "\n", "", 1)

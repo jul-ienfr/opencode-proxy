@@ -26,6 +26,7 @@ proxy): all mutations are synchronous between awaits, so no locks.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import time
 from collections import deque
@@ -521,15 +522,13 @@ class TrafficCaptureMiddleware:
         client_port = client[1]
 
         headers: list[tuple[str, str]] = []
-        try:
+        with contextlib.suppress(Exception):
             for k, v in scope.get("headers") or []:
                 name = k.decode("latin-1")
                 value = v.decode("latin-1")
                 if _header_is_sensitive(name):
                     value = "[REDACTED]"  # never store a raw credential (finding i)
                 headers.append((name, value))
-        except Exception:
-            pass
 
         frame = cap._start(method, path, qs, version, client_ip, client_port, headers)
 

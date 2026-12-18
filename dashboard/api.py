@@ -3,6 +3,7 @@ Dashboard API endpoints: stats, logs, history, config, static files.
 """
 
 import asyncio
+import contextlib
 import hmac
 import json
 import os
@@ -131,6 +132,9 @@ def _set_filters_cache(value: dict | None) -> None:
     global _filters_cache
     _filters_cache = value
 _shared_conn = None  # connexion sqlite partagée du proxy (écritures)
+# [025 T026] Getter paresseux : opencode n'ouvre plus la connexion à l'import,
+# le dashboard la demande au premier accès (_get_ro_conn / fallback sous lock).
+_shared_conn_getter = None
 
 # Cache for local IP resolution (rarely changes)
 _local_ips_cache: tuple[float, list] | None = None
@@ -202,8 +206,8 @@ def _require_token_from_config() -> bool:
 
 
 _DASHBOARD_REQUIRE_TOKEN = _require_token_from_config()
-_host_for_warning = "0.0.0.0"
-try:
+_host_for_warning = "0.0.0.0"  # noqa: S104
+with contextlib.suppress(Exception):
     _host_for_warning = (os.getenv("OPENCODE_HOST", "") or "").strip()
     if not _host_for_warning:
         import yaml as _yaml_warn  # type: ignore[import-untyped]
@@ -214,10 +218,10 @@ try:
                 encoding="utf-8",
             ) as _f:
                 _yw = _yaml_warn.safe_load(_f) or {}
-                _host_for_warning = str(_yw.get("server", {}).get("host", "0.0.0.0"))
+                _host_for_warning = str(_yw.get("server", {}).get("host", "0.0.0.0"))  # noqa: S104
         except Exception:
-            _host_for_warning = "0.0.0.0"
-    if _host_for_warning == "0.0.0.0" and not _DASHBOARD_TOKEN:
+            _host_for_warning = "0.0.0.0"  # noqa: S104
+    if _host_for_warning == "0.0.0.0" and not _DASHBOARD_TOKEN:  # noqa: S104
         import logging as _logging_warn
 
         _msg = (
@@ -227,8 +231,6 @@ try:
         if _DASHBOARD_REQUIRE_TOKEN:
             _msg += " DASHBOARD_REQUIRE_TOKEN=true — dashboard will deny sensitive endpoints (403)."
         _logging_warn.getLogger("dashboard").warning(_msg)
-except Exception:
-    pass
 
 # [Axe 3.4] config.yaml manual-edit detector. Hot-reload is push-only BY
 # DESIGN (no file watcher auto-reload) — this only tracks whether the file
@@ -275,15 +277,16 @@ def _check_dashboard_token(request: Request):
             return None
         if _ip and ip_trusted(_ip) and not _DASHBOARD_REQUIRE_TOKEN:
             return None
-    except Exception:
+    except Exception:  # noqa: S110
         pass  # décision réseau indisponible → comportement historique ci-dessous
     if not _DASHBOARD_TOKEN:
-        if _DASHBOARD_REQUIRE_TOKEN and _host_for_warning == "0.0.0.0":
+        if _DASHBOARD_REQUIRE_TOKEN and _host_for_warning == "0.0.0.0":  # noqa: S104
             return JSONResponse(
                 status_code=403,
                 content={
                     "error": "forbidden",
-                    "message": "DASHBOARD_TOKEN requis quand host est 0.0.0.0 (définissez DASHBOARD_TOKEN env ou DASHBOARD_REQUIRE_TOKEN=false).",
+                    "message": "DASHBOARD_TOKEN requis quand host est 0.0.0.0 (définissez DASHBOARD_TOKEN env ou "
+                    "DASHBOARD_REQUIRE_TOKEN=false).",
                 },
             )
         return None
@@ -401,18 +404,22 @@ _ro_db_path: str = ""
 
 
 def _resolve_ro_path(conn) -> str:
-    try:
+    with contextlib.suppress(Exception):
         for row in conn.execute("PRAGMA database_list"):
             # row = (seq, name, file) — file vide pour :memory:
             if row[1] == "main" and row[2]:
                 return row[2]
-    except Exception:
-        pass
     return ""
 
 
 def _get_ro_conn():
     """Connexion sqlite read-only du thread courant (ou None si indisponible)."""
+    global _ro_db_path
+    if not _ro_db_path and _shared_conn_getter is not None:
+        try:
+            _ro_db_path = _resolve_ro_path(_shared_conn_getter())
+        except Exception:
+            _ro_db_path = ""
     c = getattr(_ro_conns, "conn", None)
     cur_path = getattr(_ro_conns, "path", "")
     if c is not None and cur_path == _ro_db_path:
@@ -420,17 +427,13 @@ def _get_ro_conn():
             c.execute("SELECT 1").fetchone()
             return c
         except sqlite3.Error:
-            try:
+            with contextlib.suppress(Exception):
                 c.close()
-            except Exception:
-                pass
             _ro_conns.conn = None
     else:
-        try:
+        with contextlib.suppress(Exception):
             if c is not None:
                 c.close()
-        except Exception:
-            pass
         _ro_conns.conn = None
     if not _ro_db_path:
         return None
@@ -466,7 +469,10 @@ async def _db_read_sync(fn):
                 return fn(ro)
             except sqlite3.Error:
                 pass
-        return _run_db_locked(lambda: fn(_shared_conn))
+        conn = _shared_conn
+        if conn is None and _shared_conn_getter is not None:
+            conn = _shared_conn_getter()
+        return _run_db_locked(lambda: fn(conn))
 
     return await asyncio.to_thread(_run)
 
@@ -478,22 +484,19 @@ def _get_local_ips() -> list:
     if _local_ips_cache and (now - _local_ips_cache[0]) < 60.0:
         return _local_ips_cache[1]
     ips: list[str] = []
-    try:
+    with contextlib.suppress(Exception):
         hostname = socket.gethostname()
         for info in socket.getaddrinfo(hostname, None):
             addr = info[4][0]
-            if addr and not str(addr).startswith("127.") and "." in str(addr):
-                if addr not in ips:
-                    ips.append(str(addr))
-    except Exception:
-        pass
+            if addr and not str(addr).startswith("127.") and "." in str(addr) and addr not in ips:
+                ips.append(str(addr))
     # Fallback: try to determine primary IP via connection
     if not ips:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             s.connect(("10.254.254.254", 1))
             ips.append(s.getsockname()[0])
-        except Exception:
+        except Exception:  # noqa: S110
             pass
         finally:
             s.close()
@@ -1147,7 +1150,7 @@ def _persist_vpn_config(updates: dict):
             if flat_key in updates:
                 try:
                     new_val = coerce(updates[flat_key])
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
                 if "free_parallel" not in ip_rot or not isinstance(ip_rot.get("free_parallel"), dict):
                     ip_rot["free_parallel"] = {}
@@ -1157,15 +1160,13 @@ def _persist_vpn_config(updates: dict):
                     changed = True
         # normalize final free_parallel after flat merges (clamp, defaults)
         if "free_parallel" in ip_rot and isinstance(ip_rot["free_parallel"], dict):
-            try:
+            with contextlib.suppress(Exception):
                 import config.settings as _st_fp2
 
                 norm2 = _st_fp2._normalize_free_parallel(ip_rot["free_parallel"])
                 if ip_rot["free_parallel"] != norm2:
                     ip_rot["free_parallel"] = norm2
                     changed = True
-            except Exception:
-                pass
 
         if changed:
             config["ip_rotation"] = ip_rot
@@ -1176,7 +1177,7 @@ def _persist_vpn_config(updates: dict):
             # [32] keep the in-memory mirror in sync — otherwise the next
             # settings.yaml_set() re-dumps the stale _yaml_data and reverts
             # what we just wrote to disk.
-            try:
+            with contextlib.suppress(Exception):
                 from config import settings as _st
 
                 cur = _st._yaml_data.get("ip_rotation")
@@ -1188,24 +1189,18 @@ def _persist_vpn_config(updates: dict):
                 else:
                     _st._yaml_data["ip_rotation"] = dict(ip_rot)
                 # [free_parallel] keep FREE_PARALLEL mirror in sync
-                try:
+                with contextlib.suppress(Exception):
                     _st.FREE_PARALLEL.clear()
                     _st.FREE_PARALLEL.update(_st._normalize_free_parallel(ip_rot.get("free_parallel", {})))
-                except Exception:
-                    pass
-            except Exception:
-                pass
             # [free_parallel] pool hot-reload for direct _persist calls
-            try:
+            with contextlib.suppress(Exception):
                 import shared_state as _ss
 
                 _pool = getattr(_ss, "free_ip_pool", None)
                 if _pool is not None and hasattr(_pool, "update_config"):
                     _pool.update_config(ip_rot)
-            except Exception:
-                pass
             # Best-effort hot-reload des managers pour appels directs (tests, SSE)
-            try:
+            with contextlib.suppress(Exception):
                 import shared_state
 
                 mgrs = getattr(shared_state, "vpn_managers", None) or []
@@ -1219,26 +1214,20 @@ def _persist_vpn_config(updates: dict):
                                 if yaml_key in ip_rot:
                                     m._config[yaml_key] = ip_rot[yaml_key]
                         if "circuit_breaker_threshold" in updates or "circuit_breaker_recovery" in updates:
-                            try:
+                            with contextlib.suppress(Exception):
                                 from vpn_manager import CircuitBreaker
 
                                 m._circuit_breaker = CircuitBreaker(
                                     failure_threshold=m._config.get("circuit_breaker_threshold", 3),
                                     recovery_time=m._config.get("circuit_breaker_recovery", 300),
                                 )
-                            except Exception:
-                                pass
-            except Exception:
-                pass
             _debug(f"  [vpn] config persisted to {config_path}")
             _config_yaml_known_mtime = _config_yaml_mtime()
             # keep config/settings mtime in sync so maybe_reload doesn't refire
-            try:
+            with contextlib.suppress(Exception):
                 from config import settings as _st2
 
                 _st2._config_yaml_mtime = _config_yaml_known_mtime
-            except Exception:
-                pass
 
     except Exception as e:
         _debug(f"  [vpn] failed to persist config: {e}")
@@ -1282,17 +1271,13 @@ def _write_config_yaml_atomic(config: dict, config_path: str) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             yaml.dump(config, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
             f.flush()
-            try:
+            with contextlib.suppress(OSError):
                 os.fsync(f.fileno())
-            except OSError:
-                pass
         os.replace(tmp_path, config_path)
     finally:
-        try:
+        with contextlib.suppress(Exception):
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
-        except Exception:
-            pass
 
 
 @_config_transaction
@@ -1355,18 +1340,14 @@ def _persist_retry_until_success(updates: dict) -> str | None:
             )
         except Exception as e:
             return f"écriture config.yaml échouée: {type(e).__name__}: {e}"
-        try:
+        with contextlib.suppress(Exception):
             from config import settings as _st
 
             _st._yaml_data["retry_until_success"] = dict(merged)
             _st._config_yaml_mtime = _config_yaml_mtime()
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             global _config_yaml_known_mtime
             _config_yaml_known_mtime = _config_yaml_mtime()
-        except Exception:
-            pass
         _debug(f"  [retry] config persisted: {merged}")
     return None
 
@@ -1396,12 +1377,10 @@ def _persist_free_model_map(mapping: dict):
         # [Axe 3.4] dashboard wrote the file → not manually dirty.
         global _config_yaml_known_mtime
         _config_yaml_known_mtime = _config_yaml_mtime()
-        try:
+        with contextlib.suppress(Exception):
             from config import settings as _st2
 
             _st2._config_yaml_mtime = _config_yaml_known_mtime
-        except Exception:
-            pass
     except Exception as e:
         _debug(f"  [free] failed to persist free_model_map: {e}")
 
@@ -1455,15 +1434,11 @@ def _write_credentials_env(username: str, password: str, path: str | None = None
     with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(out).rstrip("\n") + "\n")
         f.flush()
-        try:
+        with contextlib.suppress(OSError):
             os.fsync(f.fileno())
-        except OSError:
-            pass
     os.replace(tmp_path, cred_path)
-    try:
+    with contextlib.suppress(Exception):
         os.chmod(cred_path, 0o600)
-    except Exception:
-        pass
     _debug(f"  [vpn] credentials written to {cred_path} (other keys preserved)")
 
 
@@ -1477,7 +1452,7 @@ def _vpn_proxy_mode() -> str:
     """Current proxy mode for the GUI (vpn | socks5 | direct). Reads the
     live manager registry first, then the config mirror, then defaults to
     'vpn' (clients must never see an empty mode)."""
-    try:
+    with contextlib.suppress(Exception):
         import shared_state
 
         mgrs = getattr(shared_state, "vpn_managers", None) or []
@@ -1489,8 +1464,6 @@ def _vpn_proxy_mode() -> str:
         pm = cfg.get("proxy_mode")
         if pm in ("socks5", "direct"):
             return pm
-    except Exception:
-        pass
     return "vpn"
 
 
@@ -1561,15 +1534,13 @@ def _egress_observed_counts() -> dict[str, int]:
     """Requêtes assignées par provider (cumul pool) pour le conseiller 010."""
     pool = _dashboard_pool()
     if pool is not None and hasattr(pool, "provider_request_counts"):
-        try:
+        with contextlib.suppress(Exception):
             counts = pool.provider_request_counts()
             if isinstance(counts, dict):
                 return {
                     str(key): max(0, int(value or 0))
                     for key, value in counts.items()
                 }
-        except Exception:
-            pass
     return {}
 
 
@@ -1577,12 +1548,10 @@ def _egress_endpoint_observed() -> list[dict]:
     """Compteurs par endpoint (cumul pool) pour T029."""
     pool = _dashboard_pool()
     if pool is not None and hasattr(pool, "endpoint_request_counts"):
-        try:
+        with contextlib.suppress(Exception):
             counts = pool.endpoint_request_counts()
             if isinstance(counts, list):
                 return [item for item in counts if isinstance(item, dict)]
-        except Exception:
-            pass
     return []
 
 
@@ -1590,12 +1559,10 @@ def _egress_endpoint_inventory() -> list[dict]:
     """Inventaire WARP/proxys pour les cases à cocher de la carte Capacité."""
     pool = _dashboard_pool()
     if pool is not None and hasattr(pool, "endpoint_inventory"):
-        try:
+        with contextlib.suppress(Exception):
             rows = pool.endpoint_inventory()
             if isinstance(rows, list):
                 return [row for row in rows if isinstance(row, dict)]
-        except Exception:
-            pass
     return []
 
 
@@ -1619,7 +1586,7 @@ def _egress_capacity_counts() -> dict[str, dict[str, int]]:
     for manager in managers:
         try:
             _st = manager.get_status() or {}
-        except Exception:
+        except Exception:  # noqa: S112
             continue
         _ip = _st.get("ip") or _st.get("current_ip")
         _status = str(_st.get("status") or _st.get("vpn_status") or "").lower()
@@ -1636,7 +1603,7 @@ def _egress_capacity_counts() -> dict[str, dict[str, int]]:
         for manager in managers:
             try:
                 verdict = pool.client_station_verdict(manager)
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
             if bool(verdict.get("client_usable")):
                 proven += 1
@@ -1668,9 +1635,7 @@ def _egress_capacity_counts() -> dict[str, dict[str, int]]:
                     "configured": max(0, int(raw.get("configured", 0) or 0)),
                     "enabled": max(0, int(raw.get("enabled", 0) or 0)),
                     "usable": max(0, int(raw.get("usable", 0) or 0)),
-                    "transport_usable": max(
-                        0, int(raw.get("transport_usable", raw.get("usable", 0)) or 0)
-                    ),
+                    "transport_usable": max(0, int(raw.get("transport_usable", raw.get("usable", 0)) or 0)),
                     "unique_buckets": max(
                         0,
                         int(raw.get("unique_buckets", raw.get("usable", 0)) or 0),
@@ -1720,7 +1685,7 @@ def _egress_audit(action: str, details: dict) -> None:
     Ne doit contenir aucun secret (jamais mot de passe/username). Best-effort :
     un échec disque ne casse pas l'action opérateur.
     """
-    try:
+    with contextlib.suppress(Exception):
         root = os.path.dirname(__CONFIG_YAML_PATH)
         path = os.path.join(root, "logs", "egress_audit.jsonl")
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1731,8 +1696,6 @@ def _egress_audit(action: str, details: dict) -> None:
         }
         with open(path, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-    except Exception:
-        pass
 
 
 def _apply_socks5_rows(rows: list, *, action: str = "socks5_update") -> dict | None:
@@ -1864,15 +1827,13 @@ def _apply_https_rows(rows: list) -> dict | None:
 
 def _https_fallback_state() -> bool:
     """``https_fallback_enabled`` — config mirror first, pool second."""
-    try:
+    with contextlib.suppress(Exception):
         cfg = getattr(config_settings, "IP_ROTATION", None) or {}
         if "https_fallback_enabled" in cfg:
             return bool(cfg["https_fallback_enabled"])
         pool = _dashboard_pool()
         if pool is not None and hasattr(pool, "_https_fallback_enabled"):
             return bool(pool._https_fallback_enabled)
-    except Exception:
-        pass
     return False
 
 
@@ -1895,21 +1856,19 @@ def _stored_proxy_credentials(pool, attr: str, host: str, port: int) -> tuple:
 
 def _socks5_fallback_state() -> bool:
     """``socks5_fallback_enabled`` — config mirror first, pool second."""
-    try:
+    with contextlib.suppress(Exception):
         cfg = getattr(config_settings, "IP_ROTATION", None) or {}
         if "socks5_fallback_enabled" in cfg:
             return bool(cfg["socks5_fallback_enabled"])
         pool = _dashboard_pool()
         if pool is not None and hasattr(pool, "_socks5_fallback_enabled"):
             return bool(pool._socks5_fallback_enabled)
-    except Exception:
-        pass
     return False
 
 
 def _socks5_auto_rotate_state() -> bool:
     """Current auto-rotate toggle — config mirror first, pool second."""
-    try:
+    with contextlib.suppress(Exception):
         cfg = getattr(config_settings, "IP_ROTATION", None) or {}
         if "socks5_auto_rotate" in cfg:
             return bool(cfg["socks5_auto_rotate"])
@@ -1918,8 +1877,6 @@ def _socks5_auto_rotate_state() -> bool:
         pool = getattr(shared_state, "free_ip_pool", None)
         if pool is not None and hasattr(pool, "_socks5_auto_rotate"):
             return bool(pool._socks5_auto_rotate)
-    except Exception:
-        pass
     return True
 
 
@@ -1952,7 +1909,7 @@ async def _socks5_probe(
                 "verify": True,
             }
         )
-        session_kwargs = {}
+        session_kwargs: dict[str, Any] = {}
         if ipv6:
             try:
                 from curl_cffi import CurlOpt
@@ -2012,16 +1969,14 @@ def _proxy_url(
 
 def _apply_official_fp(kwargs: dict) -> dict:
     """Apply the measured OpenCode Bun/TLS replay to a curl_cffi call."""
-    try:
-        import opencode as oc
+    with contextlib.suppress(Exception):
+        from free.fp import get_free_fp_kwargs
 
-        impersonate, fp = oc._get_free_fp_kwargs("2.4.1")
+        impersonate, fp = get_free_fp_kwargs("2.4.1")
         if impersonate:
             kwargs["impersonate"] = impersonate
         if fp:
             kwargs.update(fp)
-    except Exception:
-        pass
     return kwargs
 
 
@@ -2182,7 +2137,7 @@ def _docker_diag() -> dict[str, Any]:
     diag: dict[str, Any] = {"available": False, "running": False, "version": None}
     try:
         r = subprocess.run(
-            ["docker", "version", "--format", "{{.Server.Version}}"],
+            ["docker", "version", "--format", "{{.Server.Version}}"],  # noqa: S607
             capture_output=True,
             text=True,
             timeout=10,
@@ -2196,7 +2151,7 @@ def _docker_diag() -> dict[str, Any]:
         return diag
     try:
         info = subprocess.run(
-            ["docker", "info", "--format", "{{.ServerVersion}}"],
+            ["docker", "info", "--format", "{{.ServerVersion}}"],  # noqa: S607
             capture_output=True,
             text=True,
             timeout=10,
@@ -2245,8 +2200,8 @@ def _docker_compose_config() -> list:
         if not df:
             continue
         try:
-            r = subprocess.run(
-                ["docker", "compose", "-f", df, "config"],
+            r = subprocess.run(  # noqa: S603
+                ["docker", "compose", "-f", df, "config"],  # noqa: S607
                 capture_output=True,
                 text=True,
                 timeout=15,
@@ -2267,16 +2222,29 @@ def register_dashboard(
     token_lock=None,
     db_lock=None,
     tools_provider=None,
+    conn_getter=None,
+    # [025 T027] Callbacks injectés par la façade opencode (plus d'import
+    # opencode dans dashboard/* ni ses routers) — résolus À L'APPEL côté façade.
+    rebuild_key_cache=None,
+    set_api_key_routing=None,
+    apply_station_count=None,
+    geo_stats_getter=None,
+    direct_cache_getter=None,
+    ip_correlation_getter=None,
+    station_correlation_getter=None,
 ):
     # Serialize dashboard DB reads with the proxy's writers: opencode.py passes
     # its `_db_commit_lock`; without it a private lock still protects the
     # dashboard's own concurrent reads.
-    global _db_lock, _ro_db_path, _shared_conn, _tools_provider
+    global _db_lock, _ro_db_path, _shared_conn, _shared_conn_getter, _tools_provider
     if db_lock is not None:
         _db_lock = db_lock
     _shared_conn = conn
+    _shared_conn_getter = conn_getter
     _tools_provider = tools_provider
-    _ro_db_path = _resolve_ro_path(conn)
+    # [025 T026] conn=None + conn_getter : résolution du chemin RO paresseuse
+    # (aucune requête sqlite pendant l'import d'opencode).
+    _ro_db_path = _resolve_ro_path(conn) if conn is not None else ""
     # [P1.3 perf] Cache-Control + gzip/brotli pré-compressé via middleware PUR
     # ASGI (module-level _StaticCacheMiddleware) : ~0.05 ms/requête au lieu de
     # ~1-8 ms avec BaseHTTPMiddleware sur TOUTES les requêtes y compris SSE.
@@ -2303,12 +2271,10 @@ def register_dashboard(
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
     # [fresh-ip-hunter] Reprise au boot si le toggle GUI était activé.
-    try:
+    with contextlib.suppress(Exception):
         from free import hunter as _hunter
 
         _hunter.ensure_started()
-    except Exception:
-        pass
 
     # index.html : le front reconstruit (Vite) vit dans `static/dist/`, l'ancien
     # front reste dans `static/` (repli si `npm run build` n'a jamais tourné, par
@@ -2361,6 +2327,7 @@ def register_dashboard(
         host_getter=lambda: HOST,
         api_keys_getter=lambda: API_KEYS,
         api_key_routing_getter=lambda: API_KEY_ROUTING,
+        set_api_key_routing=set_api_key_routing,
         model_limits=lambda models: get_model_limits_for_all(models),
         model_capabilities=lambda models: get_model_capabilities_for_all(models),
         save_env=lambda updates: save_env(updates),
@@ -2387,6 +2354,7 @@ def register_dashboard(
         config_yaml_mtime=lambda: _config_yaml_mtime(),
         config_yaml_known_mtime_setter=_set_config_yaml_known_mtime,
         root=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        direct_cache_getter=direct_cache_getter,
     )
 
     from dashboard.routers.config_extra_routes import register_config_extra_routes
@@ -2403,6 +2371,8 @@ def register_dashboard(
         save_custom_routes=lambda body: save_custom_routes(body),
         api_keys_getter=lambda: API_KEYS,
         api_key_routing_getter=lambda: API_KEY_ROUTING,
+        rebuild_key_cache=rebuild_key_cache,
+        set_api_key_routing=set_api_key_routing,
         merge_preserved_api_keys=(
             lambda rows, replace=False: _merge_preserved_api_keys(
                 rows,
@@ -2508,7 +2478,7 @@ def register_dashboard(
 
             def _query_grouped(db):
                 return db.execute(
-                    "SELECT free_model_ip, COUNT(*) AS total,"
+                    "SELECT free_model_ip, COUNT(*) AS total,"  # noqa: S608
                     f"       SUM(CASE WHEN {free_clause} THEN 1 ELSE 0 END),"
                     f"       SUM(CASE WHEN NOT ({free_clause}) THEN 1 ELSE 0 END),"
                     "       SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END),"
@@ -2633,6 +2603,7 @@ def register_dashboard(
         socks5_auto_rotate_state=lambda: _socks5_auto_rotate_state(),
         config_yaml_mtime=lambda: _config_yaml_mtime(),
         config_yaml_known_mtime_getter=lambda: _config_yaml_known_mtime,
+        geo_stats_getter=geo_stats_getter,
     )
 
     from dashboard.routers.free_routes import register_free_status_routes
@@ -2641,21 +2612,13 @@ def register_dashboard(
 
     from dashboard.routers.identity_routes import register_identity_routes
 
-    def _ip_correlation(ips):
-        import opencode as oc
-
-        return oc._free_correlation_report(ips)
-
-    def _station_correlation(labels):
-        import opencode as oc
-
-        return oc._free_station_correlation_report(labels)
-
     register_identity_routes(
         app,
         token_checker=_check_dashboard_token,
-        ip_report_getter=_ip_correlation,
-        station_report_getter=_station_correlation,
+        ip_report_getter=ip_correlation_getter
+        or (lambda ips: {"error": "indisponible"}),
+        station_report_getter=station_correlation_getter
+        or (lambda labels: {"error": "indisponible"}),
     )
 
     from dashboard.routers.pool_routes import register_pool_routes
@@ -2682,7 +2645,7 @@ def register_dashboard(
         managers_getter=_dashboard_managers,
         rotation_config_getter=lambda: getattr(config_settings, "IP_ROTATION", None) or {},
         free_policy_getter=config_settings.get_free_substitution_policy,
-        quality_blocks=_QUALITY_BLOCK_SPEC,
+        quality_blocks=tuple(_QUALITY_BLOCK_SPEC),
     )
 
     from dashboard.routers.capacity_routes import register_capacity_routes
@@ -2727,6 +2690,7 @@ def register_dashboard(
         persist_vpn_config=lambda updates: _persist_vpn_config(updates),
         egress_audit=lambda action, details: _egress_audit(action, details),
         debug=lambda message: _debug(message),
+        apply_station_count=apply_station_count,
     )
 
     from dashboard.routers.vpn_config_routes import shared_vpn_manager
@@ -2756,6 +2720,7 @@ def register_dashboard(
         managers_getter=_dashboard_managers,
         station_count_getter=None,
         fleet_getter=_fleet_controller,
+        apply_station_count=apply_station_count,
     )
 
     from dashboard.routers.vpn_next_routes import (
@@ -3006,6 +2971,7 @@ def register_dashboard(
         persist_vpn_config=lambda updates: _persist_vpn_config(updates),
         egress_audit=lambda action, details: _egress_audit(action, details),
         debug=lambda message: _debug(message),
+        apply_station_count=apply_station_count,
     )
 
     from dashboard.routers.nordvpn_routes import register_nordvpn_routes

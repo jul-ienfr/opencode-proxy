@@ -23,6 +23,7 @@ orchestrés par ``settings.py`` au même point jusqu'à la Phase 9
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 from typing import Any
@@ -166,12 +167,10 @@ def _ensure_auto_max_free_attempts_warn(cfg: dict, yaml_data: dict, source: str 
         )
     cfg["auto_max_free_attempts"] = True
     # keep the in-yaml mirror consistent so a later save_yaml doesn't drop it
-    try:
+    with contextlib.suppress(Exception):
         sec = (yaml_data or {}).get("ip_rotation")
         if isinstance(sec, dict) and "auto_max_free_attempts" not in sec:
             sec["auto_max_free_attempts"] = True
-    except Exception:
-        pass
 
 
 __all__ = [

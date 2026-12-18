@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import sys
 import urllib.request
@@ -165,7 +166,7 @@ def _check_sources(cfg: dict[str, Any], *, timeout: float = 20.0) -> list[dict[s
 
 def _seed_sources(store: EgressStore, cfg: dict[str, Any]) -> None:
     for source in _public_sources(cfg):
-        try:
+        with contextlib.suppress(Exception):
             store.upsert_source(
                 {
                     "id": source.id,
@@ -177,8 +178,6 @@ def _seed_sources(store: EgressStore, cfg: dict[str, Any]) -> None:
                     "config": source.config,
                 }
             )
-        except Exception:
-            pass
 
 
 def _adapter(args, cfg: dict[str, Any], *, threat: ThreatIntel | None = None):
@@ -278,7 +277,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for row in rows:
                 status = "OK" if row.get("ok", True) else "ERR"
-                print(f"{status:3} {row['id']:22} {row.get('scheme') or '-':7} {row.get('count', 0):>7} {row.get('error', '')}")
+                print(f"{status:3} {row['id']:22} {row.get('scheme') or '-':7} {row.get('count', 0):>7} "
+                f"{row.get('error', '')}")
         return 0 if all(row.get("ok", True) for row in rows) else 1
 
     if args.command == "refresh":

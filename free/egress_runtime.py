@@ -7,6 +7,7 @@ has a consumer here; nothing is read “for information”.
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import time
@@ -71,7 +72,7 @@ class EgressRuntime:
             self.qualification_scheduler.start()
         # Apply the catalog's current usable options immediately instead of
         # waiting for the first public cycle (which may take minutes).
-        try:
+        with contextlib.suppress(Exception):
             import asyncio
 
             pool = self.pool_getter() if callable(self.pool_getter) else None
@@ -81,8 +82,6 @@ class EgressRuntime:
                 self.store.recompute_scores(policy)
             self.store.sync_source_usable_counts()
             await asyncio.to_thread(self.sync_public_pool, pool)
-        except Exception:
-            pass
         if self.threat_intel is not None and self._threat_task is None:
             import asyncio
 
@@ -103,10 +102,8 @@ class EgressRuntime:
             if task is None:
                 continue
             task.cancel()
-            try:
+            with contextlib.suppress(BaseException):
                 await task
-            except BaseException:
-                pass
         self._threat_task = None
         self._maintenance_task = None
         if self.qualification_scheduler is not None:
@@ -140,7 +137,7 @@ class EgressRuntime:
                 try:
                     if value and self.threat_intel.matches(str(value)):
                         return True
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
         return False
 
@@ -188,10 +185,8 @@ class EgressRuntime:
 
         while True:
             await asyncio.sleep(86_400.0)
-            try:
+            with contextlib.suppress(Exception):
                 await asyncio.to_thread(self.maintenance)
-            except Exception:
-                pass
 
     def public_rows(self) -> list[dict[str, Any]]:
         policy = self.policies.get(Provider.PUBLIC)
@@ -203,15 +198,13 @@ class EgressRuntime:
             if not self._is_denied(option)
         ]
         for option in selected:
-            try:
+            with contextlib.suppress(Exception):
                 self.store.set_slot(
                     Provider.PUBLIC,
                     option.key,
                     reason="public_pool",
                     expires_at=option.expires_at,
                 )
-            except Exception:
-                pass
         return rows_from_options(selected)
 
     def sync_public_pool(self, pool, *, clear_if_empty: bool = False) -> int:
@@ -232,10 +225,8 @@ class EgressRuntime:
         rows = self.public_rows()
         if not rows:
             if clear_if_empty and hasattr(pool, "clear_public_proxies"):
-                try:
+                with contextlib.suppress(Exception):
                     pool.clear_public_proxies()
-                except Exception:
-                    pass
             return 0
         cfg = dict(self.pool_cfg)
         return int(
@@ -295,7 +286,7 @@ def _warp_containers(config: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _nordvpn_stations(api_base: str, timeout: float = 10.0) -> list[dict[str, Any]]:
-    request = urllib.request.Request(
+    request = urllib.request.Request(  # noqa: S310
         f"{api_base.rstrip('/')}/api/vpn/fleet",
         headers={"Accept": "application/json"},
     )
@@ -360,7 +351,8 @@ def build_runtime(
         target,
         retention_days=float(catalog.get("retention_days") or 7),
     )
-    threat_cfg = catalog.get("threat_feeds") if isinstance(catalog.get("threat_feeds"), dict) else {}
+    _raw_threat = catalog.get("threat_feeds")
+    threat_cfg = _raw_threat if isinstance(_raw_threat, dict) else {}
     threat_intel = None
     if bool(threat_cfg.get("enabled", False)):
         threat_intel = ThreatIntel(
@@ -378,7 +370,7 @@ def build_runtime(
             _provider_cfg(config, Provider.PUBLIC)
         )
         for source in source_rows:
-            try:
+            with contextlib.suppress(Exception):
                 store.upsert_source(
                     {
                         "id": source.id,
@@ -395,8 +387,6 @@ def build_runtime(
                         },
                     }
                 )
-            except Exception:
-                pass
         adapter = PublicEgressAdapter(
             sources=source_rows,
             probe=public_probe,

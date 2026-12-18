@@ -10,6 +10,7 @@ Usage :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import sys
@@ -52,7 +53,7 @@ def build_report(
                 continue
             try:
                 row = json.loads(line)
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
             _at = str(row.get("at") or "")
             if since and _at < since:
@@ -106,10 +107,8 @@ def build_report(
                 d["with_ip"] += 1
             if st.get("secondary"):
                 d["secondary"] += 1
-            try:
+            with contextlib.suppress(Exception):
                 d["max_flap"] = max(d["max_flap"], int(st.get("flap_1h") or 0))
-            except Exception:
-                pass
             sw = st.get("total_switches")
             if isinstance(sw, int):
                 if d["switches_first"] is None:
@@ -143,7 +142,9 @@ def build_report(
         lines.append(
             f"| {sid} | {100 * ok / d['samples']:.1f} % | {100 * d['with_ip'] / d['samples']:.1f} % | "
             f"{100 * d['degraded'] / d['samples']:.1f} % | {100 * d['error'] / d['samples']:.1f} % | "
-            f"{100 * d['secondary'] / d['samples']:.1f} % | {d['max_flap']} | {rotations if rotations is not None else '—'} |"
+            f"{100 * d['secondary'] / d['samples']:.1f} % | {d['max_flap']} | "
+            f"{rotations if rotations is not None else '—'} "
+            f"|"
         )
     # ── Qualité (TTFB/probe, succès, 429) et compteurs upstream ──
     qper: dict[int, dict] = defaultdict(
@@ -168,7 +169,7 @@ def build_report(
                 continue
             try:
                 d = qper[int(sid)]
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
             for key, bucket, all_bucket in (
                 ("probe_ms", d["probe"], probe_all),
@@ -209,7 +210,7 @@ def build_report(
                     metrics_delta[section][key] = float(m_last.get(section, {}).get(key, 0.0)) - float(
                         m_first.get(section, {}).get(key, 0.0)
                     )
-                except Exception:
+                except Exception:  # noqa: S112
                     continue
 
     if qper or metrics_delta:
@@ -281,10 +282,8 @@ def build_report(
 
 
 def main() -> int:
-    try:
+    with contextlib.suppress(Exception):
         sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
-    except Exception:
-        pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--in", dest="inp", default="logs/station_slo.jsonl")
     ap.add_argument("--since", default=None, help="ISO UTC, ex. 2026-10-26T12:00:00Z")

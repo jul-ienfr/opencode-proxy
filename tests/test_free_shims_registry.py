@@ -217,29 +217,28 @@ class TestInjection:
         assert "edit" in names and "read" in names and "shell" in names
 
     def test_client_tools_are_preserved_after_the_official_set(self):
-        """La grille officielle d'abord, puis les outils du client."""
+        """[026/US3] Grille officielle d'abord, puis l'extra client transmis intact."""
         import opencode as oc
 
         official = [t["function"]["name"] for t in oc._official_free_payload()["tools"]]
+        mine = {
+            "type": "function",
+            "function": {
+                "name": "my_tool",
+                "description": "Does a client-side thing for the user.",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
         wire = self._wire(
             {
                 "messages": [{"role": "user", "content": "hi"}],
-                "tools": [
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": "my_tool",
-                            "description": "Does a client-side thing for the user.",
-                            "parameters": {"type": "object", "properties": {}},
-                        },
-                    }
-                ],
+                "tools": [mine],
             }
         )
         names = [t["function"]["name"] for t in wire.get("tools") or []]
-        # [026/US3] Grille officielle d'abord, outil client ensuite.
         assert names[: len(official)] == official
-        assert "my_tool" in names
+        assert names[-1] == "my_tool"
+        assert (wire.get("tools") or [])[-1] == mine
 
     def test_tool_choice_is_not_added_without_client_tool(self):
         wire = self._wire({"messages": [{"role": "user", "content": "hi"}]})

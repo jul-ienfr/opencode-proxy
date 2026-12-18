@@ -11,10 +11,16 @@ from __future__ import annotations
 
 from typing import Any
 
-try:  # orjson est le chemin nominal ; repli stdlib si absent.
-    import orjson as _orjson
-except Exception:  # pragma: no cover - l'hôte importe orjson fail-fast
-    _orjson = None
+
+def _import_orjson() -> Any:
+    try:  # orjson est le chemin nominal ; repli stdlib si absent.
+        import orjson
+    except Exception:  # pragma: no cover - l'hôte importe orjson fail-fast
+        return None
+    return orjson
+
+
+_orjson: Any = _import_orjson()
 
 
 def _json_loads(data: bytes | str, **_kw: Any):
@@ -110,7 +116,7 @@ def iter_sse_data(lines):
             continue
         try:
             yield _json_loads(payload)
-        except Exception:
+        except Exception:  # noqa: S112
             continue
 
 

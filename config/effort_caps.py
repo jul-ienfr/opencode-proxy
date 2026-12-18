@@ -155,7 +155,7 @@ def clamp_effort(effort, model):
 
         if _live.effort_supported(model) is False:
             return None
-    except Exception:  # pragma: no cover — config absente (tests isolés)
+    except Exception:  # pragma: no cover — config absente (tests isolés)  # noqa: S110
         pass
     order = get_effort_order()
     if level not in order:

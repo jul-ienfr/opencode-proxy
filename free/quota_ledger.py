@@ -20,6 +20,7 @@ Aucun réseau, aucun import projet : le pool pousse les résultats réels.
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import os
@@ -367,11 +368,9 @@ class QuotaLedger:
         # Les tests qui construisent un pool ne doivent pas écrire dans le
         # ledger de production. Un test de persistance passe un chemin
         # explicite (ou persist=True + path=tmp) et garde l'écriture.
-        try:
+        with contextlib.suppress(Exception):
             if under_test() and self._path == DEFAULT_PATH:
                 self.persist = False
-        except Exception:
-            pass
         self._load()
 
     # ── horloge / clés ─────────────────────────────────────────────────────
@@ -638,6 +637,28 @@ class QuotaLedger:
             state = self._get(self._key(ip, model, ts), ts, create=False)
             return bool(state and state.exhausted)
 
+    def cooling_remaining(self, ip: Any, model: str | None, now: float | None = None) -> float | None:
+        """Secondes avant libération du cooldown quota, ou ``None``.
+
+        ``None`` = aucun verdict de cooldown explicite (bucket inconnu,
+        jamais prouvé, ou cooling déjà expiré à re-tester) : l'appelant ne
+        doit appliquer aucun plafond. Sinon, ce « jusqu'à » mural est la
+        borne que plus aucune couche ne doit dépasser (025 INV-7 : le pool
+        ne bloque pas au-delà du verdict ledger).
+        """
+        ts = self._now(now)
+        with self._lock:
+            state = self._get(self._key(ip, model, ts), ts, create=False)
+            if state is None or not state.exhausted:
+                return None
+            reset_at = float(state.reset_at or 0.0)
+            if reset_at <= 0.0:
+                reset_at = next_utc_midnight(ts)
+            if reset_at <= ts:
+                # _refresh lève `exhausted` au prochain accès : expiré.
+                return None
+            return max(0.0, reset_at - ts)
+
     def usable(self, ip: Any, model: str | None, now: float | None = None) -> tuple[bool, str | None]:
         ts = self._now(now)
         with self._lock:
@@ -747,7 +768,7 @@ class QuotaLedger:
     # ── persistance ────────────────────────────────────────────────────────
 
     def _ensure_sqlite(self) -> None:
-        try:
+        with contextlib.suppress(Exception):
             from rotation.infrastructure.db.migrate import (
                 apply_schema,
                 connect,
@@ -758,8 +779,6 @@ class QuotaLedger:
                 apply_schema(conn)
             finally:
                 conn.close()
-        except Exception:
-            pass
 
     def _load_sqlite(self) -> None:
         try:
@@ -808,15 +827,13 @@ class QuotaLedger:
         self._prune_locked(now)
         # Purge durable des buckets hérités ``socks5:*`` (identifiants de
         # station utilisés à tort comme IP par les anciennes versions).
-        try:
+        with contextlib.suppress(Exception):
             conn = sqlite3.connect(self._path, timeout=10.0)
             try:
                 conn.execute("DELETE FROM quota_buckets WHERE ip LIKE 'socks5:%'")
                 conn.commit()
             finally:
                 conn.close()
-        except Exception:
-            pass
 
     def _load(self) -> None:
         if not self.persist:
@@ -923,7 +940,7 @@ class QuotaLedger:
             self._save_sqlite()
             return
         with self._lock:
-            payload = {
+            payload: dict[str, Any] = {
                 "version": 1,
                 "saved_at": self._now(None),
                 "items": [state.to_dict() for state in self._items.values()],

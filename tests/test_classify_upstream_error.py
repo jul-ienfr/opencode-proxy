@@ -289,7 +289,7 @@ def test_liste_ambigu_exclut_bien_les_statuts_proteges():
     à ``_MOTIF_RETRY_STATUSES``, ce test casse — la liste ne doit pas dériver."""
     proteges = {401, 403, 429, 499}
     assert not (proteges & oc._MOTIF_RETRY_STATUSES)
-    assert oc._MOTIF_RETRY_STATUSES == {400, 404, 408, 409, 422, 425}
+    assert {400, 404, 408, 409, 422, 425} == oc._MOTIF_RETRY_STATUSES
 
 
 # ─────────── Intégration : le refus libre est classé ───────────
@@ -346,8 +346,13 @@ def test_les_quatre_sites_derreur_anthropic_sont_classes():
     ``_anthropic_error(e.status_code, str(e))`` en ``api_error`` fourre-tout.
     Un seul site laissé nu suffirait à faire boucler le client sur un overflow
     dans cette jambe-là."""
-    with open(oc.__file__, encoding="utf-8") as fh:
-        body = fh.read()
+    from pathlib import Path
+
+    root = Path(oc.__file__).resolve().parent
+    body = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in [root / "opencode.py", *(root / "app" / "handlers").glob("*.py")]
+    )
     nus = body.count("return _anthropic_error(e.status_code, str(e))")
     classes = body.count("_classify_upstream_error(e.status_code, str(e))")
     assert nus == 0, f"{nus} site(s) d'erreur encore non classé(s)"
@@ -359,8 +364,13 @@ def test_aucun_test_de_credit_en_dur_ne_survit():
     "Monthly usage limit"))`` sont remplacés par ``_is_credit_exhaustion``. S'il
     en restait un, la famille de motifs divergerait d'un site à l'autre (les
     deux motifs officiels actifs sur sept sites seulement)."""
-    with open(oc.__file__, encoding="utf-8") as fh:
-        body = fh.read()
+    from pathlib import Path
+
+    root = Path(oc.__file__).resolve().parent
+    body = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in [root / "opencode.py", *(root / "app" / "handlers").glob("*.py")]
+    )
     assert 'for x in ("Insufficient balance", "Monthly usage limit")' not in body
     assert body.count("_is_credit_exhaustion(") >= 8, "un site de pause crédit a perdu le helper G1"
 
@@ -369,8 +379,13 @@ def test_le_relais_general_json_est_classe():
     """L'enveloppe Anthropic forgée à la main sur le relais d'erreur OpenAI
     (``"type": "api_error"`` en dur, lignes du message ``HTTP {status}``)
     doit lire le type dans le corps amont."""
-    with open(oc.__file__, encoding="utf-8") as fh:
-        body = fh.read()
+    from pathlib import Path
+
+    root = Path(oc.__file__).resolve().parent
+    body = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in [root / "opencode.py", *(root / "app" / "handlers").glob("*.py")]
+    )
     assert "_classify_upstream_error(resp.status_code, resp.text[:4000])" in body
 
 
@@ -378,8 +393,13 @@ def test_le_relais_intact_de_compaction_nettoie_pas_le_type():
     """À l'inverse, la branche ``_is_compaction`` relaie le corps amont
     VERBATIME (contrat de la Phase 2). Ce test la fixe pour éviter qu'une
     « unification » future ne la reclasse par erreur."""
-    with open(oc.__file__, encoding="utf-8") as fh:
-        lines = fh.read().splitlines()
+    from pathlib import Path
+
+    root = Path(oc.__file__).resolve().parent
+    lines = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in [root / "opencode.py", *(root / "app" / "handlers").glob("*.py")]
+    ).splitlines()
     idx = [i for i, ln in enumerate(lines) if "if _is_compaction:" in ln]
     assert idx, "branche _is_compaction introuvable"
     for i in idx:

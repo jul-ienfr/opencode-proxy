@@ -7,6 +7,7 @@ consumes the full SSE body, so a slow model cannot block the allocator.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import time
@@ -141,10 +142,8 @@ class StationProbe:
                         # A slow first frame is not proof of a dead IP. Keep
                         # the status-only verdict rather than false-negative it.
                         valid, validation = True, f"validate-timeout:{type(exc).__name__}"
-                try:
+                with contextlib.suppress(Exception):
                     resp.close()
-                except Exception:
-                    pass
                 return ProbeResult(
                     status=status,
                     tested_at=tested_at,
@@ -167,7 +166,7 @@ class StationProbe:
         """
 
         content = self._wire_bytes(model, version)
-        headers = self._headers("0.0.0.0", version)
+        headers = self._headers("0.0.0.0", version)  # noqa: S104
         stable = {
             "endpoint": ENDPOINT,
             "version": str(version),
@@ -182,14 +181,12 @@ class StationProbe:
 
     @staticmethod
     def _read_small_body(resp: Any, limit: int = 4096) -> str:
-        try:
+        with contextlib.suppress(Exception):
             text = getattr(resp, "text", "")
             if callable(text):
                 text = text()
             if text:
                 return str(text)[:limit]
-        except Exception:
-            pass
         try:
             raw = getattr(resp, "content", b"") or b""
             if isinstance(raw, bytes):
@@ -302,11 +299,11 @@ class StationProbe:
                 return body_raw.replace(needle, replacement, 1).encode("utf-8")
         if body_raw:
             return body_raw.encode("utf-8")
-        import opencode as oc
+        from free.fp import serialize_json_body
 
         body = dict(body)
         body["model"] = model
-        return oc._serialize_json_body(body)
+        return serialize_json_body(body)
 
     @staticmethod
     def _version_for(egress_ip: str) -> str:
@@ -324,9 +321,9 @@ class StationProbe:
         # inside one. The gate does not read this header, but a faithful copy
         # must not invent a third value.
         try:
-            import opencode as oc
+            from free.fp import OPENCODE_PROJECT
 
-            base_project = str(getattr(oc, "_OPENCODE_PROJECT", "") or "global")
+            base_project = str(OPENCODE_PROJECT or "global")
         except Exception:
             base_project = "global"
         profile = generate_profile(
@@ -343,7 +340,7 @@ class StationProbe:
     def _curl_post(url: str, **kwargs: Any) -> Any:
         from curl_cffi import requests as curl_requests
 
-        import opencode as oc
+        from free.fp import get_free_fp_kwargs, serialize_json_body
 
         # curl_cffi's ``json=`` serializes with indent=2 (request.py), while
         # the official Bun client emits compact UTF-8 JSON. The measured
@@ -351,9 +348,9 @@ class StationProbe:
         # free leg (``_serialize_json_body``), never a re-indented body.
         body = kwargs.pop("json", None)
         if body is not None and "content" not in kwargs:
-            kwargs["content"] = oc._serialize_json_body(body)
+            kwargs["content"] = serialize_json_body(body)
         version = str(kwargs.pop("fp_version", "2.4.1") or "2.4.1")
-        impersonate, fp = oc._get_free_fp_kwargs(version)
+        impersonate, fp = get_free_fp_kwargs(version)
         if impersonate:
             kwargs["impersonate"] = impersonate
         if fp:

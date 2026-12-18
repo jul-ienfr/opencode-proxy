@@ -108,8 +108,14 @@ def test_chat_sse_to_anthropic_never_emits_substitute_text():
 
     conv = ChatSseToAnthropicState("m", tool_aliases=build_tool_alias_map(_opencode_tools_no_todo()))
     lines = [
-        'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"todowrite","arguments":"' + _TODOS_ARGS.replace('"', '\\"') + '"}}]},"finish_reason":null}]}',
-        'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}',
+        "data: "
+        '{"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":'
+        '{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"todowrite","arguments":"'
+        + _TODOS_ARGS.replace('"', '\\"')
+        + '"}}]},"finish_reason":null}]}',
+        'data: '
+        '{"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},'
+        '"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}',
         "data: [DONE]",
     ]
     import json as _json

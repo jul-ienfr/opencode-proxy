@@ -283,7 +283,8 @@ def openai_responses_to_anthropic(body: dict) -> dict:
                     _has_text = any(isinstance(s, dict) and s.get("text") for s in _summary)
                     if _has_text:
                         _debug(
-                            "  [convert] DROP reasoning summary historique → upstream Anthropic (pas de signature forgée)"
+                            "  [convert] DROP reasoning summary historique → upstream Anthropic (pas de signature "
+                            "forgée)"
                         )
 
         if not blocks:
@@ -438,10 +439,7 @@ def anthropic_to_openai_responses(anthro: dict, model: str, name_map: dict | Non
 
     # Status mapping
     sr = anthro.get("stop_reason", "")
-    if sr in ("max_tokens", "refusal"):
-        status = "incomplete"
-    else:
-        status = "completed"
+    status = "incomplete" if sr in ("max_tokens", "refusal") else "completed"
 
     # Usage mapping. [audit 2026-10-30] Same inclusive-total rule as Chat:
     # Responses ``input_tokens`` includes cached tokens.
@@ -545,10 +543,7 @@ def openai_chat_to_responses(chat_resp: dict, model: str, name_map: dict | None 
 
     # Status mapping
     finish = choice.get("finish_reason", "")
-    if finish == "length":
-        status = "incomplete"
-    else:
-        status = "completed"
+    status = "incomplete" if finish == "length" else "completed"
 
     # Usage mapping
     prompt_tokens = usage.get("prompt_tokens", 0)

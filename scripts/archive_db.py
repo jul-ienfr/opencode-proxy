@@ -39,6 +39,7 @@ Usage :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import os
 import sqlite3
@@ -48,10 +49,8 @@ from pathlib import Path
 for _stream in (sys.stdout, sys.stderr):
     _reconf = getattr(_stream, "reconfigure", None)
     if _reconf is not None:
-        try:
+        with contextlib.suppress(Exception):
             _reconf(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = ROOT / "logs" / "requests.db"
@@ -243,10 +242,8 @@ def archive(db_path: Path, days: int, *, apply: bool, force: bool) -> int:
                 print(f"[archive] ERREUR sur {month}: {e}", file=sys.stderr)
                 return 1
             finally:
-                try:
+                with contextlib.suppress(sqlite3.Error):
                     conn.execute("DETACH DATABASE arch")
-                except sqlite3.Error:
-                    pass
 
         # 4) Purge de la base live + compaction.
         print(f"[archive] suppression de {plan['old_rows']} lignes de la base live")

@@ -237,10 +237,7 @@ def _call_is_invisible(node: ast.Call, assigns: dict[str, ast.AST]) -> bool:
     flags = keywords.get("creationflags")
     if flags is not None:
         return _is_invisible_value(flags, assigns) and not _is_visible_value(flags, assigns)
-    for kw in node.keywords:
-        if kw.arg is None and _dict_has_invisible_creationflags(kw.value, assigns):
-            return True
-    return False
+    return any(kw.arg is None and _dict_has_invisible_creationflags(kw.value, assigns) for kw in node.keywords)
 
 
 def _docstrings(tree: ast.AST) -> set[int]:

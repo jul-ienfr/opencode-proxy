@@ -300,7 +300,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan", default=str(ROOT / "logs" / "measure_levers_plan.json"))
     parser.add_argument("--rotate", action="store_true", help="faire tourner les WARP de la campagne")
     parser.add_argument("--rotate-label", action="append", default=[], help="ne faire tourner que ce label")
-    parser.add_argument("--only-label", action="append", default=[], help="ne mesurer que ce label (fusionne avec --out-json)")
+    parser.add_argument("--only-label", action="append", default=[], help="ne mesurer que ce label (fusionne avec "
+    "--out-json)")
     parser.add_argument("--measure", action="store_true", help="exécuter les mesures (défaut)")
     parser.add_argument("--base", default=DEFAULT_BASE)
     parser.add_argument("--timeout", type=float, default=120.0)
@@ -310,10 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     do_measure = args.measure or not args.rotate
 
     plan_path = Path(args.plan)
-    if plan_path.exists():
-        plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    else:
-        plan = build_plan()
+    plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.exists() else build_plan()
     if args.rotate:
         plan = rotate_plan(plan, base=args.base, only=set(args.rotate_label) or None)
     plan_path.parent.mkdir(parents=True, exist_ok=True)

@@ -265,6 +265,7 @@ class GluetunControlClient:
             "verify": {"quorum": 1, "min_sources": 1},
         }
         wait_timeout = self._wait_timeout(timeout_s, self._switch_timeout_s)
+        global_deadline = self._now() + wait_timeout
         if wait and not dry_run:
             options["timeout_s"] = int(wait_timeout)
         if transport_policy is not None:
@@ -287,10 +288,11 @@ class GluetunControlClient:
             body=body,
             idempotency_key=key,
             timeout=self._http_timeout(wait, wait_timeout),
+            global_deadline=global_deadline,
         )
         job = self._job_from_payload(payload)
         if wait and not dry_run:
-            job = self._await_job(job, wait_timeout)
+            job = self._await_job(job, wait_timeout, deadline=global_deadline)
         return job
 
     def set_status(self, status: str) -> None:
@@ -369,6 +371,7 @@ class GluetunControlClient:
             raise ValueError("rotate needs at least one candidate")
         options: dict[str, Any] = {"wait": bool(wait)}
         wait_timeout = self._wait_timeout(timeout_s, self._rotate_timeout_s)
+        global_deadline = self._now() + wait_timeout
         if wait:
             options["timeout_s"] = int(wait_timeout)
         if transport_policy is not None:
@@ -385,10 +388,11 @@ class GluetunControlClient:
             body=body,
             idempotency_key=key,
             timeout=self._http_timeout(wait, wait_timeout),
+            global_deadline=global_deadline,
         )
         job = self._job_from_payload(payload)
         if wait:
-            job = self._await_job(job, wait_timeout)
+            job = self._await_job(job, wait_timeout, deadline=global_deadline)
         return job
 
     def rollback(
@@ -407,6 +411,7 @@ class GluetunControlClient:
                 committed = ""
             key = f"rollback-{self._station or 'local'}-{committed or 'none'}"
         wait_timeout = self._wait_timeout(timeout_s, self._switch_timeout_s)
+        global_deadline = self._now() + wait_timeout
         body = {
             "to": "last_committed",
             "wait": bool(wait),
@@ -420,10 +425,11 @@ class GluetunControlClient:
             body=body,
             idempotency_key=key,
             timeout=self._http_timeout(wait, wait_timeout),
+            global_deadline=global_deadline,
         )
         job = self._job_from_payload(payload)
         if wait:
-            job = self._await_job(job, wait_timeout)
+            job = self._await_job(job, wait_timeout, deadline=global_deadline)
         return job
 
     def cancel(self, job_id: str) -> SwitchJob:
@@ -454,7 +460,10 @@ class GluetunControlClient:
     def _http_timeout(wait: bool, wait_timeout: float) -> float:
         if not wait:
             return 0.0  # filled by the caller with the generic timeout
-        return wait_timeout + 135.0
+        # [P1.D/025, INV-6] La borne globale fait foi : le POST d'attente ne
+        # reçoit plus wait + 135 s rejoué jusqu'à 3 fois. Le fork borne déjà
+        # son job à timeout_s ; le client ne doit pas rouvrir la fenêtre.
+        return max(1.0, float(wait_timeout))
 
     def _wait_timeout(self, value: float | None, fallback: float) -> float:
         if value is None or value <= 0:
@@ -475,6 +484,7 @@ class GluetunControlClient:
         params: Mapping[str, Any] | None = None,
         timeout: float | None = None,
         idempotency_key: str = "",
+        global_deadline: float | None = None,
     ) -> dict[str, Any]:
         url = self._url(path)
         headers = self._headers(idempotency_key)
@@ -483,9 +493,16 @@ class GluetunControlClient:
             headers["Content-Type"] = "application/json"
             content = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
         request_timeout = self._timeout_s if timeout is None or timeout <= 0 else timeout
+        if global_deadline is None:
+            global_deadline = self._now() + request_timeout * max(1, self._retry_max_attempts)
+            global_deadline += self._retry_max_backoff_s * max(0, self._retry_max_attempts - 1)
 
         last_error: BaseException | None = None
         for attempt in range(self._retry_max_attempts):
+            remaining = float(global_deadline) - self._now()
+            if remaining <= 0:
+                break
+            attempt_timeout = min(request_timeout, max(0.1, remaining))
             retry_after = 0.0
             try:
                 response = self._http.request(
@@ -494,7 +511,7 @@ class GluetunControlClient:
                     content=content,
                     headers=headers,
                     params=params,
-                    timeout=request_timeout,
+                    timeout=attempt_timeout,
                 )
             except httpx.TimeoutException as exc:
                 last_error = ControlPlaneTimeout(f"{method} {path} timed out after {request_timeout:.0f}s")
@@ -533,7 +550,10 @@ class GluetunControlClient:
                 )
             else:
                 delay = min(delay, self._retry_max_backoff_s or delay)
-            self._sleep(delay)
+            remaining = float(global_deadline) - self._now()
+            if remaining <= 0:
+                break
+            self._sleep(min(delay, remaining))
 
         if isinstance(last_error, ControlPlaneError):
             raise last_error
@@ -587,12 +607,21 @@ class GluetunControlClient:
         # {state: "noop", job: null}; job responses are the job object itself.
         return SwitchJob.from_json(payload)
 
-    def _await_job(self, job: SwitchJob, wait_timeout: float) -> SwitchJob:
+    def _await_job(
+        self,
+        job: SwitchJob,
+        wait_timeout: float,
+        *,
+        deadline: float | None = None,
+    ) -> SwitchJob:
         if job.terminal or not job.id:
             return job
-        deadline = self._now() + wait_timeout + 5.0
-        while self._now() < deadline:
-            self._sleep(self._poll_interval_s)
+        # [P1.D/025, INV-6] L'attente suit la deadline globale de l'appel
+        # (retry HTTP inclus), sans +5 s qui rouvrait la fenêtre. Le +1 poll
+        # tolère une lecture finale juste avant l'échéance.
+        effective = self._now() + float(wait_timeout) if deadline is None else float(deadline)
+        while self._now() < effective:
+            self._sleep(min(self._poll_interval_s, max(0.0, effective - self._now())))
             try:
                 current = self.job(job.id)
             except ControlPlaneUnavailable:

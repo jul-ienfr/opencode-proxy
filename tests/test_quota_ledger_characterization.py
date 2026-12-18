@@ -69,7 +69,9 @@ def test_quota_429_exhausts_until_retry_after(tmp_path):
     assert ledger.reset_at("203.0.113.9", "m") == NOW + 600
     row = ledger.snapshot(now=NOW)[0]
     assert row["retry_in_s"] == 600.0
-    assert row["source"] == "observed"
+    # [2026-12-13 contrat provider] Retry-After explicite = échéance
+    # provider, source nommée en conséquence (avant : "observed").
+    assert row["source"] == "provider-retry-after"
 
 
 def test_429_without_retry_after_resets_at_utc_midnight(tmp_path):
@@ -97,9 +99,11 @@ def test_transient_429_does_not_exhaust(tmp_path):
 
 
 def test_max_block_s_caps_effective_reset(tmp_path):
+    """[2026-12-13 contrat provider] ``max_block_s`` est déprécié et ignoré :
+    le reset_effectif vaut l'échéance provider (7200 s), jamais le plafond."""
     ledger = _ledger(tmp_path, max_block_s=120)
     ledger.mark_exhausted("203.0.113.9", "m", retry_after=7200)
-    assert ledger.reset_at("203.0.113.9", "m") == NOW + 120
+    assert ledger.reset_at("203.0.113.9", "m") == NOW + 7200
     assert ledger.snapshot(now=NOW)[0]["retry_after"] == 7200.0
 
 

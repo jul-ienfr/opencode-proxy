@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -58,7 +59,7 @@ def _load_jsonl(path: str) -> list[dict]:
                 continue
             try:
                 out.append(json.loads(line))
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
     return out
 
@@ -173,10 +174,8 @@ async def send_once(oc, rec: dict, ip: str, station: int) -> dict:
                 if sum(len(c) for c in chunks) > 4000:
                     break
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 await resp.aclose()
-            except Exception:
-                pass
         return {
             "status": resp.status_code,
             "headers": list(dict(resp.headers).items()),
@@ -187,10 +186,8 @@ async def send_once(oc, rec: dict, ip: str, station: int) -> dict:
         return {"status": None, "error": f"{type(e).__name__}: {e}"}
     finally:
         if pool is not None and slot is not None:
-            try:
+            with contextlib.suppress(Exception):
                 await pool.checkin(slot)
-            except Exception:
-                pass
 
 
 def diff(rec: dict, new: dict) -> list[str]:

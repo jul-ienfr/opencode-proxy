@@ -19,6 +19,7 @@ Ne lève jamais.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json as _json
 
 _SUMMARY_CAP = 32000  # plafond officiel SUMMARY_OUTPUT_MAX (model-request.ts) :
@@ -185,7 +186,7 @@ def has_required_outline(summary_text) -> bool:
             try:
                 if ln.strip() in heads:
                     return True
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
         return False
     except Exception:
@@ -388,7 +389,7 @@ def _copy_messages(messages):
     out = []
     for m in messages if isinstance(messages, list) else []:
         if isinstance(m, dict):
-            out.append(dict(m))
+            out.append(dict(m))  # noqa: PERF401
     return out
 
 
@@ -517,7 +518,7 @@ def _serialize_history_for_summary(messages) -> str:
         # Allègement façon officielle AVANT sérialisation : sorties d'outils
         # rognées (même règle que summary-lean, 2000 chars) — jamais l'original.
         # L'historique est une liste : on l'enveloppe pour lean (messages/input).
-        try:
+        with contextlib.suppress(Exception):
             from app.compaction.lean import lean_summary_body as _lean_hist
 
             _looks_responses = any(isinstance(_m, dict) and "type" in _m for _m in (messages or []))
@@ -525,8 +526,6 @@ def _serialize_history_for_summary(messages) -> str:
             _wrapped, _ = _lean_hist({_wrap_key: messages}, max_chars=2000)
             if isinstance(_wrapped, dict) and isinstance(_wrapped.get(_wrap_key), list):
                 messages = _wrapped[_wrap_key]
-        except Exception:
-            pass
         parts = []
         for m in messages:
             if not isinstance(m, dict):
@@ -570,7 +569,8 @@ def _serialize_history_for_summary(messages) -> str:
             # Chat tool calls live outside content.
             for _tc in m.get("tool_calls") or []:
                 if isinstance(_tc, dict):
-                    _fn = _tc.get("function") if isinstance(_tc.get("function"), dict) else {}
+                    _raw_fn = _tc.get("function")
+                    _fn = _raw_fn if isinstance(_raw_fn, dict) else {}
                     parts.append(
                         f"assistant tool_call {_fn.get('name','')}({_fn.get('arguments','')})"
                     )
@@ -664,17 +664,13 @@ async def run_summarizer(
         if body is None:
             body = build_summarizer_for_api(user_text, summary_max_tokens, model_id, _api or "chat")
         _text_body = build_summarizer_for_api(user_text, summary_max_tokens, model_id, _api or "chat")
-        try:
+        with contextlib.suppress(Exception):
             _text_body["model"] = model_id
-        except Exception:
-            pass
         if body is None:
             body = _text_body
         # build_summarizer_for_api("chat") ne pose pas model : parité historique.
-        try:
+        with contextlib.suppress(Exception):
             body["model"] = model_id
-        except Exception:
-            pass
         try:
             headers = auth_headers_fn(protocol)
         except Exception:
@@ -712,7 +708,7 @@ async def run_summarizer(
         data = sent.get("data") or {}
         # [audit 2026-10-30] A summary truncated by max_tokens is not a
         # valid replacement for the history.
-        try:
+        with contextlib.suppress(Exception):
             _fr = ""
             _choices = data.get("choices") if isinstance(data, dict) else None
             if isinstance(_choices, list) and _choices and isinstance(_choices[0], dict):
@@ -721,8 +717,6 @@ async def run_summarizer(
                 _fr = str(data.get("stop_reason") or "")
             if _fr in ("length", "max_tokens"):
                 return None
-        except Exception:
-            pass
         summary = _extract_text(data)
         # [audit 2026-10-30] Reject a one-line stub like "## Objective"
         # (12 chars) while keeping the official one-heading outline rule.
@@ -744,10 +738,8 @@ async def run_summarizer(
                 rewrite_body = build_summarizer_for_api(
                     build_rewrite_prompt(summary), summary_max_tokens, model_id, _api or "chat"
                 )
-                try:
+                with contextlib.suppress(Exception):
                     rewrite_body["model"] = model_id
-                except Exception:
-                    pass
 
             async def _once_more():
                 return await do_request_fn(endpoint, rewrite_body, headers, protocol)

@@ -301,9 +301,10 @@ class PublicEgressWorker:
 
     @property
     def port(self) -> int:
-        if self._server is None or not self._server.sockets:
+        sockets = getattr(self._server, "sockets", None)
+        if self._server is None or not sockets:
             return 0
-        return int(self._server.sockets[0].getsockname()[1])
+        return int(sockets[0].getsockname()[1])
 
     async def start(self) -> int:
         self._server = await asyncio.start_server(
@@ -451,7 +452,7 @@ def cleanup_orphan_worker_processes(*, keep: set[int] | None = None) -> int:
                 continue
             process.kill()
             removed += 1
-        except Exception:  # noqa: BLE001 - a process may exit during iteration
+        except Exception:  # noqa: BLE001, S112
             continue
     return removed
 
@@ -484,7 +485,7 @@ def start_worker_process(
     # Littéral invisible (pas de core.process : worker -I isolé, voir
     # docstring). sys.executable reste le binaire exact du parent.
     flags = 0x08000000 if os.name == "nt" else 0
-    process = subprocess.Popen(
+    process = subprocess.Popen(  # noqa: S603
         [
             sys.executable,
             "-I",
@@ -546,7 +547,8 @@ def _main(argv: list[str] | None = None) -> int:
         if port_file:
             Path(port_file).write_text(json.dumps({"port": port}), encoding="utf-8")
         server = worker._server
-        assert server is not None
+        if server is None:
+            raise RuntimeError("worker server not started")
         LOGGER.info("listening on %s upstreams=%s", port, len(worker.upstreams))
         async with server:
             await server.serve_forever()

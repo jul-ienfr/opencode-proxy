@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from typing import Any
 
@@ -30,7 +31,7 @@ def build_vpn_config(
             "free_substitution_policy": free_policy_getter(),
         }
     config = manager.get_config()
-    try:
+    with contextlib.suppress(Exception):
         for block in quality_blocks:
             if isinstance(rotation_config.get(block), dict):
                 config[block] = dict(rotation_config[block])
@@ -45,8 +46,6 @@ def build_vpn_config(
         )
         weights = rotation_config.get("egress_weights")
         config["egress_weights"] = dict(weights) if isinstance(weights, dict) else {}
-    except Exception:
-        pass
     return config
 
 

@@ -5,7 +5,7 @@ Découpe de app.protocol.mapping (T213). Le corps des fonctions est identique à
 l'octet près au monolithe d'origine ; la façade app.protocol.mapping ré-exporte
 ces symboles.
 """
-
+import contextlib
 import copy
 import hashlib
 import json
@@ -97,7 +97,7 @@ def _stable_tool_id(prefix: str, *parts: Any) -> str:
     même id. ``prefix`` garde la forme attendue par l'amont (``call_``/``toolu_``).
     """
     seed = "\x1f".join(str(p) for p in parts)
-    digest = hashlib.sha1(seed.encode("utf-8", errors="replace")).hexdigest()
+    digest = hashlib.sha1(seed.encode("utf-8", errors="replace")).hexdigest()  # noqa: S324
     return f"{prefix}{digest[:24]}"
 
 
@@ -159,7 +159,8 @@ def _drop_orphan_tool_messages(messages: list[dict], body: dict | None = None) -
                 filtered.append(m)
             else:
                 _debug(
-                    f"  [orphan] DROP tool output call_id={cid!r} — no preceding tool_call (compaction or empty-name skip)"
+                    f"  [orphan] DROP tool output call_id={cid!r} — no preceding tool_call (compaction or empty-name "
+                    f"skip)"
                 )
         else:
             filtered.append(m)
@@ -577,9 +578,12 @@ def _extract_text(content) -> str:
                 elif i.get("type") in ("video", "video_url"):
                     parts.append("[video:unsupported]")
                 elif i.get("type") == "file":
-                    parts.append(
-                        f"[file:{(i.get('file') or {}).get('filename', 'unknown') if isinstance(i.get('file'), dict) else 'unknown'}]"
+                    _file_name = (
+                        (i.get("file") or {}).get("filename", "unknown")
+                        if isinstance(i.get("file"), dict)
+                        else "unknown"
                     )
+                    parts.append(f"[file:{_file_name}]")
                 else:
                     parts.append(i.get("text", str(i)))
         return "\n".join(parts)
@@ -727,7 +731,7 @@ def _apply_anthropic_effort(result: dict, effort_level: str, model: str, *, sour
             # (défaut `omitted` = blocs vides), `blockBinding: drop_block` sur
             # 5.1+ (préfixe re-rendu entre tours, sinon 400). Opt-out : un
             # `thinking.blockBinding: false` explicite du client est respecté.
-            try:
+            with contextlib.suppress(Exception):
                 _explicit = thinking.get("blockBinding")
                 if _explicit is False:
                     # Opt-out OpenCode-only : clé consommée, pas de blockBinding.
@@ -737,8 +741,6 @@ def _apply_anthropic_effort(result: dict, effort_level: str, model: str, *, sour
                 elif _explicit is None:
                     apply_anthropic_thinking_display(thinking, model)
                 # Sinon : blockBinding explicite du client conservé tel quel.
-            except Exception:
-                pass
     _debug(f"  [thinking] {model}: output_config.effort={level} + thinking=adaptive ({source})")
     return True
 
@@ -821,10 +823,10 @@ def _enforce_cache_breakpoint_limit(result: dict) -> dict:
         if isinstance(content, list):
             for p in content:
                 if _cc_is_set(p):
-                    slots.append(p)
+                    slots.append(p)  # noqa: PERF401
     for t in tools or []:
         if _cc_is_set(t):
-            slots.append(t)
+            slots.append(t)  # noqa: PERF401
 
     excess = total - ANTHROPIC_MAX_CACHE_BREAKPOINTS
 
@@ -925,7 +927,8 @@ def _restructure_for_cache(oai_body: dict, model_id: str) -> dict:
     sys_content = messages[sys_idx].get("content", "")
     if not isinstance(sys_content, str) or len(sys_content) < CACHE_MIN_PROMPT_SIZE:
         _debug(
-            f"  [cache-restructure] skipped: sys_content len={len(sys_content) if isinstance(sys_content, str) else 0} < min={CACHE_MIN_PROMPT_SIZE}"
+            f"  [cache-restructure] skipped: sys_content len={len(sys_content) if isinstance(sys_content, str) else 0} "
+            f"< min={CACHE_MIN_PROMPT_SIZE}"
         )
         return oai_body  # Small prompt, no need to restructure
 
@@ -961,7 +964,8 @@ def _restructure_for_cache(oai_body: dict, model_id: str) -> dict:
 
     oai_body["messages"] = new_messages
     _debug(
-        f"  [cache-restructure] split at point={split_point}: static={len(static_part)} dynamic={len(dynamic_part)} chars"
+        f"  [cache-restructure] split at point={split_point}: static={len(static_part)} dynamic={len(dynamic_part)} "
+        f"chars"
     )
     _log(f"  [cache] split system prompt: static={len(static_part)} dynamic={len(dynamic_part)} chars")
     return oai_body
@@ -1137,7 +1141,7 @@ def _normalize_tool_schema(schema: dict, model: str = "") -> dict:
                     if isinstance(target, dict):
                         resolved = copy.deepcopy(target)
                         for k, v in node.items():
-                            if k not in ("$ref", "$defs", "definitions"):
+                            if k not in ("$ref", "$defs", "definitions"):  # noqa: SIM102
                                 if k not in resolved:
                                     resolved[k] = copy.deepcopy(v)
                         return _norm(resolved, depth + 1, defs)
@@ -1176,9 +1180,8 @@ def _normalize_tool_schema(schema: dict, model: str = "") -> dict:
                         node[key] = filtered
                 if key in node:
                     node[key] = [_norm(x, depth + 1, defs) for x in node[key]]
-        if prof["strip_format"] and "format" in node:
-            if node["format"] not in ("date-time",):
-                node.pop("format")
+        if prof["strip_format"] and "format" in node and node["format"] not in ("date-time",):
+            node.pop("format")
         if "enum" in node and isinstance(node["enum"], list) and len(node["enum"]) == 0:
             node.pop("enum")
         if "description" in node and isinstance(node["description"], str):
@@ -1263,9 +1266,8 @@ def _normalize_tool_schema(schema: dict, model: str = "") -> dict:
             and "items" in node
             and isinstance(node["items"], dict)
             and "type" not in node["items"]
-        ):
-            if not any(k in node["items"] for k in ("anyOf", "oneOf", "$ref")):
-                node["items"]["type"] = "string"
+        ) and not any(k in node["items"] for k in ("anyOf", "oneOf", "$ref")):
+            node["items"]["type"] = "string"
         # 18. Strip TOTAL de `pattern` en strict — 400
         # invalid_request_error garanti sur la jambe Responses sinon
         # (route free, provider Console). Hors strict (profils permissifs
@@ -1307,9 +1309,9 @@ def _normalize_tool_schema(schema: dict, model: str = "") -> dict:
         if isinstance(defs, dict):
             for dk, dv in defs.items():
                 if dk not in ("$defs", "definitions") and isinstance(dv, dict):
-                    merged_defs[dk] = dv
+                    merged_defs[dk] = dv  # noqa: PERF403
         for k, v in defs_local.items():
-            merged_defs[k] = v
+            merged_defs[k] = v  # noqa: PERF403
         if "properties" in node and isinstance(node["properties"], dict):
             for k in list(node["properties"].keys()):
                 node["properties"][k] = _norm(node["properties"][k], depth + 1, merged_defs)

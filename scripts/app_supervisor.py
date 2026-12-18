@@ -16,6 +16,7 @@ Exemples :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import os
 import signal
@@ -28,6 +29,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
+
 from core.process import popen_hidden, python_executable  # noqa: E402
 
 APP = os.environ.get("OPENCODE_APP_ENTRY") or os.path.join(ROOT, "opencode.py")
@@ -76,11 +78,8 @@ class _LineLog:
                 pass
 
     def close(self) -> None:
-        with self._lock:
-            try:
-                self._fh.close()
-            except (OSError, ValueError):
-                pass
+        with self._lock, contextlib.suppress(OSError, ValueError):
+            self._fh.close()
 
 
 def _pump(stream, log: _LineLog) -> None:
@@ -90,10 +89,8 @@ def _pump(stream, log: _LineLog) -> None:
     except (OSError, ValueError):
         pass
     finally:
-        try:
+        with contextlib.suppress(OSError, ValueError):
             stream.close()
-        except (OSError, ValueError):
-            pass
 
 
 def _health_ok(timeout: float = 1.0) -> bool:
@@ -116,19 +113,15 @@ def _wait_health(limit_s: float) -> float | None:
 def _terminate(proc: subprocess.Popen, grace_s: float = 10.0) -> None:
     if proc.poll() is not None:
         return
-    try:
+    with contextlib.suppress(OSError):
         proc.terminate()
-    except OSError:
-        pass
     try:
         proc.wait(timeout=grace_s)
         return
     except subprocess.TimeoutExpired:
         pass
-    try:
+    with contextlib.suppress(OSError):
         proc.kill()
-    except OSError:
-        pass
 
 
 def _spawn(out: _LineLog, err: _LineLog) -> subprocess.Popen:
@@ -163,10 +156,8 @@ def run(health_timeout: float = 25.0, once: bool = False, force: bool = False) -
     for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
         sig = getattr(signal, name, None)
         if sig is not None:
-            try:
+            with contextlib.suppress(OSError, ValueError):
                 signal.signal(sig, _handle_signal)
-            except (OSError, ValueError):
-                pass
 
     delay = RESTART_DELAY_S
     restarts = 0
@@ -226,10 +217,8 @@ def run(health_timeout: float = 25.0, once: bool = False, force: bool = False) -
                         break
                 time.sleep(0.5)
             _terminate(proc)
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(PID_FILE)
-            except OSError:
-                pass
             if stopping.is_set():
                 break
             code = proc.returncode

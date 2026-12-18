@@ -20,7 +20,7 @@ le log corrélé.
 Offline : doubles _Station (même forme que test_pool_station_set),
 _launch_rotation spybée, jamais de docker.
 """
-
+import contextlib
 import time
 
 import pytest
@@ -299,9 +299,7 @@ class TestUpstreamEvent:
         pool._launch_rotation(s1)
         assert len(pool._pending) == n_pending + 1
         # Nettoie la file pour ne pas laisser d'entrée orpheline.
-        try:
+        with contextlib.suppress(Exception):
             while True:
                 pool._rotation_queue.get_nowait()
-        except Exception:
-            pass
         pool._pending.discard(s1._station)

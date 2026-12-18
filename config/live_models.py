@@ -36,6 +36,7 @@ la configuration locale historique (``thinking.effort_caps``).
 
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
 import logging
 import threading
@@ -145,10 +146,8 @@ def load_persisted(
         if available_ids is not None:
             _STATE["available_ids"] = {str(x).strip().lower() for x in available_ids if str(x).strip()}
             _STATE["initialized"] = True
-        try:
+        with contextlib.suppress(TypeError, ValueError):
             _STATE["revision"] = max(int(revision or 0), _STATE["revision"])
-        except (TypeError, ValueError):
-            pass
 
 
 def persisted() -> dict[str, Any]:
@@ -488,7 +487,7 @@ def build_snapshot(
 
     for model_id in sorted(available):
         if model_id not in {m.strip().lower() for m in current_models}:
-            added_ids.append(model_id)
+            added_ids.append(model_id)  # noqa: PERF401
 
     # Garde-fou anti-relevé tronqué : si une jambe répond 200 avec une liste
     # incomplète (maintenance, incident), retirer 80 % du catalogue d'un coup
@@ -716,21 +715,17 @@ def apply_snapshot(
         free_model_pool[:] = sorted(free_models)
 
     if callable(cache_clear_fn):
-        try:
+        with contextlib.suppress(Exception):
             cache_clear_fn()
-        except Exception:
-            pass
 
     if log and (added or removed or migrated):
-        try:
+        with contextlib.suppress(Exception):
             log.info(
                 "[live-models] applied: added=%d removed=%d migrated=%d",
                 len(added),
                 len(removed),
                 len(migrated),
             )
-        except Exception:
-            pass
     return {
         "added": added,
         "removed": removed,

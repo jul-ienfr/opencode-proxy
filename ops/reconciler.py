@@ -49,10 +49,7 @@ def decide(
     actual: ActualSlot | None,
 ) -> ReconcileDecision:
     provider = str(desired.provider)
-    if isinstance(desired, DesiredStationSpec):
-        slot_id = int(desired.station)
-    else:
-        slot_id = 0
+    slot_id = int(desired.station) if isinstance(desired, DesiredStationSpec) else 0
     if actual is None:
         return ReconcileDecision(provider, slot_id, "create", "missing")
     if not actual.running:

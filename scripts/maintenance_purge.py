@@ -16,6 +16,7 @@ Par défaut le script est en **dry-run** : il compte et n'écrit rien. Utiliser
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import os
 import sqlite3
@@ -72,10 +73,8 @@ def purge_registry(path: str, *, apply: bool, days: int = REGISTRY_RETENTION_DAY
             "DELETE FROM incidents WHERE ended_at IS NOT NULL AND ended_at<?",
             (cutoff,),
         )
-        try:
+        with contextlib.suppress(sqlite3.Error):
             conn.execute("DELETE FROM slo_samples WHERE sampled_at<?", (now - SLO_RETENTION_DAYS * 86400,))
-        except sqlite3.Error:
-            pass
         conn.commit()
         _checkpoint(conn, path)
         conn.execute("PRAGMA optimize")
@@ -132,10 +131,8 @@ def purge_requests(
     conn = _connect(path, read_only=False)
     try:
         conn.execute("DELETE FROM requests WHERE timestamp<?", (cutoff,))
-        try:
+        with contextlib.suppress(sqlite3.Error):
             conn.execute("DELETE FROM free_model_usage WHERE timestamp<?", (cutoff,))
-        except sqlite3.Error:
-            pass
         conn.commit()
         _checkpoint(conn, path)
         size = os.path.getsize(path) if os.path.exists(path) else 0

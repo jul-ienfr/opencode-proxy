@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from typing import Any
 
@@ -55,10 +56,8 @@ def register_vpn_control_routes(
         paused = bool(body.get("paused"))
         engine_getter().paused = paused
         if debug_logger is not None:
-            try:
+            with contextlib.suppress(Exception):
                 debug_logger(f"  [vpn] rotation_paused → {paused}")
-            except Exception:
-                pass
         return {"ok": True, "paused": paused}
 
 

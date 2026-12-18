@@ -15,7 +15,7 @@ import os
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 LOCK_SUFFIX = ".lock"
@@ -52,14 +52,10 @@ def _env_lock(path: Path) -> Iterator[None]:
     try:
         yield
     finally:
-        try:
+        with suppress(OSError):
             os.close(fd)
-        except OSError:
-            pass
-        try:
+        with suppress(OSError):
             lock.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 def read_env(path: str | Path) -> dict[str, str]:
@@ -117,10 +113,8 @@ def update_env(path: str | Path, updates: dict[str, str]) -> None:
                 last_exc = exc
                 time.sleep(0.05 * (attempt + 1))
         if last_exc is not None:
-            try:
+            with suppress(OSError):
                 tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
             raise last_exc
 
 

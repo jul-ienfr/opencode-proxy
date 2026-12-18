@@ -45,7 +45,9 @@ def test_tunnel_changes_reject_old_and_inflight_proof(attribute, value):
 def test_pool_verdict_separates_dispatch_and_recent_proof(monkeypatch):
     st = station()
     monkeypatch.setattr(evidence.time, "time", lambda: 110)
-    pool = SimpleNamespace(station_usable=lambda st, model: True, _non_routable_reason=lambda st, model: "quota=daily-bucket-exhausted")
+    pool = SimpleNamespace(
+        station_usable=lambda st, model: True, _non_routable_reason=lambda st, model: "quota=daily-bucket-exhausted"
+    )
 
     def verdict():
         return FreeIPPool.client_station_verdict(pool, st, MODEL)
@@ -70,7 +72,14 @@ def test_pool_verdict_separates_dispatch_and_recent_proof(monkeypatch):
 @pytest.mark.asyncio
 async def test_watchdog_never_refreshes_proof_by_polling(tmp_path):
     proof = {"source": "free-client", "status": 200, "model": MODEL, "at": 100, "egress_ip": "1.2.3.4"}
-    row = {"station": 1, "status": "connected", "current_ip": "1.2.3.4", "model": MODEL, "client_usable": True, "last_evidence": proof}
+    row = {
+        "station": 1,
+        "status": "connected",
+        "current_ip": "1.2.3.4",
+        "model": MODEL,
+        "client_usable": True,
+        "last_evidence": proof,
+    }
     payload = {"stations": [row]}
     now = 110
     probe = HttpStationProbe(fetch=lambda: payload, clock=lambda: now)

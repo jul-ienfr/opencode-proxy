@@ -19,7 +19,7 @@ import urllib.request
 
 
 def api_key() -> str:
-    for line in open("credentials.env", encoding="utf-8-sig"):
+    for line in open("credentials.env", encoding="utf-8-sig"):  # noqa: SIM115
         if line.startswith("VPN_CONTROL_API_KEY="):
             return line.split("=", 1)[1].strip()
     raise SystemExit("VPN_CONTROL_API_KEY absent de credentials.env")
@@ -82,7 +82,7 @@ def wait_proxy(port: int) -> str | None:
             status = json.load(urllib.request.urlopen(req, timeout=4)).get("status")
             if status == "running":
                 return None
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110
             pass
         time.sleep(2)
     return "status indisponible"

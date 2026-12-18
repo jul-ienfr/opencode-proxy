@@ -1,3 +1,4 @@
+import contextlib
 import json
 import logging
 import os
@@ -38,8 +39,10 @@ except ImportError:
 Contrat config — audit F-H4:
 - YAML (config.yaml) = source primaire (upstream, routing, models, ip_rotation, geo, cache, etc.)
 - ENV (.env) = secrets only (OPENCODE_API_KEY, OPENCODE_PROXY, DASHBOARD_TOKEN, OPENCODE_GO_*, PROXY)
-- ENV_DIVERGENCE guard: warn when VPN_*/GEO_* env differs from .env file (compose children inherit process env, file not reloaded)
-- Hot-reload: maybe_reload_custom_routes() poll 5s (vs inotify: cross-platform Windows/Linux, cheap mtime stat, no watchdog dep)
+- ENV_DIVERGENCE guard: warn when VPN_*/GEO_* env differs from .env file (compose children inherit process env, file not
+reloaded)
+- Hot-reload: maybe_reload_custom_routes() poll 5s (vs inotify: cross-platform Windows/Linux, cheap mtime stat, no
+watchdog dep)
 """
 
 logger = logging.getLogger(__name__)
@@ -81,11 +84,9 @@ def _yaml_for_disk(data):
     import copy as _copy
 
     out = _copy.deepcopy(data) if isinstance(data, dict) else data
-    try:
+    with contextlib.suppress(Exception):
         if isinstance(out.get("ip_rotation"), dict):
             out["ip_rotation"].pop("control_api_key", None)
-    except Exception:
-        pass
     return out
 
 
@@ -111,7 +112,7 @@ def load_yaml_config() -> dict:
             # [perf boot] libyaml (CSafeLoader) parse config.yaml ~10x plus
             # vite que le loader Python ; fallback pur si absent.
             _loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-            _yaml_data = yaml.load(f, Loader=_loader) or {}
+            _yaml_data = yaml.load(f, Loader=_loader) or {}  # noqa: S506
         try:
             _config_yaml_mtime = os.path.getmtime(CONFIG_PATH)
         except OSError:
@@ -121,7 +122,7 @@ def load_yaml_config() -> dict:
         # (ou CONTROL_API_KEY) prime sur config.yaml — permet de sortir la clé
         # du YAML versionné vers .env / secret manager sans casser le boot.
         # Le YAML reste fallback (compat), mais un warning rappelle de migrer.
-        try:
+        with contextlib.suppress(Exception):
             _env_ck = (os.getenv("VPN_CONTROL_API_KEY") or os.getenv("CONTROL_API_KEY") or "").strip()
             if _env_ck and isinstance(_yaml_data.get("ip_rotation"), dict):
                 if str(_yaml_data["ip_rotation"].get("control_api_key") or "") != _env_ck:
@@ -132,10 +133,9 @@ def load_yaml_config() -> dict:
                 and str(_yaml_data["ip_rotation"].get("control_api_key") or "").strip()
             ):
                 logger.warning(
-                    "[config] control_api_key en clair dans config.yaml — migrez vers VPN_CONTROL_API_KEY dans .env (chmod 600, gitignoré)"
+                    "[config] control_api_key en clair dans config.yaml — migrez vers VPN_CONTROL_API_KEY dans .env "
+                    "(chmod 600, gitignoré)"
                 )
-        except Exception:
-            pass
         # F-H6: generate control_api_key once if empty (boot single-flight, portalocker if available)
         try:
             _ir = _yaml_data.get("ip_rotation", {})
@@ -149,7 +149,7 @@ def load_yaml_config() -> dict:
                 try:
                     import portalocker  # type: ignore
 
-                    _lock_file = open(CONFIG_PATH + ".lock", "a+", encoding="utf-8")
+                    _lock_file = open(CONFIG_PATH + ".lock", "a+", encoding="utf-8")  # noqa: SIM115
                     portalocker.lock(_lock_file, portalocker.LOCK_EX)
                     _lock_acquired = True
                     # Re-read under lock: another worker may have just generated it
@@ -177,15 +177,11 @@ def load_yaml_config() -> dict:
                                 sort_keys=False,
                             )
                             _wf.flush()
-                            try:
+                            with contextlib.suppress(OSError):
                                 os.fsync(_wf.fileno())
-                            except OSError:
-                                pass
                         os.replace(tmp, CONFIG_PATH)
-                        try:
+                        with contextlib.suppress(OSError):
                             _config_yaml_mtime = os.path.getmtime(CONFIG_PATH)
-                        except OSError:
-                            pass
                         logger.info("[config] generated control_api_key (persisted to config.yaml)")
                         # warm-avalanche: resync immédiat credentials.env (évite window divergent)
                         try:
@@ -193,7 +189,7 @@ def load_yaml_config() -> dict:
 
                             _scak()
                         except Exception:
-                            try:
+                            with contextlib.suppress(Exception):
                                 _creds = os.path.join(ROOT, "credentials.env")
                                 _up = _new_key
                                 # inline upsert fallback
@@ -213,8 +209,6 @@ def load_yaml_config() -> dict:
                                     _lines.append(f"VPN_CONTROL_API_KEY={_up}\n")
                                 with open(_creds, "w", encoding="utf-8") as _wf2:
                                     _wf2.writelines(_lines)
-                            except Exception:
-                                pass
                 except ImportError:
                     # No portalocker — atomic save without lock (single-worker safe)
                     tmp = CONFIG_PATH + ".tmp"
@@ -227,37 +221,27 @@ def load_yaml_config() -> dict:
                             sort_keys=False,
                         )
                         _wf.flush()
-                        try:
+                        with contextlib.suppress(OSError):
                             os.fsync(_wf.fileno())
-                        except OSError:
-                            pass
                     os.replace(tmp, CONFIG_PATH)
-                    try:
+                    with contextlib.suppress(OSError):
                         _config_yaml_mtime = os.path.getmtime(CONFIG_PATH)
-                    except OSError:
-                        pass
                     logger.info("[config] generated control_api_key (persisted, no lock)")
-                    try:
+                    with contextlib.suppress(Exception):
                         from scripts.make_credentials_env import _sync_control_api_key as _scak2
 
                         _scak2()
-                    except Exception:
-                        pass
                 except Exception as _e:
                     logger.warning("[config] control_api_key generation race: %s", _e)
                 finally:
                     if _lock_acquired and _lock_file is not None:
-                        try:
+                        with contextlib.suppress(Exception):
                             import portalocker
 
                             portalocker.unlock(_lock_file)
                             _lock_file.close()
-                            try:
+                            with contextlib.suppress(OSError):
                                 os.remove(CONFIG_PATH + ".lock")
-                            except OSError:
-                                pass
-                        except Exception:
-                            pass
         except Exception as _e:
             logger.debug("[config] control_api_key ensure skipped: %s", _e)
         return _yaml_data
@@ -345,13 +329,17 @@ def save_yaml_config():
         # (test_persist_drops_purged_id_from_config_models). On retire les
         # ids tombstonés restaurés ci-dessus, et on ne les restaure pas.
         try:
-            _purged_now = {str(x).strip().lower() for x in (globals().get("PURGED_IDS") or set()) if isinstance(x, str) and x.strip()}
+            _purged_now = {
+                str(x).strip().lower()
+                for x in (globals().get("PURGED_IDS") or set())
+                if isinstance(x, str) and x.strip()
+            }
         except Exception:
             _purged_now = set()
         if _purged_now and isinstance(_yaml_data.get("models"), dict):
             for _pid in [k for k in _yaml_data["models"] if str(k).strip().lower() in _purged_now]:
                 _yaml_data["models"].pop(_pid, None)
-    except Exception:
+    except Exception:  # noqa: S110
         pass  # jamais bloquer la sauvegarde pour une fusion manquée
     # _reload_lock may not yet be defined at import time; resolve at call time
     lock = globals().get("_reload_lock")
@@ -363,10 +351,8 @@ def save_yaml_config():
         with open(tmp, "w", encoding="utf-8") as f:
             yaml.dump(_yaml_for_disk(_yaml_data), f, default_flow_style=False, allow_unicode=True, sort_keys=False)
             f.flush()
-            try:
+            with contextlib.suppress(OSError):
                 os.fsync(f.fileno())
-            except OSError:
-                pass
         # Windows : os.replace échoue si un autre process (dashboard,
         # antivirus, watcher) tient brièvement le fichier ouvert. On retente
         # quelques fois avant d'abandonner, avec un tmp unique par process.
@@ -380,35 +366,25 @@ def save_yaml_config():
                 last_exc = exc
                 time.sleep(0.1 * (_attempt + 1))
         if last_exc is not None:
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(tmp)
-            except OSError:
-                pass
             raise last_exc
-        try:
+        with contextlib.suppress(OSError):
             globals()["_config_yaml_mtime"] = os.path.getmtime(CONFIG_PATH)
-        except OSError:
-            pass
         # [fix dirty-banner] keep dashboard's mtime in sync for background saves
         # (free-discovery, geo) — otherwise dashboard/config_yaml_dirty stays true
         # after every auto-persist even though file was written by the proxy itself.
-        try:
+        with contextlib.suppress(Exception):
             import dashboard.api as _dash  # may not be imported yet at boot
 
             if hasattr(_dash, "_config_yaml_known_mtime"):
-                try:
+                with contextlib.suppress(OSError):
                     _dash._config_yaml_known_mtime = os.path.getmtime(CONFIG_PATH)
-                except OSError:
-                    pass
-        except Exception:
-            pass
         logger.debug("[config] saved config.yaml (atomic)")
     finally:
         if lock is not None:
-            try:
+            with contextlib.suppress(RuntimeError):
                 lock.release()
-            except RuntimeError:
-                pass
 
 
 def yaml_get(section: str, key: str = None, default=None):
@@ -597,7 +573,7 @@ EGRESS_CATALOG = yaml_get("egress_catalog", default={}) or {}
 
 # [audit 2026-10-30] If the tracked YAML still carries the control key and
 # the supported source (.env / process env) provides it, scrub the file once.
-try:
+with contextlib.suppress(Exception):
     if (
         isinstance(_yaml_data.get("ip_rotation"), dict)
         and _yaml_data["ip_rotation"].get("control_api_key")
@@ -605,8 +581,6 @@ try:
     ):
         save_yaml_config()
         logger.info("[config] control_api_key scrubbed from tracked config.yaml")
-except Exception:
-    pass
 
 # [Phase 1] Normaliseur déplacé vers config/loader.py (pur).
 from config.loader import _VALID_429_ACTIONS as _VALID_429_ACTIONS  # noqa: E402
@@ -715,14 +689,7 @@ def get_server_compaction(key: str | None = None, default=None):
         return default
     if key == "enabled":
         return bool(cfg["enabled"]) if isinstance(cfg["enabled"], bool) else default
-    if key in (
-        "native_passthrough",
-        "keep_tail",
-        "summary_paid_bypass",
-        "tiny_retry",
-        "summary_lean",
-        "auto",
-    ):
+    if key in ("native_passthrough", "keep_tail", "summary_paid_bypass", "tiny_retry", "summary_lean", "auto",):
         v = cfg[key]
         return bool(v) if isinstance(v, bool) else default
     if key == "class_policy":
@@ -866,7 +833,7 @@ from config.loader import _normalize_free_parallel as _normalize_free_parallel  
 
 FREE_PARALLEL: dict = _normalize_free_parallel(IP_ROTATION.get("free_parallel", {}))
 # back-fill IP_ROTATION mirror so save_yaml keeps it
-try:
+with contextlib.suppress(Exception):
     if "free_parallel" not in IP_ROTATION or not isinstance(IP_ROTATION.get("free_parallel"), dict):
         IP_ROTATION["free_parallel"] = dict(FREE_PARALLEL)
     else:
@@ -876,8 +843,6 @@ try:
     sec = _yaml_data.get("ip_rotation")
     if isinstance(sec, dict):
         sec["free_parallel"] = dict(FREE_PARALLEL)
-except Exception:
-    pass
 
 
 def get_free_parallel() -> dict:
@@ -889,7 +854,7 @@ def free_parallel_enabled() -> bool:
 
 
 # ── Server ──────────────────────────────────────────────────────────
-HOST = _env("OPENCODE_HOST", yaml_get("server", "host", "0.0.0.0"))
+HOST = _env("OPENCODE_HOST", yaml_get("server", "host", "0.0.0.0"))  # noqa: S104
 PORT = _env_int("OPENCODE_PORT", yaml_get("server", "port", 4000))
 # [P6] WEB_PORT supprimé : rien n'a jamais écouté sur :8082 — le dashboard
 # est servi par le port principal (PORT).
@@ -1128,7 +1093,7 @@ CATALOG_ROUTES = _load_catalog_routes()
 # [audit 2026-10-30] Gemini models are not in the manual `models:` table but
 # the catalogue knows their native base. Seed them so `_route_for` can resolve
 # them; `app.protocol.gemini` appends the :generateContent method.
-try:
+with contextlib.suppress(Exception):
     for _prov_rows in (CATALOG_ROUTES or {}).values():
         for _mid, _route in (_prov_rows or {}).items():
             if not isinstance(_route, dict) or _route.get("protocol") != "gemini":
@@ -1138,8 +1103,6 @@ try:
             _base = str(_route.get("base_url") or "").strip()
             if _base:
                 MODELS[_mid] = {"endpoint": _base, "protocol": "gemini"}
-except Exception:
-    pass
 
 
 def _catalog_unsupported_families() -> dict:
@@ -1296,7 +1259,7 @@ def _resolve_model_endpoint(model_id: str, model_data: dict, protocol: str) -> s
     # [audit 2026-10-30] Gemini uses the catalogue's per-model native base;
     # a legacy/injected `api` must not keep the Chat endpoint here.
     if protocol == "gemini":
-        try:
+        with contextlib.suppress(Exception):
             _is_free = str(model_id).lower().endswith("-free")
             _route = catalog_route_for(model_id, _is_free)
             if not _route:
@@ -1306,8 +1269,6 @@ def _resolve_model_endpoint(model_id: str, model_data: dict, protocol: str) -> s
             _base = str((_route or {}).get("base_url") or "").strip()
             if _base:
                 return _base
-        except Exception:
-            pass
     explicit = model_data.get("endpoint")
     if explicit:
         value = str(explicit).strip()
@@ -1595,7 +1556,7 @@ if isinstance(_purged_raw, list):
 # retired from the live catalogue made the whole mapping dead and could be
 # re-written to disk by an old process/test. Remap to the configured default
 # when it is routable, otherwise drop the entry.
-try:
+with contextlib.suppress(Exception):
     _default_free_target = str(globals().get("FREE_DISCOVERY_DEFAULT_TARGET") or "").strip()
     for _map_key, _map_target in list(FREE_MODEL_MAP.items()):
         if not isinstance(_map_target, str) or not _map_target:
@@ -1607,8 +1568,6 @@ try:
             FREE_MODEL_MAP[_map_key] = _default_free_target
         else:
             FREE_MODEL_MAP.pop(_map_key, None)
-except Exception:
-    pass
 FREE_MODELS: set = {v for v in FREE_MODEL_MAP.values() if isinstance(v, str) and v}
 # [FIX 2026-10-20] Les modèles exposés parce que **vérifiés en direct** sont
 # free par construction : `_is_free_model_route` ne les reconnaissait pas (ni
@@ -1635,8 +1594,11 @@ _FREE_DISCOVERY_URLS_CACHE = None
 # à la fin de son import : ``_cfg_settings._FREE_PROBE_GATE = _free_probe_gate``.
 # Signature: gate(announced: set, known: set, api_base_free: str) ->
 #   (accepted: set | None, probe_state: dict | None)
-#   * accepted None / gate absent / gate lève  → comportement historique
-#     (announce-only add) — fail-soft, la sonde n'est jamais bloquante.
+#   * accepted None / gate absente / gate lève  → [025 P1.E INV-7] AUCUNE
+#     promotion : les ids nouvellement annoncés ne sont pas appliqués tant
+#     que la sonde n'a pas parlé (promotion prouvée, jamais announce-only
+#     routable). Les ids déjà connus restent intacts, jamais purgés par
+#     un cycle sans verdict.
 _FREE_PROBE_GATE: Any = None
 #: Sonde des candidats free-leg découverts par le catalogue vivant. Appelée
 #: avec une liste d'ids, elle planifie un thread et ne bloque jamais le relevé.
@@ -1870,14 +1832,18 @@ def _ensure_free_models_sync() -> int:
         # [Lot A — sonde active] Si une gate runtime est DI-ifiée par
         # opencode.py, les ids ANNONCÉS sont filtrés par verdict live avant
         # l'apply (alive/limited promus, dead/not_free refusés, unknown
-        # reportés au cycle suivant). Absente / levée → comportement
-        # historique announce-only (fail-soft, jamais bloquant).
+        # reportés au cycle suivant). [025 P1.E INV-7] Absente / levée /
+        # verdict None → AUCUNE promotion ce cycle : un id annoncé mais
+        # jamais prouvé reste `unproven` non routable (l'ancien fallback
+        # announce-only le rendait routable sans preuve). Les ids déjà
+        # connus/prouvés ne sont jamais purgés par un cycle sans verdict.
         _gate = globals().get("_FREE_PROBE_GATE")
+        _gate_verdict = False
         if _gate is not None:
             try:
                 _accepted, _probe_state = _gate(set(free_ids), set(FREE_MODELS), API_BASE_FREE)
             except Exception as e:
-                logger.warning("[free-discovery] probe gate échouée (fallback announce-only): %s", e)
+                logger.warning("[free-discovery] probe gate échouée (aucune promotion ce cycle): %s", e)
                 _accepted, _probe_state = None, None
             if isinstance(_probe_state, dict):
                 _FREE_DISCOVERY_STATE["probe"] = _probe_state
@@ -1894,6 +1860,7 @@ def _ensure_free_models_sync() -> int:
                     except Exception as e:
                         logger.warning("[free-discovery] persistance verdicts sonde échouée: %s", e)
             if isinstance(_accepted, set) and _has_announced:
+                _gate_verdict = True
                 free_ids = _accepted
                 if not free_ids:
                     logger.warning(
@@ -1904,6 +1871,15 @@ def _ensure_free_models_sync() -> int:
         # des ids connus (limited périmés / jamais prouvés), mais il n'y a rien
         # à appliquer côté découverte (ne pas vider FREE_MODELS).
         if not _has_announced:
+            return 0
+        # Sans preuve live : ne rien appliquer (ni ajouter les annoncés,
+        # ni remplacer/purger les déjà connus). Le prochain cycle avec
+        # verdict décidera.
+        if not _gate_verdict:
+            logger.info(
+                "[free-discovery] sonde absente/sans verdict : 0 promotion announce-only (source=%s)",
+                source,
+            )
             return 0
         added = _apply_discovered_free_models(free_ids, source=source)
         if added or free_ids != set(_yaml_data.get("free_model_map", {}).values()):
@@ -1927,12 +1903,10 @@ def _ensure_free_models_sync() -> int:
 
 
 def _ensure_free_models_async():
-    try:
+    with contextlib.suppress(Exception):
         import threading as _th
 
         _th.Thread(target=_ensure_free_models_sync, daemon=True).start()
-    except Exception:
-        pass
 
 
 # [P4 race boot] _reload_lock défini AVANT le spawn des threads discovery
@@ -2031,7 +2005,7 @@ def _load_live_models_persisted() -> None:
         return
     if not isinstance(data, dict):
         return
-    try:
+    with contextlib.suppress(Exception):
         _live_models.load_persisted(
             # [026/T012] `announced` est restauré : sans cela, un modèle déjà
             # absent avant le redémarrage (ex. seaglass-alpha-free, retiré de
@@ -2044,8 +2018,6 @@ def _load_live_models_persisted() -> None:
             revision=int(data.get("revision") or 0),
             available_ids=(data.get("available_ids") if "available_ids" in data else None),
         )
-    except Exception:
-        pass
 
 
 def _save_live_models_persisted() -> None:
@@ -2059,10 +2031,8 @@ def _save_live_models_persisted() -> None:
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=1)
             fh.flush()
-            try:
+            with contextlib.suppress(Exception):
                 os.fsync(fh.fileno())
-            except Exception:
-                pass
         os.replace(tmp, _LIVE_MODELS_STATE_PATH)
     except Exception as exc:
         logger.debug("[live-models] persist state failed: %s", exc)
@@ -2178,13 +2148,11 @@ def refresh_live_models_sync(force_catalog: bool = False) -> dict[str, Any]:
             )
             # Conserver l'inventaire précédent : sinon /v1/models masquerait
             # les modèles absents du relevé tronqué, sans les retirer.
-            try:
+            with contextlib.suppress(Exception):
                 _prev_available = _live_models.get_state().get("available") or {}
                 for _mid, _row in _prev_available.items():
                     if _mid in MODELS and _mid not in snapshot["available"]:
                         snapshot["available"][_mid] = _row
-            except Exception:
-                pass
 
         with _reload_lock:
             apply_result = _live_models.apply_snapshot(
@@ -2205,10 +2173,8 @@ def refresh_live_models_sync(force_catalog: bool = False) -> dict[str, Any]:
             # Les capabilities (web-search, etc.) ne sont pas dans le relevé :
             # on les fusionne avec la même source que les entrées config.
             for mid in list(apply_result.get("added") or ()) + list(apply_result.get("migrated") or ()):
-                try:
+                with contextlib.suppress(Exception):
                     MODELS[mid]["capabilities"] = get_model_capabilities(mid, MODELS[mid])  # type: ignore[assignment]
-                except Exception:
-                    pass
         _probe_new = globals().get("_FREE_PROBE_NEW")
         _candidate_ids = [
             mid
@@ -2288,7 +2254,7 @@ def load_routes():
     """
     routes = {}
     if not DISABLE_MAPPING:
-        alias_reverse = {}
+        alias_reverse: dict[str, list[str]] = {}
         for alias, canonical in ALIASES.items():
             alias_reverse.setdefault(canonical, []).append(alias)
 
@@ -2297,7 +2263,7 @@ def load_routes():
             match_keywords = [model_id]
             prefix = model_id.split("-")[0]
             for alias in alias_reverse.get(prefix, []):
-                match_keywords.append(model_id.replace(prefix, alias, 1))
+                match_keywords.append(model_id.replace(prefix, alias, 1))  # noqa: PERF401
             routes[key] = {"match": match_keywords, "model": model_id}
 
     # Collect all match patterns from custom routes
@@ -2321,7 +2287,7 @@ def load_routes():
 
     # Custom user-defined routes (added AFTER cleanup so they always survive)
     for key, value in CUSTOM_ROUTES.items():
-        routes[key] = value
+        routes[key] = value  # noqa: PERF403
 
     # Model route overrides
     routes["opus"] = {
@@ -2459,10 +2425,8 @@ def save_api_keys(configs: list[dict]):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(clean, f, indent=2, ensure_ascii=False)
         f.flush()
-        try:
+        with contextlib.suppress(OSError):
             os.fsync(f.fileno())
-        except OSError:
-            pass
     os.replace(tmp, API_KEYS_PATH)
     API_KEYS[:] = clean  # Atomic replacement — readers never see empty list
 
@@ -2515,10 +2479,8 @@ def _bump_route_version_unlocked():
     """Variante SANS verrou — à n'appeler QUE en tenant déjà _reload_lock."""
     global ROUTE_VERSION
     ROUTE_VERSION += 1
-    try:
+    with contextlib.suppress(AttributeError):
         get_model_config.cache_clear()
-    except AttributeError:
-        pass
 
 
 def _bump_route_version():
@@ -2565,7 +2527,7 @@ def maybe_reload_custom_routes():
         cr_changed = cr_mtime != _custom_routes_mtime
         # Pre-load new custom routes outside lock (I/O)
         new_cr = None
-        if cr_changed or cfg_changed:
+        if cr_changed or cfg_changed:  # noqa: SIM102
             # load_custom_routes reads _yaml_data; if cfg changed we reload yaml first under lock,
             # so defer new_cr load until after yaml reload. For now, placeholder.
             if not cfg_changed:
@@ -2597,14 +2559,12 @@ def maybe_reload_custom_routes():
                     # hot-reload : sinon retirer `control_api_key` du YAML
                     # (migration vers .env) le faisait disparaître du miroir
                     # IP_ROTATION au premier reload, sans redémarrage.
-                    try:
+                    with contextlib.suppress(Exception):
                         _env_ck_reload = (
                             os.getenv("VPN_CONTROL_API_KEY") or os.getenv("CONTROL_API_KEY") or ""
                         ).strip()
                         if _env_ck_reload and isinstance(new_yaml.get("ip_rotation"), dict):
                             new_yaml["ip_rotation"]["control_api_key"] = _env_ck_reload
-                    except Exception:
-                        pass
                     # IP_ROTATION in-place (keep object identity)
                     new_ip = new_yaml.get("ip_rotation", {}) if isinstance(new_yaml.get("ip_rotation"), dict) else {}
                     # Fix P2: snapshot old server_countries AVANT clear/update
@@ -2614,19 +2574,15 @@ def maybe_reload_custom_routes():
                     if isinstance(new_ip, dict):
                         IP_ROTATION.update(new_ip)
                     # [plan v2 auto-sync] ensure auto flag + WARN on divergence (idempotent)
-                    try:
-                        _ensure_auto_max_free_attempts_warn(IP_ROTATION, source="reload")
-                    except Exception:
-                        pass
+                    with contextlib.suppress(Exception):
+                        _ensure_auto_max_free_attempts_warn(IP_ROTATION, new_yaml, source="reload")
                     # free_parallel in-place (hot-reload without restart)
-                    try:
+                    with contextlib.suppress(Exception):
                         _norm = _normalize_free_parallel(IP_ROTATION.get("free_parallel", {}))
                         FREE_PARALLEL.clear()
                         FREE_PARALLEL.update(_norm)
                         # keep IP_ROTATION mirror normalized
                         IP_ROTATION["free_parallel"] = dict(_norm)
-                    except Exception:
-                        pass
                     # GEO in-place
                     geo_sec = new_yaml.get("geo", {}) if isinstance(new_yaml.get("geo"), dict) else {}
                     GEO_ENABLED = bool(geo_sec.get("enabled", False))
@@ -2642,7 +2598,7 @@ def maybe_reload_custom_routes():
                     _bump_geo_cache()
                     GEO_ALLOW_DIRECT_WHEN_COMPATIBLE = bool(geo_sec.get("allow_direct_when_compatible", True))
                     # v3.3: WEB_SEARCH_NATIVE_MODELS hot-reload
-                    try:
+                    with contextlib.suppress(Exception):
                         new_wsn = new_yaml.get(
                             "web_search_native",
                             [
@@ -2653,10 +2609,8 @@ def maybe_reload_custom_routes():
                         )
                         if isinstance(new_wsn, list) and new_wsn:
                             WEB_SEARCH_NATIVE_MODELS[:] = new_wsn
-                    except Exception:
-                        pass
                     # go_only_ids hot-reload (in-place set — discovery filter stays live)
-                    try:
+                    with contextlib.suppress(Exception):
                         _fd_sec = (
                             new_yaml.get("free_discovery", {})
                             if isinstance(new_yaml.get("free_discovery"), dict)
@@ -2666,10 +2620,8 @@ def maybe_reload_custom_routes():
                         if isinstance(_new_goi, list):
                             GO_ONLY_IDS.clear()
                             GO_ONLY_IDS.update(str(x).strip().lower() for x in _new_goi if str(x).strip())
-                    except Exception:
-                        pass
                     # purged_ids hot-reload (in-place set — tombeaux de purge vivants)
-                    try:
+                    with contextlib.suppress(Exception):
                         _new_pur = (
                             new_yaml.get("free_discovery", {})
                             if isinstance(new_yaml.get("free_discovery"), dict)
@@ -2678,10 +2630,8 @@ def maybe_reload_custom_routes():
                         if isinstance(_new_pur, list):
                             PURGED_IDS.clear()
                             PURGED_IDS.update(x.strip().lower() for x in _new_pur if isinstance(x, str) and x.strip())
-                    except Exception:
-                        pass
                     # P2: server_countries change → regen .env via make_credentials_env
-                    try:
+                    with contextlib.suppress(Exception):
                         _old_sc = _old_sc_snapshot  # snapshot pris avant IP_ROTATION.clear()
                         _new_sc = new_ip.get("server_countries", "")
                         if _old_sc != _new_sc and _new_sc:
@@ -2694,7 +2644,7 @@ def maybe_reload_custom_routes():
 
                             def _regen_env() -> None:
                                 try:
-                                    _r = _sp2.run(
+                                    _r = _sp2.run(  # noqa: S603
                                         [
                                             __import__("sys").executable,
                                             os.path.join(ROOT, "scripts", "make_credentials_env.py"),
@@ -2715,8 +2665,6 @@ def maybe_reload_custom_routes():
                                     logging.warning("[config] .env regen failed: %s", _e2)
 
                             _th2.Thread(target=_regen_env, daemon=True, name="env-regen").start()
-                    except Exception:
-                        pass
                     logging.info(
                         "[config] reloaded config.yaml geo.enabled=%s version=%s policies=%d allow_direct=%s",
                         GEO_ENABLED,

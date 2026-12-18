@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Callable
 from typing import Any
@@ -20,10 +21,8 @@ def register_event_routes(
     @app.get("/api/events")
     async def event_stream(request: Request):
         manager = event_manager_getter()
-        try:
+        with contextlib.suppress(Exception):
             manager.bind_loop(asyncio.get_running_loop())
-        except Exception:
-            pass
         try:
             queue = await manager.subscribe()
         except RuntimeError as exc:
@@ -37,10 +36,8 @@ def register_event_routes(
                 )
             raise
         if debug_logger is not None:
-            try:
+            with contextlib.suppress(Exception):
                 debug_logger("  [sse] new SSE subscriber")
-            except Exception:
-                pass
 
         async def event_generator():
             try:

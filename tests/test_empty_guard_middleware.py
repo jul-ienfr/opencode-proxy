@@ -98,7 +98,8 @@ class TestGuard:
         """
         frame = (
             b'event: error\ndata: {"type":"error","error":{"type":"rate_limit_error",'
-            b'"message":"upstream_free_empty_response: free model produced no output on all stations. Retry later."}}\n\n'
+            b'"message":"upstream_free_empty_response: free model produced no output on all stations. Retry '
+            b'later."}}\n\n'
         )
         sent = _run(_app(_start(), _body(frame)))
         start = [m for m in sent if m.get("type") == "http.response.start"][0]

@@ -20,6 +20,8 @@ conversions chat↔responses) sont injectés par le délégué ``opencode.py``.
 
 from __future__ import annotations
 
+import contextlib
+
 
 def summarizer_headers(is_free, protocol, endpoint="", *, official_headers_fn=None, paid_headers_fn=None):
     """Headers du résumeur : Bearer public (free) ou clé payante (paid)."""
@@ -62,7 +64,7 @@ async def summarizer_request(
                 raise RuntimeError("no paid transport injected")
             return await do_paid_fn(endpoint, body, headers, protocol)
         _wire = body
-        if "/responses" in (endpoint or "") and isinstance(body, dict) and "messages" in body:
+        if "/responses" in (endpoint or "") and isinstance(body, dict) and "messages" in body:  # noqa: SIM102
             if callable(chat_to_responses_fn):
                 try:
                     _wire = chat_to_responses_fn(body)
@@ -72,10 +74,8 @@ async def summarizer_request(
             raise RuntimeError("no free transport injected")
         _resp, _hdr = await do_free_fn(endpoint, _wire, headers)
         if callable(normalize_response_fn):
-            try:
+            with contextlib.suppress(Exception):
                 _resp = await normalize_response_fn(_resp, endpoint, _wire)
-            except Exception:
-                pass
         return _resp, _hdr
     except Exception as exc:
         raise exc
@@ -136,9 +136,7 @@ def should_use_tunnel(*, is_free, geo_force_tunnel=False, geo_require_vpn=False,
             return True
         if is_free and bool(vpn_on):
             return True
-        if (not is_free) and bool(geo_require_vpn):
-            return True
-        return False
+        return bool(not is_free and bool(geo_require_vpn))
     except Exception:
         return False
 

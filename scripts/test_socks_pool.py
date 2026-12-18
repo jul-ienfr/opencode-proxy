@@ -127,15 +127,34 @@ def main(argv: list[str] | None = None) -> int:
         try:
             egress = egress_ip(proxy, max(5.0, min(args.timeout, 15.0)), impersonate, fp)
         except Exception as exc:
-            return {"host": host, "country": server.get("country"), "egress": "", "status": "dead", "error": f"{type(exc).__name__}: {exc}"[:180]}
+            return {
+                "host": host,
+                "country": server.get("country"),
+                "egress": "",
+                "status": "dead",
+                "error": f"{type(exc).__name__}: " f"{exc}"[:180],
+            }
         if not egress:
-            return {"host": host, "country": server.get("country"), "egress": "", "status": "dead", "error": "ipify failed"}
+            return {
+                "host": host,
+                "country": server.get("country"),
+                "egress": "",
+                "status": "dead",
+                "error": "ipify failed",
+            }
         with lock:
             if egress in tested_egress:
                 return {"host": host, "country": server.get("country"), "egress": egress, "status": "duplicate"}
             tested_egress.add(egress)
         result = post_once(proxy, args.model, args.timeout, capture=capture, reuse_session=False)
-        result.update({"host": host, "country": server.get("country"), "egress": egress, "ms": round((time.time() - started) * 1000)})
+        result.update(
+            {
+                "host": host,
+                "country": server.get("country"),
+                "egress": egress,
+                "ms": round((time.time() - started) * 1000),
+            }
+        )
         return result
 
     with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:

@@ -7,6 +7,7 @@ qualification projections; they never write the queue and never open a tunnel.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import csv
 import io
 from collections.abc import Awaitable, Callable
@@ -46,10 +47,8 @@ def register_qualification_routes(
     def _qualifier_snapshot() -> dict:
         manager = _qualifier_manager()
         if manager is not None:
-            try:
+            with contextlib.suppress(Exception):
                 return manager.snapshot()
-            except Exception:
-                pass
         from free.qualification.qualifiers import qualifier_config_snapshot
 
         return qualifier_config_snapshot()

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import random
@@ -112,7 +113,7 @@ def wait_egress(station: int, timeout_s: float = 60.0) -> str:
     deadline = time.time() + timeout_s
     port = 1079 + station
     while time.time() < deadline:
-        try:
+        with contextlib.suppress(Exception):
             result = subprocess.run(
                 [
                     "curl.exe",
@@ -130,8 +131,6 @@ def wait_egress(station: int, timeout_s: float = 60.0) -> str:
             ip = (result.stdout or "").strip()
             if ip and ip.count(".") == 3:
                 return ip
-        except Exception:
-            pass
         time.sleep(3)
     return ""
 

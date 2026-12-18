@@ -185,9 +185,8 @@ def _collect_flag_assigns(tree: ast.AST) -> dict[str, list[ast.AST]]:
                         and key.value == "creationflags"
                     ):
                         assigns.setdefault("creationflags", []).append(node.value)
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            if node.value is not None:
-                assigns.setdefault(node.target.id, []).append(node.value)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            assigns.setdefault(node.target.id, []).append(node.value)
     return assigns
 
 
@@ -201,9 +200,8 @@ def _collect_assigns(tree: ast.AST) -> dict[str, ast.AST]:
             if isinstance(target, ast.Name):
                 assigns[target.id] = node.value
                 continue
-        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            if node.value is not None:
-                assigns[node.target.id] = node.value
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            assigns[node.target.id] = node.value
     return assigns
 
 
@@ -325,7 +323,7 @@ def _offenders_for_snippet(source: str) -> list[str]:
     assigns = _collect_assigns(tree)
     bad: list[str] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and _call_name(node) in CALLS:
+        if isinstance(node, ast.Call) and _call_name(node) in CALLS:  # noqa: SIM102
             if not _call_is_invisible(node, assigns, tree):
                 bad.append(f"{node.lineno}:{_call_name(node)}")
     return bad

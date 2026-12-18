@@ -39,6 +39,7 @@ reste un 429.
 
 from __future__ import annotations
 
+import contextlib
 import json
 
 __all__ = [
@@ -168,7 +169,7 @@ def is_stream_content_type(headers: list[tuple[bytes, bytes]] | None) -> bool:
         try:
             if name.lower() == b"content-type" and b"event-stream" in value.lower():
                 return True
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     return False
 
@@ -279,10 +280,8 @@ class EmptyStreamGuardMiddleware:
     def _note(self, reason: str) -> None:
         if self.on_empty is None:
             return
-        try:
+        with contextlib.suppress(Exception):
             self.on_empty(reason)
-        except Exception:
-            pass
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
@@ -422,7 +421,5 @@ class EmptyStreamGuardMiddleware:
                 state["guarded"] = False
                 state["hijacked"] = True
                 self._note("silent_end")
-                try:
+                with contextlib.suppress(Exception):
                     await _send_guarded_5xx()
-                except Exception:
-                    pass

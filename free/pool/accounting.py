@@ -71,7 +71,7 @@ def egress_endpoint_counts(pool: Any) -> dict[str, dict[str, int]]:
                     proven = False
                 if proven:
                     out[name]["usable"] += 1
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     for name in ("warp", "proxies"):
         out[name]["unique_buckets"] = len(blocks[name])
@@ -87,7 +87,7 @@ def provider_request_counts(pool: Any) -> dict[str, int]:
             out["nordvpn"] += int(
                 pool._per_station(station).get("request_count", 0) or 0
             )
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     for endpoint in list(getattr(pool, "_socks5_eps", None) or []):
         name = "warp" if pool._provider_matches(endpoint, "warp") else "proxies"
@@ -95,7 +95,7 @@ def provider_request_counts(pool: Any) -> dict[str, int]:
             out[name] += int(
                 pool._per_station(endpoint).get("request_count", 0) or 0
             )
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     return out
 

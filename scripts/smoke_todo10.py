@@ -297,7 +297,7 @@ def main():
     asyncio.run(_check_apply_update())
 
     # [19]: 4 stream call sites count each request exactly once (attempt 0)
-    src19 = open("opencode.py", encoding="utf-8").read()
+    src19 = open("opencode.py", encoding="utf-8").read()  # noqa: SIM115
     assert src19.count("count_request=(_attempt == 0)") == 4, (
         "[19]: expected exactly 4 count_request=(_attempt == 0) call sites"
     )

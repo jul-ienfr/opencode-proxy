@@ -122,10 +122,14 @@ class TestWiring:
     def test_the_gate_branch_benches_only_on_attributable_faults(self):
         """Garde-fou structurel : la mise a l'ecart passe par la politique."""
         import inspect
+        from pathlib import Path
 
         import opencode as oc
 
-        source = inspect.getsource(oc)
+        root = Path(oc.__file__).resolve().parent
+        source = "\n".join(
+            [inspect.getsource(oc), *(p.read_text(encoding="utf-8") for p in (root / "app" / "handlers").glob("*.py"))]
+        )
         assert "_station_attributable_fault(" in source
         assert "_set_free_cooldown(free_model, _bench" in source, (
             "la mise à l'écart doit passer par la pool (source de vérité unique)"

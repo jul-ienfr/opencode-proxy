@@ -85,7 +85,10 @@ def test_official_blocks_form():
     body = {
         "model": "opus",
         "messages": [
-            {"role": "user", "content": [{"type": "text", "text": "Summarize the conversation. " + "hello world" * 200}]}
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": "Summarize the conversation. " + "hello world" * 200}],
+            }
         ],
         "max_tokens": 4096,
     }
@@ -170,7 +173,8 @@ def test_checkpoint_marker_shape():
         "messages": [
             {
                 "role": "user",
-                "content": "<conversation-checkpoint><summary>done X</summary><recent-context>last tool</recent-context></conversation-checkpoint>",
+                "content": "<conversation-checkpoint><summary>done X</summary><recent-context>last "
+                "tool</recent-context></conversation-checkpoint>",
             },
             {"role": "assistant", "content": "ok"},
         ],
@@ -277,7 +281,7 @@ def test_overflow_true_on_400_with_marker(body):
     ],
 )
 def test_overflow_false_cases(status, body):
-    expected = True if isinstance(body, bytes) else False
+    expected = bool(isinstance(body, bytes))
     assert is_overflow(status, body) is expected
 
 
@@ -986,7 +990,8 @@ def test_previous_summary_chaining():
     msgs = [
         {
             "role": "user",
-            "content": "<conversation-checkpoint><summary>ANCIEN</summary><recent-context>r</recent-context></conversation-checkpoint>",
+            "content": "<conversation-checkpoint><summary>ANCIEN</summary><recent-context>r</recent-context></"
+            "conversation-checkpoint>",
         },
         {"role": "user", "content": "suite"},
     ]
@@ -1265,7 +1270,8 @@ async def test_maybe_condense_responses_api_builds_input():
         assert body.get("input") and "messages" not in body
         return _FakeResp(
             200,
-            b'{"output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "## Decisions\\nR"}]}]}',
+            b'{"output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "## '
+            b'Decisions\\nR"}]}]}',
         ), h
 
     hist = [_rin("vieux 1"), _rin("vieux 2"), _rin("recent"), {"role": "assistant", "content": "ok"}]

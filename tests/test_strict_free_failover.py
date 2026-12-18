@@ -1,5 +1,7 @@
 """strict_free failover : un bucket trial-mort ne doit plus refuser quand un frere est vivant."""
 
+import contextlib
+
 import pytest
 
 import opencode as oc
@@ -8,10 +10,8 @@ import opencode as oc
 def _clear():
     oc._free_model_rr.clear()
     oc._free_model_cooldowns.clear()
-    try:
+    with contextlib.suppress(Exception):
         oc._free_cooldown_scope.clear()
-    except Exception:
-        pass
 
 
 def test_candidate_chain_endpoint_aware(monkeypatch):

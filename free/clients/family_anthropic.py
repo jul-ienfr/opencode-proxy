@@ -88,7 +88,7 @@ def to_chat(body: dict[str, Any]) -> dict[str, Any]:
             calls = []
             for block in content if isinstance(content, list) else []:
                 if isinstance(block, dict) and block.get("type") == "tool_use":
-                    calls.append(
+                    calls.append(  # noqa: PERF401
                         {
                             "id": str(block.get("id") or ""),
                             "type": "function",
@@ -110,7 +110,7 @@ def to_chat(body: dict[str, Any]) -> dict[str, Any]:
             ]
             if tool_results:
                 for block in tool_results:
-                    messages.append(
+                    messages.append(  # noqa: PERF401
                         {
                             "role": "tool",
                             "tool_call_id": str(block.get("tool_use_id") or ""),
@@ -166,7 +166,9 @@ def count_tokens(
 ) -> int:
     """Compte les tokens pour une requête Anthropic (messages + system + tools)."""
     if estimate_fn is None:
-        from protocol.tokens import estimate_input_tokens as estimate_fn
+        from protocol.tokens import estimate_input_tokens
+
+        estimate_fn = estimate_input_tokens
     return estimate_fn(
         {
             "messages": body.get("messages") or [],

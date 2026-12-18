@@ -85,8 +85,14 @@ def test_counters_stale_true_at_import_and_models_route_exposes_it():
 
 
 @pytest.mark.asyncio
-async def test_db_migrate_bg_sets_naive_count(monkeypatch):
-    """_db_migrate_bg remplit _naive_ts_count sans lever (fail-soft)."""
+async def test_db_migrate_bg_sets_naive_count(monkeypatch, tmp_path):
+    """_db_migrate_bg remplit _naive_ts_count sans lever (fail-soft).
+
+    [025 T026] La connexion paresseuse n'est plus ouverte à l'import : ce test
+    isole `_db_path` sur tmp_path pour ne jamais créer un `logs/requests.db`
+    vide dans le checkout (qui ferait échouer test_db_wal en clone frais).
+    """
+    monkeypatch.setattr(oc, "_db_path", str(tmp_path / "requests.db"))
     monkeypatch.setattr(oc._app_db, "migrate_and_canary", lambda conn: 3)
     monkeypatch.setattr(oc, "_naive_ts_count", None)
     await oc._db_migrate_bg()
@@ -94,8 +100,9 @@ async def test_db_migrate_bg_sets_naive_count(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_db_migrate_bg_fail_soft(monkeypatch):
+async def test_db_migrate_bg_fail_soft(monkeypatch, tmp_path):
     """OperationalError en fond → debug, jamais d'exception au boot."""
+    monkeypatch.setattr(oc, "_db_path", str(tmp_path / "requests.db"))
 
     def _boom(conn):
         raise sqlite3.OperationalError("locked")

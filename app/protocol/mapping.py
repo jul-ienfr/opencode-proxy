@@ -36,6 +36,132 @@ from . import mapping_responses as _p_responses
 from . import mapping_responses_request as _p_responses_request
 from . import mapping_stream as _p_stream
 from . import mapping_tools as _p_tools
+from .mapping_anthropic import (  # noqa: F401 — ré-export typé
+    _local_signature as _local_signature,
+)
+from .mapping_anthropic import (
+    _responses_part_to_anthropic as _responses_part_to_anthropic,
+)
+from .mapping_anthropic import (
+    anthropic_to_openai_response as anthropic_to_openai_response,
+)
+from .mapping_anthropic import (
+    openai_to_anthropic as openai_to_anthropic,
+)
+from .mapping_anthropic import (
+    openai_to_anthropic_request as openai_to_anthropic_request,
+)
+from .mapping_anthropic import (
+    strip_synthetic_thinking as strip_synthetic_thinking,
+)
+from .mapping_convert import (  # noqa: F401 — ré-export typé
+    anthropic_to_openai as anthropic_to_openai,
+)
+from .mapping_io import (
+    _MAX_COMPLETION_MODELS_DEFAULT as _MAX_COMPLETION_MODELS_DEFAULT,
+)
+
+# [025 T030] Ré-exports explicites pour mypy : mêmes objets que la fusion
+# dynamique ci-dessous (les sous-modules restent la source unique).
+from .mapping_io import (  # noqa: F401 — ré-export typé
+    CACHE_REWRITE_MODELS as CACHE_REWRITE_MODELS,
+)
+from .mapping_io import (
+    _drop_orphan_responses_input as _drop_orphan_responses_input,
+)
+from .mapping_io import (
+    _drop_orphan_tool_messages as _drop_orphan_tool_messages,
+)
+from .mapping_io import (
+    _effort_to_reasoning as _effort_to_reasoning,
+)
+from .mapping_io import (
+    _extract_cache_tokens as _extract_cache_tokens,
+)
+from .mapping_io import (
+    _extract_text as _extract_text,
+)
+from .mapping_io import (
+    _json_dumps_str as _json_dumps_str,
+)
+from .mapping_io import (
+    _set_output_token_limit as _set_output_token_limit,
+)
+from .mapping_io import (
+    _wants_max_completion_tokens as _wants_max_completion_tokens,
+)
+from .mapping_io import (
+    anthropic_usage_from_openai as anthropic_usage_from_openai,
+)
+from .mapping_relay import (  # noqa: F401 — ré-export typé
+    _ensure_encrypted_content_include as _ensure_encrypted_content_include,
+)
+from .mapping_relay import (
+    _is_responses_reasoning_model as _is_responses_reasoning_model,
+)
+from .mapping_relay import (
+    _normalize_responses_input_items as _normalize_responses_input_items,
+)
+from .mapping_relay import (
+    _relay_responses_optional_fields as _relay_responses_optional_fields,
+)
+from .mapping_relay import (
+    _relay_responses_storage_fields as _relay_responses_storage_fields,
+)
+from .mapping_relay import (
+    _sanitize_chat_tools as _sanitize_chat_tools,
+)
+from .mapping_relay import (
+    _sanitize_native_responses_request as _sanitize_native_responses_request,
+)
+from .mapping_relay import (
+    _sorted_chat_tools as _sorted_chat_tools,
+)
+from .mapping_relay import (
+    _strip_responses_item_ids as _strip_responses_item_ids,
+)
+from .mapping_relay import (
+    _tool_sort_key as _tool_sort_key,
+)
+from .mapping_responses import (  # noqa: F401 — ré-export typé
+    anthropic_to_openai_responses as anthropic_to_openai_responses,
+)
+from .mapping_responses import (
+    openai_chat_to_responses as openai_chat_to_responses,
+)
+from .mapping_responses import (
+    openai_responses_to_anthropic as openai_responses_to_anthropic,
+)
+from .mapping_responses_request import (  # noqa: F401 — ré-export typé
+    _anthropic_to_responses_request as _anthropic_to_responses_request,
+)
+from .mapping_responses_request import (
+    _chat_to_responses_request as _chat_to_responses_request,
+)
+from .mapping_responses_request import (
+    _responses_to_anthropic_response as _responses_to_anthropic_response,
+)
+from .mapping_responses_request import (
+    _responses_to_chat_response as _responses_to_chat_response,
+)
+from .mapping_stream import (  # noqa: F401 — ré-export typé
+    ResponsesStreamEmitter as ResponsesStreamEmitter,
+)
+from .mapping_stream import (
+    _responses_sse_to_chat_deltas as _responses_sse_to_chat_deltas,
+)
+from .mapping_stream import (
+    responses_stream_events as responses_stream_events,
+)
+from .mapping_stream import (
+    responses_stream_sse as responses_stream_sse,
+)
+from .mapping_tools import (  # noqa: F401 — ré-export typé
+    ensure_deepseek_reasoning as ensure_deepseek_reasoning,
+)
+from .mapping_tools import (
+    restore_tool_name as restore_tool_name,
+)
 
 _LIB_PARTS = (
     _p_io,

@@ -26,6 +26,7 @@ chaque tentative. Le middleware abandonne des que le client se deconnecte.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import json
 import random
@@ -169,7 +170,7 @@ def _header_value(headers: list[tuple[bytes, bytes]] | None, name: bytes) -> str
         try:
             if bytes(key).lower() == name:
                 return bytes(value).decode("latin-1", "replace")
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     return ""
 
@@ -221,7 +222,7 @@ def _parse_sse_json(chunk: bytes) -> Any:
             continue
         try:
             return json.loads(raw)
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     return None
 
@@ -281,7 +282,7 @@ def _is_stream_request(scope: dict, body: bytes) -> bool:
             if bytes(key).lower() == b"accept":
                 accept = bytes(value).decode("latin-1", "replace").lower()
                 break
-        except Exception:
+        except Exception:  # noqa: S112
             continue
     return "text/event-stream" in accept
 
@@ -303,12 +304,10 @@ def _content_length(scope: dict) -> int:
 def _parse_error_body(body: bytes) -> Any:
     """JSON, trame SSE, ou texte brut -> objet d'erreur exploitable."""
     if body:
-        try:
+        with contextlib.suppress(Exception):
             payload = json.loads(body.decode("utf-8", "replace"))
             if isinstance(payload, dict):
                 return payload
-        except Exception:
-            pass
         payload = _parse_sse_json(body)
         if payload is not None:
             return payload
@@ -540,7 +539,7 @@ class RetryUntilSuccessMiddleware:
         else:
             delay = min(policy.max_delay_s, policy.base_delay_s * (2 ** max(0, attempt - 1)))
         if policy.jitter:
-            delay *= 1.0 + random.uniform(-policy.jitter, policy.jitter)
+            delay *= 1.0 + random.uniform(-policy.jitter, policy.jitter)  # noqa: S311
         return max(0.05, delay)
 
     async def _sleep_with_keepalive(
@@ -633,7 +632,7 @@ class RetryUntilSuccessMiddleware:
             # rend le message amont dans SA forme de flux. `/v1/responses` et
             # `/v1/messages` gardent leur enveloppe JSON structurée.
             body = _sse_error(path, message, error_type)
-            try:
+            with contextlib.suppress(Exception):
                 await send(
                     {
                         "type": "http.response.start",
@@ -644,26 +643,20 @@ class RetryUntilSuccessMiddleware:
                 await send(
                     {"type": "http.response.body", "body": body, "more_body": False}
                 )
-            except Exception:
-                pass
             return
         if outer_committed:
-            try:
+            with contextlib.suppress(Exception):
                 await send(
                     {"type": "http.response.body", "body": _sse_error(path, message, error_type), "more_body": False}
                 )
-            except Exception:
-                pass
             return
         if last is not None and last.status and last.status != 200:
-            try:
+            with contextlib.suppress(Exception):
                 await self._send_start(send, last)
                 await send({"type": "http.response.body", "body": last.body, "more_body": False})
                 return
-            except Exception:
-                pass
         body = _error_payload(path, message, error_type)
-        try:
+        with contextlib.suppress(Exception):
             await send(
                 {
                     "type": "http.response.start",
@@ -675,8 +668,6 @@ class RetryUntilSuccessMiddleware:
                 }
             )
             await send({"type": "http.response.body", "body": body, "more_body": False})
-        except Exception:
-            pass
 
     async def __call__(self, scope, receive, send):
         if not self._is_candidate(scope):
@@ -743,7 +734,7 @@ class RetryUntilSuccessMiddleware:
                             return
                         payload = _parse_error_body(body)
                         _, etype, msg = _parse_error_payload(payload)
-                        try:
+                        with contextlib.suppress(Exception):
                             await send(
                                 {
                                     "type": "http.response.body",
@@ -751,8 +742,6 @@ class RetryUntilSuccessMiddleware:
                                     "more_body": False,
                                 }
                             )
-                        except Exception:
-                            pass
                         at.forwarded = True
                         return
                     if _is_json(at.headers):
@@ -762,7 +751,7 @@ class RetryUntilSuccessMiddleware:
                             if body and len(at.body) < 65536:
                                 at.body += body
                             return
-                        try:
+                        with contextlib.suppress(Exception):
                             await send(
                                 {
                                     "type": "http.response.body",
@@ -774,8 +763,6 @@ class RetryUntilSuccessMiddleware:
                                     "more_body": False,
                                 }
                             )
-                        except Exception:
-                            pass
                         at.forwarded = True
                         return
                     if not body:
@@ -790,10 +777,8 @@ class RetryUntilSuccessMiddleware:
                                 at.body += body
                             return
                         if verdict == "pass":
-                            try:
+                            with contextlib.suppress(Exception):
                                 await send({"type": "http.response.body", "body": body, "more_body": True})
-                            except Exception:
-                                pass
                             at.forwarding = True
                             at.forwarded = True
                             return
@@ -883,10 +868,8 @@ class RetryUntilSuccessMiddleware:
                 done, _pending = await asyncio.wait({app_task, disconnect_task}, return_when=asyncio.FIRST_COMPLETED)
                 if disconnect_task in done and disconnected.is_set():
                     app_task.cancel()
-                    try:
+                    with contextlib.suppress(BaseException):
                         await app_task
-                    except BaseException:
-                        pass
                     return
                 try:
                     await app_task
@@ -950,12 +933,8 @@ class RetryUntilSuccessMiddleware:
         finally:
             if current_app is not None and not current_app.done():
                 current_app.cancel()
-                try:
+                with contextlib.suppress(BaseException):
                     await current_app
-                except BaseException:
-                    pass
             disconnect_task.cancel()
-            try:
+            with contextlib.suppress(BaseException):
                 await disconnect_task
-            except BaseException:
-                pass

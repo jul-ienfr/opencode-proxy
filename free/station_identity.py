@@ -8,6 +8,7 @@ Aucune I/O réseau ; le vault et l'affinité sont testables hors ligne.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -105,10 +106,8 @@ def load_or_create_secret(path: str | Path | None = None) -> bytes:
             return load_or_create_secret(target)
         with os.fdopen(fd, "w", encoding="ascii") as handle:
             handle.write(data.hex())
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(target, 0o600)
-        except OSError:
-            pass
         return data
     except (OSError, ValueError) as exc:
         if isinstance(exc, IdentitySecretError):
@@ -123,10 +122,7 @@ def _hmac_hex(secret: bytes, purpose: str, label: str, length: int) -> str:
 
 def _utc_date(now: datetime | None = None) -> str:
     value = now or datetime.now(UTC)
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=UTC)
-    else:
-        value = value.astimezone(UTC)
+    value = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
     return value.strftime("%a %b %d %Y")
 
 
@@ -304,8 +300,8 @@ def translate_paths(
         windows_real = bool(re.match(r"^[A-Za-z]:[\\/]", real_s))
         sep = ("\\\\" if json_escape else "\\") if windows_real else "/"
 
-        def _rewrite(token: str, _fake: str = fake_s) -> str:
-            return target + _suffix(token).replace("/", sep)
+        def _rewrite(token: str, _target: str = target, _sep: str = sep) -> str:
+            return _target + _suffix(token).replace("/", _sep)
 
         # Racines factices HISTORIQUES : un tour précédent a pu utiliser un
         # autre suffixe de hash pour la même station (ou aucun suffixe). Toute
@@ -314,14 +310,19 @@ def translate_paths(
         # le préfixe nu ``/workspace`` (sinon le segment resterait collé à la
         # racine réelle : ``…\opencode-proxy-one\oc-WARP-10-…/gluetun/...``).
         if fake_s.startswith("/workspace"):
-            out = re.sub(
-                r"/workspace/oc-[A-Za-z0-9._-]+[^\s\"',;}\]]*",
-                lambda _match: target
-                + re.sub(
+
+            def _rewrite_match(
+                _match: re.Match[str], _target: str = target, _sep: str = sep
+            ) -> str:
+                return _target + re.sub(
                     r"^/workspace/oc-[A-Za-z0-9._-]+",
                     "",
                     _match.group(0),
-                ).replace("/", sep),
+                ).replace("/", _sep)
+
+            out = re.sub(
+                r"/workspace/oc-[A-Za-z0-9._-]+[^\s\"',;}\]]*",
+                _rewrite_match,
                 out,
             )
         out = re.sub(
@@ -385,8 +386,8 @@ def ensure_workspace_alias(
             except OSError:
                 return False
         base.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(link), str(real)],
+        proc = subprocess.run(  # noqa: S603
+            ["cmd", "/c", "mklink", "/J", str(link), str(real)],  # noqa: S607
             capture_output=True,
             text=True,
             timeout=10,
@@ -620,12 +621,10 @@ class StationIdentity:
                 out["Host"] = host
             out["Accept-Encoding"] = "gzip, deflate, br, zstd"
         if style == "official":
-            try:
+            with contextlib.suppress(Exception):
                 from free.impersonation import apply_spec
 
                 out = apply_spec(out, session, version)
-            except Exception:
-                pass
         return out
 
     def snapshot(self) -> dict[str, str]:
@@ -666,7 +665,7 @@ def audit_identity(identity: StationIdentity, prompt: str, forbidden: Iterable[s
     if not identity.env_cwd.startswith(ENV_PREFIX):
         reasons.append("invalid_env_cwd")
     for marker in audit_prompt(prompt, forbidden):
-        reasons.append(f"prompt_leak:{marker}")
+        reasons.append(f"prompt_leak:{marker}")  # noqa: PERF401
     return reasons
 
 
@@ -693,7 +692,7 @@ def audit_station_set(
                 seen[key] = identity.label
         prompt = identity.prompt(base_prompt, now=now)
         for marker in audit_prompt(prompt, forbidden):
-            leaks.append({"label": identity.label, "marker": marker})
+            leaks.append({"label": identity.label, "marker": marker})  # noqa: PERF401
     if duplicates and leaks:
         status = "duplicate_identity+prompt_leak"
     elif duplicates:

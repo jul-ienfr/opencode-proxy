@@ -19,6 +19,7 @@ Exemples :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sqlite3
 import subprocess
@@ -69,7 +70,9 @@ def load_tested(conn: sqlite3.Connection) -> set[str]:
     return tested
 
 
-def select_hosts(catalog: dict[str, dict], tested: set[str], max_count: int, types: list[str], exclude: set[str]) -> list[dict]:
+def select_hosts(
+    catalog: dict[str, dict], tested: set[str], max_count: int, types: list[str], exclude: set[str]
+) -> list[dict]:
     by_type: dict[str, dict[str, list[dict]]] = {t: {} for t in types}
     for host, server in catalog.items():
         if server.get("status") != "online":
@@ -105,7 +108,14 @@ def select_hosts(catalog: dict[str, dict], tested: set[str], max_count: int, typ
                 server = servers.pop(0)
                 host = str(server.get("hostname") or "").lower()
                 used.add(host)
-                picked.append({"hostname": host, "country": country, "types": server.get("types") or [], "load": server.get("load")})
+                picked.append(
+                    {
+                        "hostname": host,
+                        "country": country,
+                        "types": server.get("types") or [],
+                        "load": server.get("load"),
+                    }
+                )
                 progressed = True
                 break
             if len(picked) >= max_count:
@@ -119,7 +129,7 @@ def wait_egress_local(station: int, timeout_s: float) -> str:
     port = 1079 + station
     deadline = now() + timeout_s
     while now() < deadline:
-        try:
+        with contextlib.suppress(Exception):
             result = subprocess.run(
                 ["curl.exe", "-s", "-m", "6", "--socks5", f"127.0.0.1:{port}", "https://api.ipify.org"],
                 capture_output=True,
@@ -129,8 +139,6 @@ def wait_egress_local(station: int, timeout_s: float) -> str:
             ip = (result.stdout or "").strip()
             if ip.count(".") == 3:
                 return ip
-        except Exception:
-            pass
         time.sleep(3)
     return ""
 
@@ -246,7 +254,14 @@ def main(argv: list[str] | None = None) -> int:
             if not host:
                 continue
             server = catalog.get(host, {})
-            hosts.append({"hostname": host, "country": server.get("country", ""), "types": server.get("types") or [], "load": server.get("load")})
+            hosts.append(
+                {
+                    "hostname": host,
+                    "country": server.get("country", ""),
+                    "types": server.get("types") or [],
+                    "load": server.get("load"),
+                }
+            )
     else:
         types = [t.strip() for t in args.types.split(",") if t.strip()]
         exclude = {c.strip().lower() for c in args.exclude_countries.split(",") if c.strip()}
@@ -258,7 +273,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(f"run candidates={len(hosts)} station={args.station} transport={TRANSPORT}", flush=True)
     for candidate in hosts:
-        print(f"  - {candidate['hostname']} | {candidate.get('country')} | {candidate.get('types')} | load={candidate.get('load')}", flush=True)
+        print(f"  - {candidate['hostname']} | {candidate.get('country')} | {candidate.get('types')} | "
+        f"load={candidate.get('load')}", flush=True)
     if args.dry_run:
         return 0
 
@@ -303,7 +319,9 @@ def main(argv: list[str] | None = None) -> int:
                 flush=True,
             )
             if result.get("status") == 200:
-                winners.append({"hostname": host, "country": country, "egress": egress, "session": result.get("session")})
+                winners.append(
+                    {"hostname": host, "country": country, "egress": egress, "session": result.get("session")}
+                )
                 print(f"  WINNER {host} {egress}", flush=True)
         except Exception as exc:
             db_record(conn, run_id, args.station, candidate, "", None, f"{type(exc).__name__}: {exc}", started, now())

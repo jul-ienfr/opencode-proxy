@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import socket
 import struct
@@ -49,10 +50,8 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
     except (ConnectionError, asyncio.IncompleteReadError):
         pass
     finally:
-        try:
+        with contextlib.suppress(Exception):
             writer.close()
-        except Exception:
-            pass
 
 
 async def _read_destination(
@@ -109,7 +108,7 @@ async def _handle(
             await writer.drain()
             return
 
-        writer.write(b"\x05\x00\x00\x01" + socket.inet_aton("0.0.0.0") + b"\x00\x00")
+        writer.write(b"\x05\x00\x00\x01" + socket.inet_aton("0.0.0.0") + b"\x00\x00")  # noqa: S104
         await writer.drain()
         await asyncio.gather(
             _pipe(reader, remote_writer),
@@ -120,10 +119,8 @@ async def _handle(
     except Exception as exc:  # never let one client kill the server
         logger.warning("client %s error: %s", peer, exc)
     finally:
-        try:
+        with contextlib.suppress(Exception):
             writer.close()
-        except Exception:
-            pass
 
 
 async def _serve(host: str, port: int) -> None:

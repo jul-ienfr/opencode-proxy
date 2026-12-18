@@ -107,7 +107,7 @@ def _sample_from_row(row: sqlite3.Row | tuple) -> SloSample:
 def latest_samples(conn: sqlite3.Connection, *, limit: int = 60) -> list[SloSample]:
     ensure_schema(conn)
     rows = conn.execute(
-        f"SELECT {', '.join(_COLUMNS)} FROM slo_samples"
+        f"SELECT {', '.join(_COLUMNS)} FROM slo_samples"  # noqa: S608
         " ORDER BY sampled_at DESC LIMIT ?",
         (max(1, int(limit)),),
     ).fetchall()

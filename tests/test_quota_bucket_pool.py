@@ -89,6 +89,9 @@ def test_note_model_ip_marks_and_success_clears():
 
 
 def test_transient_429_does_not_block():
+    """[2026-12-13 contrat provider] Un 429 transitoire AVEC Retry-After
+    explicite enregistre l'échéance provider et bloque l'IP jusqu'à
+    elle ; sans Retry-After, il ne parque rien (cf. test_quota_ledger)."""
     pool = _pool()
     st = _Station(3, "10.0.0.5")
 
@@ -99,7 +102,18 @@ def test_transient_429_does_not_block():
         body='{"error":{"message":"Endpoint is unavailable"}}',
         retry_after=30,
     )
-    assert pool.model_usable(MODEL, st) == (True, None)
+    assert pool.model_usable(MODEL, st) == (False, "daily-bucket-exhausted")
+
+    st2 = _Station(3, "10.0.0.50")
+    pool.note_model_ip(
+        MODEL,
+        st2,
+        429,
+        body='{"error":{"message":"Endpoint is unavailable"}}',
+    )
+    # Sans échéance provider, aucun minuteur n'est inventé : l'IP reste
+    # utilisable (bucket jamais marqué épuisé).
+    assert pool.model_usable(MODEL, st2) == (True, None)
 
 
 def test_status_snapshot_exposes_ledger():

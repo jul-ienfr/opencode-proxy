@@ -14,6 +14,7 @@ Usage: python scripts/make_credentials_env.py
 NEVER prints credential values.
 """
 
+import contextlib
 import os
 import re
 import stat
@@ -33,7 +34,7 @@ def _load_server_countries() -> str | None:
     try:
         import yaml  # type: ignore[import-untyped]
 
-        data = yaml.safe_load(open(CONFIG_PATH, encoding="utf-8"))
+        data = yaml.safe_load(open(CONFIG_PATH, encoding="utf-8"))  # noqa: SIM115
         val = (data or {}).get("ip_rotation", {}).get("server_countries")
         if isinstance(val, list):
             return ",".join(str(x).strip() for x in val if str(x).strip())
@@ -43,7 +44,7 @@ def _load_server_countries() -> str | None:
     except Exception:
         # Fallback: raw parse without yaml (fresh clone without deps)
         try:
-            text = open(CONFIG_PATH, encoding="utf-8").read()
+            text = open(CONFIG_PATH, encoding="utf-8").read()  # noqa: SIM115
             # Capture folded scalar after 'server_countries:' up to next key at same indent
             m = re.search(r"server_countries:\s*(.+?)(?:\n\s{2}\w|\n\w|\Z)", text, re.S)
             if not m:
@@ -68,10 +69,8 @@ def _upsert_env_var(path: str, key: str, value: str) -> None:
         from config.store import upsert_env
 
     upsert_env(path, {key: value}, reason="make_credentials_env")
-    try:
+    with contextlib.suppress(Exception):  # Windows may not support chmod 0600
         os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
-    except Exception:
-        pass  # Windows may not support chmod 0600
 
 
 def _load_control_api_key() -> str | None:
@@ -81,14 +80,14 @@ def _load_control_api_key() -> str | None:
     try:
         import yaml  # type: ignore[import-untyped]
 
-        data = yaml.safe_load(open(CONFIG_PATH, encoding="utf-8"))
+        data = yaml.safe_load(open(CONFIG_PATH, encoding="utf-8"))  # noqa: SIM115
         val = (data or {}).get("ip_rotation", {}).get("control_api_key")
         if isinstance(val, str) and val.strip():
             return val.strip()
         return None
     except Exception:
         try:
-            text = open(CONFIG_PATH, encoding="utf-8").read()
+            text = open(CONFIG_PATH, encoding="utf-8").read()  # noqa: SIM115
             m = re.search(r"control_api_key:\s*['\"]?([^\n'\"\s]+)['\"]?", text)
             if m:
                 return m.group(1).strip()
@@ -153,10 +152,8 @@ def main() -> None:
         # 401 (boucle unhealthy/churn infinie). Upsert = préserve tout le reste.
         _upsert_env_var(DST, "OPENVPN_USER", lines[0].strip())
         _upsert_env_var(DST, "OPENVPN_PASSWORD", lines[1].strip())
-        try:
+        with contextlib.suppress(Exception):  # Windows may not support chmod 0600
             os.chmod(DST, stat.S_IRUSR | stat.S_IWUSR)  # 0o600
-        except Exception:
-            pass  # Windows may not support chmod 0600
         print(f"OK: {DST} upserted (other keys preserved). Values never displayed.")
         did_credentials = True
     else:

@@ -1,3 +1,5 @@
+import contextlib
+
 import pystray
 
 from .icon import running_icon, stopped_icon
@@ -6,7 +8,7 @@ from .window import DashboardWindow
 
 def notify_geo(message: str, title: str = "OpenCode — repli géo"):
     """Module-level helper: try to notify via running tray, else no-op."""
-    try:
+    with contextlib.suppress(Exception):
         # Try to find running tray instance via global (if any)
         import gc as _gc
 
@@ -15,10 +17,8 @@ def notify_geo(message: str, title: str = "OpenCode — repli géo"):
                 if isinstance(obj, TrayApp) and obj._icon is not None:
                     obj.notify_geo(message, title)
                     return
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
-    except Exception:
-        pass
 
 
 class TrayApp:
@@ -93,14 +93,12 @@ class TrayApp:
         """Sonde le port : le dashboard répond-il vraiment ?"""
         probe = getattr(self.server_manager, "is_listening", None)
         if callable(probe):
-            try:
+            with contextlib.suppress(Exception):
                 return bool(probe())
-            except Exception:
-                pass
         import socket
 
         host = (self.host or "").strip()
-        if host in ("", "0.0.0.0", "*"):
+        if host in ("", "0.0.0.0", "*"):  # noqa: S104
             host = "127.0.0.1"
         elif host == "::":
             host = "::1"
@@ -114,10 +112,8 @@ class TrayApp:
         """Réconcilie is_running avec l'état réel avant de décider."""
         refresh = getattr(self.server_manager, "refresh_state", None)
         if callable(refresh):
-            try:
+            with contextlib.suppress(Exception):
                 refresh()
-            except Exception:
-                pass
         elif not self.server_manager.is_running and self._dashboard_reachable():
             # Manager sans refresh_state (test/ancien objet) : la sonde fait foi.
             try:
@@ -144,10 +140,8 @@ class TrayApp:
         if not running:
             # Le port répond mais l'icône est restée rouge : corrige le flag
             # pour que le tray redevienne vert immédiatement.
-            try:
+            with contextlib.suppress(Exception):
                 self.server_manager.is_running = True
-            except Exception:
-                pass
             self._update_icon()
         self._log_boot("webview launch requested")
         self.dashboard.open()
@@ -156,10 +150,8 @@ class TrayApp:
         from core.process import run_hidden
 
         url = self._api_url()
-        try:
+        with contextlib.suppress(Exception):
             run_hidden(["clip"], input=url.encode(), check=True)
-        except Exception:
-            pass
 
     def _on_quit(self, icon, item):
         self.dashboard.close()
@@ -167,22 +159,18 @@ class TrayApp:
         import threading
 
         threading.Thread(target=self.server_manager.stop, daemon=True).start()
-        try:
+        with contextlib.suppress(Exception):
             icon.stop()
-        except Exception:
-            pass
 
     def notify_geo(self, message: str, title: str = "OpenCode — repli géo"):
         """Show Windows tray balloon (pystray) — throttling is backend-side."""
-        try:
+        with contextlib.suppress(Exception):
             if self._icon is not None and hasattr(self._icon, "notify"):
                 # pystray: notify(msg, title)
                 try:
                     self._icon.notify(message, title)
                 except TypeError:
                     self._icon.notify(message)
-        except Exception:
-            pass
 
     def _geo_poll_loop(self):
         """Poll logs/geo_notifications.json every 10s and notify on new entry."""
@@ -193,7 +181,7 @@ class TrayApp:
         root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
         p = _os.path.join(root, "logs", "geo_notifications.json")
         while True:
-            try:
+            with contextlib.suppress(Exception):
                 if _os.path.exists(p):
                     with open(p, encoding="utf-8") as _f:
                         data = _js.load(_f) or []
@@ -204,8 +192,6 @@ class TrayApp:
                             self._geo_last_time = t
                             msg = last.get("message", "") or "Repli géo direct→VPN"
                             self.notify_geo(msg)
-            except Exception:
-                pass
             _tm.sleep(10)
 
     # ── Entry point ──
@@ -222,14 +208,12 @@ class TrayApp:
         # honnête pendant le démarrage.
         self._start_state_poll()
         # start geo poll thread (daemon)
-        try:
+        with contextlib.suppress(Exception):
             import threading as _th
 
             if self._geo_poll_thread is None or not self._geo_poll_thread.is_alive():
                 self._geo_poll_thread = _th.Thread(target=self._geo_poll_loop, daemon=True)
                 self._geo_poll_thread.start()
-        except Exception:
-            pass
         self._icon = pystray.Icon(
             "opencode",
             running_icon() if self.server_manager.is_running else stopped_icon(),
@@ -245,12 +229,10 @@ class TrayApp:
     def _log_boot(name: str) -> None:
         """Jalon boot (même format que opencode.log_boot_phase) — import
         paresseux pour ne pas imposer dashboard à gui."""
-        try:
-            import opencode as _oc
+        with contextlib.suppress(Exception):
+            from observability.boot import log_boot_phase
 
-            _oc.log_boot_phase(name)
-        except Exception:
-            pass
+            log_boot_phase(name)
 
     def _start_state_poll(self) -> None:
         """Sonde l'état serveur/docker et rafraîchit l'icône (Phase 7).
@@ -261,7 +243,8 @@ class TrayApp:
         """
         import threading as _th
 
-        if getattr(self, "_state_poll_thread", None) is not None and (self._state_poll_thread.is_alive()):
+        _poll_thread = getattr(self, "_state_poll_thread", None)
+        if _poll_thread is not None and _poll_thread.is_alive():
             return
         self._state_poll_thread = _th.Thread(target=self._state_poll_loop, daemon=True)
         self._state_poll_thread.start()
@@ -272,7 +255,7 @@ class TrayApp:
         last_running = None
         docker_notified = False
         for _ in range(1800):  # ~30 min, puis on s'arrête (le tray reste juste)
-            try:
+            with contextlib.suppress(Exception):
                 # Self-heal : corrige un flag resté à False après un boot lent
                 # (watchdog ServerManager) avant de peindre l'icône.
                 running = self._refresh_server_state()
@@ -283,7 +266,7 @@ class TrayApp:
                         self._log_boot("server ready (tray)")
                 # [Phase 6] docker indisponible → une seule notification tray
                 if not docker_notified:
-                    try:
+                    with contextlib.suppress(Exception):
                         import shared_state as _ss
 
                         if getattr(_ss, "docker_ready", None) is False:
@@ -292,19 +275,13 @@ class TrayApp:
                                 "Docker indisponible — les stations VPN ne peuvent pas demarrer.",
                                 "OpenCode Proxy",
                             )
-                    except Exception:
-                        pass
-            except Exception:
-                pass
             _time.sleep(1.0)
 
     def notify(self, message: str, title: str = "OpenCode Proxy") -> None:
         """Notification tray générique (balloon Windows via pystray)."""
-        try:
+        with contextlib.suppress(Exception):
             if self._icon is not None and hasattr(self._icon, "notify"):
                 try:
                     self._icon.notify(message, title)
                 except TypeError:
                     self._icon.notify(message)
-        except Exception:
-            pass

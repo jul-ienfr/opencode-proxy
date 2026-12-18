@@ -7,6 +7,7 @@ per-model 429 cannot be hidden by a global ``model_usable`` flag.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
 import time
@@ -47,10 +48,8 @@ class RepairQueue:
         self._conn.commit()
 
     def close(self) -> None:
-        try:
+        with contextlib.suppress(Exception):
             self._conn.close()
-        except Exception:
-            pass
 
     def request(
         self,

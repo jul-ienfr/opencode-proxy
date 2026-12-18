@@ -202,7 +202,7 @@ def _orphan_tool_results(body: dict) -> list[dict]:
     orphelins = []
     for msg in messages:
         for block in msg.get("content") or []:
-            if isinstance(block, dict) and block.get("type") == "tool_result":
+            if isinstance(block, dict) and block.get("type") == "tool_result":  # noqa: SIM102
                 if block.get("tool_use_id") not in annonces:
                     orphelins.append(block)
     return orphelins
@@ -212,7 +212,7 @@ def _signed_thinking_blocks(body: dict) -> list[dict]:
     found = []
     for msg in body.get("messages") or []:
         for block in msg.get("content") or []:
-            if isinstance(block, dict) and block.get("type") == "thinking":
+            if isinstance(block, dict) and block.get("type") == "thinking":  # noqa: SIM102
                 if block.get("signature") == FORGED_SIGNATURE:
                     found.append(block)
     return found

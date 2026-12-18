@@ -3,7 +3,7 @@ Protocol mapping — conversion Anthropic→OpenAI (cœur) + cache de conversion
 
 Découpe de app.protocol.mapping (T213).
 """
-
+import contextlib
 import hashlib
 import json
 from collections import OrderedDict
@@ -361,7 +361,8 @@ def anthropic_to_openai(body: dict, model: str, raw: bytes | None = None) -> dic
                                 {
                                     "type": "file",
                                     "file": {
-                                        "file_data": f"data:{_tr_dsrc.get('media_type', 'application/pdf')};base64,{_tr_dsrc['data']}",
+                                        "file_data": f"data:{_tr_dsrc.get('media_type', 'application/pdf')};"
+                                        f"base64,{_tr_dsrc['data']}",
                                         # [A25] champ client ``title`` (cf. branche
                                         # document homologue plus haut).
                                         "filename": _tr_b.get("title") or _tr_b.get("name") or "document.pdf",
@@ -526,14 +527,12 @@ def anthropic_to_openai(body: dict, model: str, raw: bytes | None = None) -> dic
     # et le client SSE garde l'estimation locale pour toujours (compaction
     # faussée → `continue` manuel). L'officiel reçoit toujours le vrai usage.
     if oai.get("stream") is True:
-        try:
+        with contextlib.suppress(Exception):
             _so = oai.get("stream_options")
             if not isinstance(_so, dict):
                 oai["stream_options"] = {"include_usage": True}
             else:
                 _so.setdefault("include_usage", True)
-        except Exception:
-            pass
     # [Lot L14 — B2/A17] Forme du champ de limite adaptée à l'upstream :
     # `max_tokens` par défaut (mesuré 1.19.0 : le client émet `max_tokens`
     # = 32000) ; `max_completion_tokens` vers o-series/gpt-5 uniquement.
@@ -746,11 +745,9 @@ def anthropic_to_openai(body: dict, model: str, raw: bytes | None = None) -> dic
     # Post-traitement du corps converti, AVANT la clôture cache pour que le
     # plafond 4 couvre aussi les breakpoints ajoutés. No-op sur les entrées
     # déjà propres (sanitize/scrub ne touchent que l'invalide).
-    try:
+    with contextlib.suppress(Exception):
         if not _PARITY_DISABLED:
             _apply_opencode_client_parity(oai, body, model)
-    except Exception:
-        pass
 
     # ── [Lot L11 — A20] Clôture cache : top-level + plafond 4 ──
     # L'ancien retour anticipé sur la source ``reasoning_effort`` est supprimé :
@@ -778,7 +775,7 @@ def anthropic_to_openai(body: dict, model: str, raw: bytes | None = None) -> dic
     _final = _enforce_cache_breakpoint_limit(_restructure_for_cache(_close_cache(oai), model))
     # Parité officielle : jamais de drop silencieux des champs top-level sans
     # équivalent Chat. Un seul `_debug` groupé (pas de bruit par requête OK).
-    try:
+    with contextlib.suppress(Exception):
         _ignored = [
             k
             for k in (
@@ -796,8 +793,6 @@ def anthropic_to_openai(body: dict, model: str, raw: bytes | None = None) -> dic
             _ignored.append("output_config.format/task_budget")
         if _ignored:
             _debug(f"  [convert] top-level sans équivalent Chat ignoré: {','.join(_ignored)}")
-    except Exception:
-        pass
     if isinstance(_final, dict) and any(
         isinstance(_m, dict) and _m.get("reasoning_content")
         for _m in _final.get("messages", [])

@@ -272,7 +272,7 @@ def test_free_wire_never_carries_the_paid_key():
     """Invariant A.0 : la jambe free ne recopie JAMAIS la cle du client."""
     h = oc._official_free_headers(ENDPOINT)
     assert h["Authorization"] == "Bearer public"
-    assert all("bearer public" == str(v).lower() for k, v in h.items() if k.lower() == "authorization")
+    assert all(str(v).lower() == "bearer public" for k, v in h.items() if k.lower() == "authorization")
 
 
 # ── 4. Reasoning multi-tours sur la jambe free (P0-2) ────────────────────────

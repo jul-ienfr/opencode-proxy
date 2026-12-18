@@ -27,6 +27,7 @@ produire un seul delta → HTTP 200 au TEXTE VIDE. Le rejeu doit synthétiser
 les frames SSE Chat. Les tests ci-dessous exigent du texte NON VIDE.
 """
 
+import contextlib
 import inspect
 import json
 import os
@@ -899,10 +900,8 @@ def _parity_stream(monkeypatch, payload=None):
     for d in lines:
         if d == "[DONE]":
             continue
-        try:
+        with contextlib.suppress(Exception):
             objs.append(json.loads(d))
-        except Exception:  # noqa: BLE001
-            pass
     return status, lines, objs
 
 

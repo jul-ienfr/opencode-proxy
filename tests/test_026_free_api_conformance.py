@@ -38,18 +38,26 @@ def test_api_handlers_call_official_cli_only_without_tools():
     assert hasattr(oc, "_official_cli_free_attempt")
     assert hasattr(oc, "_official_cli_fast_path_applies")
     body_no_tools = {"model": "x", "messages": [{"role": "user", "content": "hi"}]}
-    assert oc._official_cli_fast_path_applies("deepseek-v4.1-flash-free", "deepseek-v4.1-flash-free", body_no_tools) is True
+    assert (
+        oc._official_cli_fast_path_applies("deepseek-v4.1-flash-free", "deepseek-v4.1-flash-free", body_no_tools)
+        is True
+    )
     body_with_tools = {**body_no_tools, "tools": [{"type": "function", "function": {"name": "shell"}}]}
-    assert oc._official_cli_fast_path_applies("deepseek-v4.1-flash-free", "deepseek-v4.1-flash-free", body_with_tools) is False
+    assert (
+        oc._official_cli_fast_path_applies("deepseek-v4.1-flash-free", "deepseek-v4.1-flash-free", body_with_tools)
+        is False
+    )
     assert oc._official_cli_fast_path_applies("deepseek-v4.1-flash", "deepseek-v4.1-flash-free", body_no_tools) is False
     from free.ip_registry.adapters.cli_probe import CliStationProbe  # noqa: F401
     from free.official_cli import run as cli_run  # noqa: F401 (sonde interne)
 
 
 def test_config_official_cli_enabled():
+    from pathlib import Path
+
     import yaml
 
-    cfg = yaml.safe_load(open(oc.__file__.rsplit("\\", 1)[0] + "\\config.yaml", encoding="utf-8"))
+    cfg = yaml.safe_load((Path(oc.__file__).resolve().parent / "config.yaml").open(encoding="utf-8"))
     assert (cfg.get("free") or {}).get("official_cli") is True
 
 
@@ -193,8 +201,15 @@ def test_client_named_shell_not_called_when_client_has_shell_tool():
 
 def test_collect_never_uses_dropped_text_substitute():
     lines = [
-        'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"shell","arguments":"{\\"command\\":\\"ls\\"}"}}]},"finish_reason":null}]}',
-        'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"Voici la reponse."},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}',
+        'data: '
+        '{"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":'
+        '{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"shell","arguments":'
+        '"{\\"command\\":\\"ls\\"}"}}]},"finish_reason":null}]}',
+        'data: '
+        '{"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":'
+        '"Voici '
+        'la '
+        'reponse."},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}',
         "data: [DONE]",
     ]
     out = oc._collect_chat_completion(lines, "m", tools=[_weather_tool()])
@@ -225,7 +240,9 @@ def test_tier_headers_present_when_context_set():
 
 def test_collect_propagates_upstream_usage():
     lines = [
-        'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}}',
+        'data: '
+        '{"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":'
+        '"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}}',
         "data: [DONE]",
     ]
     out = oc._collect_chat_completion(lines, "m")

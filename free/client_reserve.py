@@ -180,7 +180,7 @@ def _excluded_ips(
         return set()
     placeholders = ",".join("?" for _ in ips)
     rows = conn.execute(
-        f"SELECT {', '.join(wanted)} FROM quota_buckets "
+        f"SELECT {', '.join(wanted)} FROM quota_buckets "  # noqa: S608
         f"WHERE ip IN ({placeholders})",
         tuple(ips),
     ).fetchall()
@@ -296,7 +296,7 @@ def probe_budget_remaining(
                 return budget * len(reserved)
             placeholders = ",".join("?" for _ in reserved)
             rows = conn.execute(
-                f"SELECT ip, MAX(used) FROM quota_buckets "
+                f"SELECT ip, MAX(used) FROM quota_buckets "  # noqa: S608
                 f"WHERE ip IN ({placeholders}) GROUP BY ip",
                 tuple(reserved),
             ).fetchall()

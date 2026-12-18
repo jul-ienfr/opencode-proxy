@@ -96,6 +96,7 @@ def test_un_corps_deja_conforme_traverse_sans_etre_modifie():
     wire, forced = oc._free_wire_body(body, force_stream=True)
 
     assert forced is False
+    # [026/US3] `tool_choice: "auto"` du client est préservé (seul `none` est retiré).
     assert list(wire) == [
         "model",
         "messages",
@@ -105,15 +106,17 @@ def test_un_corps_deja_conforme_traverse_sans_etre_modifie():
         "max_completion_tokens",
         "tool_choice",
     ]
-    assert wire["messages"][0]["role"] == "system"
-    assert SYSTEM_MARKER in wire["messages"][0]["content"]
+    # [026/US3] Même déjà conforme, le system officiel reçoit la note d'outils
+    # client et le system client (copie de la capture) suit en second, borné.
+    assert wire["messages"][0]["content"].startswith(_masked_official_system()["content"][:2000])
+    assert "Call ONLY these client tools:" in wire["messages"][0]["content"]
     assert wire["messages"][-1] == {"role": "user", "content": "hi"}
     assert wire.get("tool_choice") == "auto"
     assert "max_tokens" not in wire
 
 
-def test_les_outils_du_client_sont_fusionnes_a_la_grille_officielle():
-    """[026/US3] Grille officielle devant + extras client transmis."""
+def test_les_outils_du_client_sont_remplaces_par_la_grille_officielle():
+    """[026/US3] Grille officielle en tête, puis l'extra client `get_weather` transmis."""
     mine = {
         "type": "function",
         "function": {
@@ -130,12 +133,12 @@ def test_les_outils_du_client_sont_fusionnes_a_la_grille_officielle():
     wire, _ = oc._free_wire_body(body, force_stream=True)
     names = [t["function"]["name"] for t in wire["tools"]]
     assert names[: len(OFFICIAL_TOOL_NAMES)] == OFFICIAL_TOOL_NAMES
-    assert "get_weather" in names
+    assert names[-1] == "get_weather"
     assert "tool_choice" not in wire
 
 
-def test_le_read_du_client_garde_son_schema():
-    """[026/US3] Un outil client au nom officiel garde SON schema exact."""
+def test_le_read_du_client_est_remplace_par_le_schema_officiel():
+    """[026/US3] Nom déjà officiel : le schéma client exact est conservé à la place grille."""
     mine = {
         "type": "function",
         "function": {"name": "read", "description": "x", "parameters": {"type": "object"}},
@@ -177,10 +180,12 @@ def test_corps_officiel_v2_recoit_la_copie_241():
     }
     wire, forced = oc._free_wire_body(body, force_stream=True)
     assert forced is False
-    # [026/US3] System officiel en tete (note d'outils finale ajoutee) ;
-    # le system client v2 est conserve dessous, borne.
-    assert wire["messages"][0]["role"] == "system"
-    assert SYSTEM_MARKER in wire["messages"][0]["content"]
+    # [026/US3] Le system V2 du client est conservé en second (borné) sous le system officiel ;
+    # son `<env>` est enrichi par le harnais avant envoi (jamais remplacé purement et simplement).
+    assert wire["messages"][0]["content"].startswith(_masked_official_system()["content"][:2000])
+    assert wire["messages"][1]["role"] == "system"
+    assert "Help the user." in wire["messages"][1]["content"]
+    assert "</env>" in wire["messages"][1]["content"]
     assert wire["messages"][-1] == {"role": "user", "content": "salut"}
     assert [t["function"]["name"] for t in wire["tools"]] == V2_TOOLS
 
@@ -198,13 +203,13 @@ def test_systeme_v2_sans_read_recoit_les_outils_officiels():
     wire, _ = oc._free_wire_body(body, force_stream=True)
     names = [t["function"]["name"] for t in wire["tools"]]
     assert names == OFFICIAL_TOOL_NAMES
-    assert wire["tools"][OFFICIAL_TOOL_NAMES.index("edit")] == mine
-    assert wire["messages"][0]["role"] == "system"
-    assert SYSTEM_MARKER in wire["messages"][0]["content"]
+    # [026/US3] `edit` est déjà officiel : son schéma client exact occupe la place grille.
+    assert wire["tools"][OFFICIAL_TOOL_NAMES.index("edit")] == _tool("edit")
+    assert wire["messages"][0]["content"].startswith(_masked_official_system()["content"][:2000])
 
 
 def test_systeme_custom_est_remplace_par_le_prompt_officiel():
-    """[026/US3] Prompt officiel en tete ; system client conserve dessous."""
+    """[026/US3] Prompt officiel en tête ; system client conservé en second."""
     body = {
         "model": "m",
         "messages": [{"role": "system", "content": "Tu es bref."}, {"role": "user", "content": "salut"}],
@@ -212,13 +217,12 @@ def test_systeme_custom_est_remplace_par_le_prompt_officiel():
         "stream": True,
     }
     wire, _ = oc._free_wire_body(body, force_stream=True)
+    assert wire["messages"][0]["content"].startswith(_masked_official_system()["content"][:2000])
     assert SYSTEM_MARKER in wire["messages"][0]["content"]
-    roles = [m.get("role") for m in wire["messages"]]
-    assert roles[0] == "system"
-    assert "Tu es bref." in wire["messages"][1]["content"]
+    assert wire["messages"][1] == {"role": "system", "content": "Tu es bref."}
     assert wire["messages"][-1] == {"role": "user", "content": "salut"}
     read_index = OFFICIAL_TOOL_NAMES.index("read")
-    assert wire["tools"][read_index] == body["tools"][0]
+    assert wire["tools"][read_index] == _tool("read")
 
 
 def test_l_ordre_des_cles_reste_celui_du_client():

@@ -24,6 +24,7 @@ ici) : il libere le client et laisse la connexion amont se fermer d'elle-meme.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 
 __all__ = ["RequestDeadlineMiddleware", "is_exempt_path", "resolve_budget"]
@@ -130,7 +131,7 @@ class RequestDeadlineMiddleware:
             return
         if not state["started"]:
             body = _error_payload(path, budget)
-            try:
+            with contextlib.suppress(Exception):
                 await send(
                     {
                         "type": "http.response.start",
@@ -142,8 +143,6 @@ class RequestDeadlineMiddleware:
                     }
                 )
                 await send({"type": "http.response.body", "body": body, "more_body": False})
-            except Exception:
-                pass
             return
         # Deja commence : on ne peut plus changer le statut. On ferme en disant
         # pourquoi, uniquement si le client sait lire une erreur SSE.
@@ -158,7 +157,5 @@ class RequestDeadlineMiddleware:
                 ).encode()
                 + b"\n\n"
             )
-            try:
+            with contextlib.suppress(Exception):
                 await send({"type": "http.response.body", "body": frame, "more_body": False})
-            except Exception:
-                pass

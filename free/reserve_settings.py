@@ -122,6 +122,7 @@ def _validate(name: str, value: object) -> str:
         if text in ("0", "false", "no", "off"):
             return "0"
         raise ValueError(f"{name} doit être un booléen")
+    number: float
     if name == "target":
         number = int(float(str(value)))
         if not 1 <= number <= 6:

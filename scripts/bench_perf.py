@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import sqlite3
@@ -79,10 +80,8 @@ def bench_atomic_write(iterations: int = 30) -> float:
             with open(tmp, "wb") as f:
                 f.write(payload)
                 f.flush()
-                try:
+                with contextlib.suppress(OSError):
                     os.fsync(f.fileno())
-                except OSError:
-                    pass
             os.replace(tmp, target)
             samples.append((time.perf_counter() - t0) * 1000)
     return statistics.quantiles(samples, n=20)[18] if len(samples) >= 20 else max(samples)
@@ -109,9 +108,8 @@ def bench_sqlite_index_p95(rows: int = 5000, queries: int = 40) -> float:
                 "EXPLAIN QUERY PLAN SELECT * FROM requests WHERE station=2 AND ts>?",
                 (now,),
             ).fetchall()
-            assert any("idx_requests_station_ts" in str(row) for row in plan), (
-                "index composé non utilisé — budget §7 violé"
-            )
+            if not any("idx_requests_station_ts" in str(row) for row in plan):
+                raise RuntimeError("index composé non utilisé — budget §7 violé")
             samples.append((time.perf_counter() - t0) * 1000)
         conn.close()
     return statistics.quantiles(samples, n=20)[18] if len(samples) >= 20 else max(samples)
@@ -176,8 +174,8 @@ def bench_static_middleware_overhead(iterations: int = 500) -> float:
         for _ in range(iterations):
             sent: list[dict] = []
 
-            async def send(message):
-                sent.append(message)
+            async def send(message, _sent=sent):
+                _sent.append(message)
 
             scope = dict(scope_tpl)
             t0 = time.perf_counter()

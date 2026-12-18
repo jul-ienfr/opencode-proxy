@@ -7,6 +7,7 @@ constructing a ``FreeIPPool``.  ``__init__`` re-exports ``egress_rank`` as
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -17,14 +18,12 @@ def egress_rank(station: Any) -> int:
     Unknown or absent state means 0 (no behaviour change for stubs).
     """
 
-    try:
+    with contextlib.suppress(Exception):
         if str(
             getattr(station, "_egress_state", "tunnel_up_full")
             or "tunnel_up_full"
         ) == "tunnel_up_socks_down":
             return 1
-    except Exception:
-        pass
     return 0
 
 
@@ -70,7 +69,7 @@ def degraded_rank(
     still routable but must sort behind a ``USABLE`` one.
     """
 
-    try:
+    with contextlib.suppress(Exception):
         sid = getattr(station, "_station", None)
         per = per_state.get(sid) if isinstance(per_state, dict) and isinstance(sid, int) else None
         if per and per.get("degraded_override"):
@@ -79,8 +78,6 @@ def degraded_rank(
             health = health_registry.get(sid, create=False)
             if health is not None and health.state == "suspect":
                 return 1
-    except Exception:
-        pass
     return 0
 
 
@@ -146,7 +143,7 @@ def selection_latency(
 ) -> float | None:
     """Observed latency for selection (quality registry first, then load)."""
 
-    try:
+    with contextlib.suppress(Exception):
         sid = int(getattr(station, "_station", -1))
         ip = str(getattr(station, "current_ip", "") or "unknown")
         if quality is not None:
@@ -154,8 +151,6 @@ def selection_latency(
             value = item.latency_ms()
             if value:
                 return float(value)
-    except Exception:
-        pass
     try:
         value = getattr(station, "_server_load", None)
         return float(value) if value is not None else None

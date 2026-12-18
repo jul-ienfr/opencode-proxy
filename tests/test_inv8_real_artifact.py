@@ -146,7 +146,7 @@ def _required_artifacts() -> list[str]:
 
     # 3. Les 6 fichiers compose du plan de contrôle
     for path in COMPOSE_ARTIFACTS:
-        artifacts.append(str(path.relative_to(REPO_ROOT)))
+        artifacts.append(str(path.relative_to(REPO_ROOT)))  # noqa: PERF401
 
     # 4. Le payload officiel (exclut le .bak)
     artifacts.append("free/official_payload.json")

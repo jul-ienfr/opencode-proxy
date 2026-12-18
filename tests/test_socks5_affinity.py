@@ -44,7 +44,9 @@ def test_affinity_failover_moves_and_updates_pin():
     pool = _pool(3)
     first = pool._socks5_pick(conversation_key="conv-a")
     assert first is not None
-    pool._socks5_usable = lambda endpoint, exclude_approaching=False, ignore_latency_cool=False, model=None: endpoint is not first
+    pool._socks5_usable = (
+        lambda endpoint, exclude_approaching=False, ignore_latency_cool=False, model=None: endpoint is not first
+    )
     moved = pool._socks5_pick(conversation_key="conv-a")
     assert moved is not None
     assert moved is not first
@@ -74,7 +76,9 @@ def test_affinity_ttl_expiry_reassigns_only_if_unusable():
     first = pool._socks5_pick(conversation_key="conv-a")
     assert first is not None
     pool._socks5_affinity["conv-a"] = (first.pid, 0.0)
-    pool._socks5_usable = lambda endpoint, exclude_approaching=False, ignore_latency_cool=False, model=None: endpoint is not first
+    pool._socks5_usable = (
+        lambda endpoint, exclude_approaching=False, ignore_latency_cool=False, model=None: endpoint is not first
+    )
     second = pool._socks5_pick(conversation_key="conv-a")
     assert second is not None
     assert second is not first

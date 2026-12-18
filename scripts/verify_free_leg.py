@@ -21,6 +21,7 @@ Coût : 3 requêtes minimum, 5 avec --full (une par contrôle de capacité).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 import time
@@ -122,10 +123,8 @@ def main() -> int:
     )
     ms = round((time.monotonic() - t0) * 1000)
     content = ""
-    try:
+    with contextlib.suppress(Exception):
         content = (d["choices"][0]["message"].get("content") or "").strip()
-    except Exception:
-        pass
     c.add("chat 200", code == 200, f"{code} en {ms} ms" if code == 200 else f"{code} {str(d)[:120]}")
     c.add("chat contenu non vide", bool(content), repr(content[:40]))
 
@@ -178,10 +177,8 @@ def main() -> int:
             args.timeout,
         )
         calls = []
-        try:
+        with contextlib.suppress(Exception):
             calls = [tc["function"]["name"] for tc in (d["choices"][0]["message"].get("tool_calls") or [])]
-        except Exception:
-            pass
         c.add("tool calling", code == 200 and "get_weather" in calls, f"{code} appels={calls}")
 
         code, d = _req(
@@ -194,10 +191,8 @@ def main() -> int:
             args.timeout,
         )
         reasoning = ""
-        try:
+        with contextlib.suppress(Exception):
             reasoning = d["choices"][0]["message"].get("reasoning_content") or ""
-        except Exception:
-            pass
         if code != 200:
             # Modèle indisponible : on ne conclut pas à une régression.
             c.add("raisonnement (ignoré)", True, f"{code} — modèle indisponible")

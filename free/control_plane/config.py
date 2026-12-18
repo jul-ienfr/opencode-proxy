@@ -145,9 +145,12 @@ def _defaults() -> dict[str, Any]:
 
 
 def _to_config(values: Mapping[str, Any]) -> ControlPlaneConfig:
-    retry = values.get("retry") if isinstance(values.get("retry"), dict) else {}
-    shadow = values.get("shadow") if isinstance(values.get("shadow"), dict) else {}
-    events = values.get("events") if isinstance(values.get("events"), dict) else {}
+    _raw_retry = values.get("retry")
+    retry = _raw_retry if isinstance(_raw_retry, dict) else {}
+    _raw_shadow = values.get("shadow")
+    shadow = _raw_shadow if isinstance(_raw_shadow, dict) else {}
+    _raw_events = values.get("events")
+    events = _raw_events if isinstance(_raw_events, dict) else {}
     return ControlPlaneConfig(
         mode=str(values.get("mode", "legacy")),
         base_url=str(values.get("base_url", "")),

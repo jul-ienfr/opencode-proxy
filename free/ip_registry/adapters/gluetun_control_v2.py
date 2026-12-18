@@ -10,10 +10,12 @@ available as the cold fallback when the control plane is unreachable.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from free.control_plane.client import GluetunControlClient, legacy_fallback_reason
 from free.control_plane.errors import (
@@ -74,7 +76,7 @@ class GluetunControlV2Binder:
         on_fallback: Callable[[str], None] | None = None,
         hot_wait_s: float = 45.0,
         hot_poll_s: float = 1.0,
-        to_thread: Callable[..., Awaitable[object]] = asyncio.to_thread,
+        to_thread: Callable[..., Awaitable[Any]] = asyncio.to_thread,
     ) -> None:
         self._client = client
         self._station = int(station)
@@ -155,12 +157,10 @@ class GluetunControlV2Binder:
                     # binder recovers/restarts the loop instead of silently
                     # burning the whole catalog as "no-egress".
                     return BindResult(False, hostname, error="control-loop-crashed")
-                try:
+                with contextlib.suppress(Exception):
                     from free.hot_settings import save as _save_hot
 
                     _save_hot(self._station, hot_type, hostname, openvpn_protocol)
-                except Exception:
-                    pass
                 return BindResult(True, hostname, egress_ip=egress)
 
         target = TunnelTarget(
@@ -182,7 +182,7 @@ class GluetunControlV2Binder:
         except ControlPlaneError as exc:
             return await self._fallback_or_error(exc, station, hostname, country)
         result = self._bind_result(job, hostname)
-        if not result.ok and "failed_degraded" in str(result.error or ""):
+        if not result.ok and "failed_degraded" in str(result.error or ""):  # noqa: SIM102
             # The fork refuses every switch while its VPN loop is crashed.
             # Stop/start that loop in place, then retry the same hostname.
             if await self._recover_loop():
@@ -243,7 +243,7 @@ class GluetunControlV2Binder:
         # answers "target IP address not found" when the hostname moved.
         if vpn_type == "wireguard":
             selection["wireguard"] = {
-                "endpoint_ip": "0.0.0.0",
+                "endpoint_ip": "0.0.0.0",  # noqa: S104
                 "endpoint_port": 0,
                 "public_key": "",
             }
@@ -253,7 +253,7 @@ class GluetunControlV2Binder:
                 protocol = "udp"
             selection["openvpn"] = {
                 "protocol": protocol,
-                "endpoint_ip": "0.0.0.0",
+                "endpoint_ip": "0.0.0.0",  # noqa: S104
                 "custom_port": 0,
             }
         return {"type": vpn_type, "provider": {"server_selection": selection}}
@@ -277,7 +277,7 @@ class GluetunControlV2Binder:
             time.sleep(self._hot_poll_s)
             try:
                 ip = self._client.public_ip()
-            except Exception:
+            except Exception:  # noqa: S112
                 continue
             if not ip:
                 continue
@@ -390,10 +390,8 @@ class GluetunControlV2Binder:
     def _trace(self, reason: str) -> None:
         if self._on_fallback is None:
             return
-        try:
+        with contextlib.suppress(Exception):
             self._on_fallback(reason)
-        except Exception:
-            pass
 
     async def rotate(
         self,

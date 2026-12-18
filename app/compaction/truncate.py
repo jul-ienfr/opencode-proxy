@@ -18,6 +18,8 @@ Règles (fidélité client officiel + garde-fous proxy) :
 
 from __future__ import annotations
 
+import contextlib
+
 
 def _role_of(msg) -> str:
     if isinstance(msg, dict):
@@ -102,7 +104,8 @@ def _pair_text(pair) -> str:
                 pieces.append("" if content is None else str(content))
             for tc in m.get("tool_calls") or []:
                 if isinstance(tc, dict):
-                    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                    raw_fn = tc.get("function")
+                    fn = raw_fn if isinstance(raw_fn, dict) else {}
                     pieces.append(str(fn.get("name", "")))
                     pieces.append(str(fn.get("arguments", "")))
             parts.append(f"{role}: {' '.join(p for p in pieces if p)}")
@@ -350,7 +353,8 @@ def _recent_message_text(msg, *, role: str = "") -> str:
                     lines.append(f"[Assistant]: {text}")
             for tc in msg.get("tool_calls") or []:
                 if isinstance(tc, dict):
-                    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                    raw_fn = tc.get("function")
+                    fn = raw_fn if isinstance(raw_fn, dict) else {}
                     lines.append(
                         f"[Assistant tool call]: {fn.get('name', '')}({fn.get('arguments', '')})"
                     )
@@ -393,13 +397,11 @@ def _checkpoint_text(summary_text: str, recent_text: str = "") -> str:
 
 def _pending_user_start(messages) -> int | None:
     """Index of the latest real user message (the pending request)."""
-    try:
+    with contextlib.suppress(Exception):
         for idx in range(len(messages) - 1, -1, -1):
             msg = messages[idx]
             if _role_of(msg) == "user" and not _is_tool_result(msg):
                 return idx
-    except Exception:
-        pass
     return None
 
 

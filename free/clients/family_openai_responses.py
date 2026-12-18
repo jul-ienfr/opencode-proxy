@@ -56,7 +56,8 @@ def _convert_item(item: Any) -> dict[str, Any] | None:
 def _convert_tool(tool: Any) -> dict[str, Any] | None:
     if not isinstance(tool, dict):
         return None
-    fn = tool.get("function") if isinstance(tool.get("function"), dict) else tool
+    raw_fn = tool.get("function")
+    fn = raw_fn if isinstance(raw_fn, dict) else tool
     name = str(fn.get("name") or "").strip()
     if not name:
         return None
@@ -119,7 +120,9 @@ def count_tokens(
 ) -> int:
     """Compte les tokens pour une requête Responses (instructions + input + tools)."""
     if estimate_fn is None:
-        from protocol.tokens import estimate_input_tokens as estimate_fn
+        from protocol.tokens import estimate_input_tokens
+
+        estimate_fn = estimate_input_tokens
     return estimate_fn(
         {
             "instructions": body.get("instructions") or "",
