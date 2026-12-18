@@ -63,6 +63,9 @@ NETWORK_REPAIR_COOLDOWN_S = 900.0
 # in-place (control-plane switch, no Docker recreate) and paced by the chain
 # failure cooldown plus _CHAIN_REPAIR_GRACE_S, so it cannot storm AUTH.
 QUOTA_SCAN_INTERVAL_S = 60.0
+# Proof of life for the proxy watchdog: one heartbeat line per interval, in
+# every allocator state (including idle), so a wedged loop is detectable.
+HEARTBEAT_INTERVAL_S = 60.0
 
 
 def _quota_scan_eligible(
@@ -196,6 +199,22 @@ def log(msg: str) -> None:
             handle.write(line + "\n")
     except Exception:
         pass
+
+
+def _maybe_log_heartbeat(
+    last_heartbeat: float, mode: str, now: float | None = None
+) -> float:
+    """Log a heartbeat at most every HEARTBEAT_INTERVAL_S.
+
+    Called before the mode/NordVPN branches so the proof of life keeps coming
+    even when the allocator is idle and has nothing to repair: the proxy
+    watchdog treats a silent log as a wedged supervisor and replaces it.
+    """
+    at = time.time() if now is None else float(now)
+    if at - last_heartbeat >= HEARTBEAT_INTERVAL_S:
+        log(f"heartbeat: mode={mode}")
+        return at
+    return last_heartbeat
 
 
 def event(kind: str, **fields: object) -> None:
@@ -2373,6 +2392,10 @@ def _supervise() -> None:
                 no_window=_NO_WINDOW,
                 log=log,
             )
+            now_heartbeat = time.time()
+            last_heartbeat = _maybe_log_heartbeat(
+                last_heartbeat, mode, now_heartbeat
+            )
             if mode == "off":
                 if last_mode != "off":
                     log("allocator mode=off — supervisor idle")
@@ -2386,10 +2409,6 @@ def _supervise() -> None:
                 time.sleep(poll)
                 continue
             nordvpn_idle_logged = False
-            now_heartbeat = time.time()
-            if now_heartbeat - last_heartbeat >= 60.0:
-                last_heartbeat = now_heartbeat
-                log(f"heartbeat: mode={mode}")
             if now_heartbeat - last_health_probe >= 300.0:
                 last_health_probe = now_heartbeat
                 try:

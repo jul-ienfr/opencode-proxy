@@ -119,13 +119,36 @@ class ModelSlotTimeout(RuntimeError):
         )
 
 
+# The supervisor logs a heartbeat at least every 60 s. A live PID whose log
+# went silent for longer is a wedged loop: the pool must take ownership of the
+# rebind instead of waiting on a supervisor that no longer repairs anything.
+_SUPERVISOR_HEARTBEAT_STALE_S = 180.0
+
+
+def _supervisor_pid_running(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        r = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            creationflags=0x08000000,
+        )
+        return str(pid) in (r.stdout or "")
+    os.kill(pid, 0)
+    return True
+
+
 def _fresh_chain_supervisor_alive() -> bool:
-    """True when the fresh-chain supervisor lock points to a live PID.
+    """True when the supervisor is alive and its heartbeat log is fresh.
 
     The pool skips quota rotation on a compose-pinned station because the
     fresh-chain supervisor owns the hostname rebind. If that supervisor is
-    dead, skipping leaves the station pinned to an exhausted IP forever —
-    the exact 0/6 failure. The pool must then take ownership of the rebind.
+    dead or wedged (PID alive, heartbeat silent), skipping leaves the station
+    pinned to an exhausted IP — the exact 0/6 failure. The pool must then take
+    ownership of the rebind.
     """
     try:
         lock = os.path.join(
@@ -138,19 +161,11 @@ def _fresh_chain_supervisor_alive() -> bool:
         with open(lock, encoding="utf-8") as fh:
             data = json.load(fh)
         pid = int(data.get("pid") or 0)
-        if pid <= 0:
+        if pid <= 0 or not _supervisor_pid_running(pid):
             return False
-        if sys.platform == "win32":
-            r = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-                creationflags=0x08000000,
-            )
-            return str(pid) in (r.stdout or "")
-        os.kill(pid, 0)
-        return True
+        log_path = os.path.join(_ROOT, "logs", "fresh_chain_supervisor.log")
+        age = time.time() - os.path.getmtime(log_path)
+        return age <= _SUPERVISOR_HEARTBEAT_STALE_S
     except Exception:
         return False
 

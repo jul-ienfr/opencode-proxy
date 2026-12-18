@@ -2305,23 +2305,55 @@ def _sync_station_supervisors(shared_state) -> None:
         _debug(f"  [vpn] supervisor sync failed (fail-soft): {e}")
 
 
-def _fresh_chain_supervisor_alive() -> bool:
-    """True when the fresh-chain supervisor lock points to a live PID."""
+# A wedged supervisor keeps its PID alive but stops repairing. It appends a
+# heartbeat to its log at least every 60 s; three missed beats mean the
+# watchdog must replace it, not trust a bare PID.
+FRESH_SUPERVISOR_HEARTBEAT_STALE_S = 180.0
+
+
+def _fresh_chain_supervisor_paths():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent
+    return (
+        root / "logs" / "fresh_chain_supervisor.lock",
+        root / "logs" / "fresh_chain_supervisor.log",
+    )
+
+
+def _fresh_chain_supervisor_lock_pid() -> int:
+    """PID recorded in the supervisor lock, 0 when absent or unreadable."""
     try:
-        import json as _json
-        import sys as _sys
-        from pathlib import Path
-
-        lock = Path(__file__).resolve().parent / "logs" / "fresh_chain_supervisor.lock"
+        lock, _log_path = _fresh_chain_supervisor_paths()
         if not lock.exists():
-            return False
-        data = _json.loads(lock.read_text(encoding="utf-8"))
-        pid = int(data.get("pid") or 0)
-        if pid <= 0:
-            return False
-        if _sys.platform == "win32":
-            import subprocess as _sp
+            return 0
+        data = json.loads(lock.read_text(encoding="utf-8"))
+        return max(0, int(data.get("pid") or 0))
+    except Exception:
+        return 0
 
+
+def _fresh_chain_supervisor_heartbeat_fresh() -> bool:
+    """True when the supervisor log was written within the heartbeat window."""
+    try:
+        _lock, log_path = _fresh_chain_supervisor_paths()
+        if not log_path.exists():
+            return False
+        age = time.time() - log_path.stat().st_mtime
+        return age <= FRESH_SUPERVISOR_HEARTBEAT_STALE_S
+    except Exception:
+        return False
+
+
+def _fresh_chain_supervisor_pid_running(pid: int) -> bool:
+    """True when the lock PID is a live process (identity not checked)."""
+    if pid <= 0:
+        return False
+    try:
+        import subprocess as _sp
+        import sys as _sys
+
+        if _sys.platform == "win32":
             r = _sp.run(
                 ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
                 capture_output=True,
@@ -2334,6 +2366,60 @@ def _fresh_chain_supervisor_alive() -> bool:
         return True
     except Exception:
         return False
+
+
+def _fresh_chain_supervisor_identity(pid: int) -> bool:
+    """True when the PID still belongs to the fresh-chain supervisor."""
+    try:
+        import psutil
+
+        cmdline = " ".join(psutil.Process(pid).cmdline()).replace("\\", "/")
+        return "fresh_chain_supervisor.py" in cmdline
+    except Exception:
+        return False
+
+
+def _fresh_chain_supervisor_alive() -> bool:
+    """True when the lock PID is alive and its heartbeat log is fresh."""
+    pid = _fresh_chain_supervisor_lock_pid()
+    if pid <= 0 or not _fresh_chain_supervisor_pid_running(pid):
+        return False
+    return _fresh_chain_supervisor_heartbeat_fresh()
+
+
+def _stop_hung_fresh_chain_supervisor() -> bool:
+    """Kill a live but silent supervisor so the watchdog can replace it."""
+    try:
+        lock, _log_path = _fresh_chain_supervisor_paths()
+        data = json.loads(lock.read_text(encoding="utf-8"))
+        pid = int(data.get("pid") or 0)
+        started_at = float(data.get("ts") or 0.0)
+    except Exception:
+        return False
+    if pid <= 0 or time.time() - started_at < FRESH_SUPERVISOR_HEARTBEAT_STALE_S:
+        # A freshly started supervisor gets the full window to beat.
+        return False
+    if not _fresh_chain_supervisor_identity(pid):
+        return False
+    try:
+        import psutil
+
+        proc = psutil.Process(pid)
+        proc.kill()
+        proc.wait(timeout=5)
+    except Exception:
+        try:
+            os.kill(pid, 9)
+        except Exception:
+            return False
+    try:
+        lock, _log_path = _fresh_chain_supervisor_paths()
+        data = json.loads(lock.read_text(encoding="utf-8"))
+        if int(data.get("pid") or 0) == pid:
+            lock.unlink()
+    except Exception:
+        pass
+    return True
 
 
 def _ensure_fresh_chain_supervisor() -> None:
@@ -2353,6 +2439,12 @@ def _ensure_fresh_chain_supervisor() -> None:
         pass
     if _fresh_chain_supervisor_alive():
         return
+    pid = _fresh_chain_supervisor_lock_pid()
+    if pid > 0 and _fresh_chain_supervisor_pid_running(pid):
+        # The PID lives but its heartbeat went silent: a wedged loop holds
+        # the lock, so every replacement would exit at once. Stop it first.
+        if _stop_hung_fresh_chain_supervisor():
+            _debug("  [lifespan] fresh_chain supervisor hung — replaced")
     try:
         import subprocess as _sp
         import sys as _sys

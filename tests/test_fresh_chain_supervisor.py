@@ -260,3 +260,19 @@ def test_credential_refresh_respects_the_cooldown(tmp_path, monkeypatch):
     assert supervisor._refresh_credentials_if_due(now=1_800_000_000.0) is True
     assert supervisor._refresh_credentials_if_due(now=1_800_000_001.0) is False
     assert len(calls) == 1
+
+
+def test_heartbeat_is_logged_on_interval_in_every_mode(monkeypatch):
+    lines: list[str] = []
+    monkeypatch.setattr(supervisor, "log", lines.append)
+    last = supervisor._maybe_log_heartbeat(0.0, "off", now=1_000.0)
+    assert last == 1_000.0
+    assert lines == ["heartbeat: mode=off"]
+    # Within the interval: no new line, timestamp unchanged.
+    last = supervisor._maybe_log_heartbeat(last, "off", now=1_030.0)
+    assert last == 1_000.0
+    assert len(lines) == 1
+    # Idle mode still beats, so the proxy watchdog never sees a silent log.
+    last = supervisor._maybe_log_heartbeat(last, "off", now=1_061.0)
+    assert last == 1_061.0
+    assert lines == ["heartbeat: mode=off", "heartbeat: mode=off"]
