@@ -25875,9 +25875,12 @@ def _probe_upstream_health_sync() -> bool:
     except (TypeError, ValueError):
         timeout = 5.0
     try:
+        # ``upstream.proxy`` is empty by default: httpx rejects an empty proxy
+        # URL with ValueError instead of treating it as a direct connection.
+        # That made /health report "upstream unreachable" forever.
         resp = httpx.get(
             "https://opencode.ai",
-            proxy=PROXY,
+            proxy=(PROXY or None),
             timeout=timeout,
             verify=_shared_ssl_verify_context(),
             trust_env=False,
