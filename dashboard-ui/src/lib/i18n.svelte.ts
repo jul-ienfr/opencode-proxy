@@ -11,8 +11,15 @@
  */
 
 import { LOCALE, LOCALES, type Locale } from './locales';
+import { getToken } from './token';
 
 const STORAGE_KEY = 'lang';
+
+/** En-tête d'auth si un jeton dashboard est déjà saisi. */
+function authHeaders(): Record<string, string> {
+  const token = getToken();
+  return token ? { 'X-Dashboard-Token': token } : {};
+}
 
 function readStored(): Locale | null {
   try {
@@ -54,7 +61,7 @@ export async function setLocale(next: Locale): Promise<void> {
   try {
     await fetch('/api/config', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify({ lang: next })
     });
   } catch {
@@ -70,7 +77,9 @@ export async function setLocale(next: Locale): Promise<void> {
 export async function syncLocaleFromServer(): Promise<void> {
   if (readStored()) return;
   try {
-    const response = await fetch('/api/config', { headers: { Accept: 'application/json' } });
+    const response = await fetch('/api/config', {
+      headers: { Accept: 'application/json', ...authHeaders() }
+    });
     if (!response.ok) return;
     const data = await response.json();
     const server = String((data as { lang?: unknown }).lang ?? '');

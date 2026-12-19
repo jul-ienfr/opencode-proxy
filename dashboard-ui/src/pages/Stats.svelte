@@ -12,7 +12,7 @@
    *  - Svelte échappe les valeurs : plus d'`escHtml` à rappeler à la main.
    */
 
-  import { apiGet } from '$lib/api';
+  import { ApiError, apiGet } from '$lib/api';
   import { createQuery } from '$lib/query.svelte';
   import { param } from '$lib/router.svelte';
   import { formatNumber, toDateInput } from '$lib/format';
@@ -268,6 +268,17 @@
     t('stats.failed'),
     t('stats.avg_duration')
   ]);
+
+  /** Un 401 n'est pas une panne : c'est le jeton qu'il faut saisir. */
+  function errorTitle(err: Error): string {
+    return err instanceof ApiError && err.status === 401
+      ? t('error.auth_required')
+      : t('error.unknown');
+  }
+
+  function errorHint(err: Error): string {
+    return err instanceof ApiError && err.status === 401 ? t('error.auth_hint') : err.message;
+  }
 </script>
 
 <div class="view">
@@ -278,7 +289,7 @@
     {#if statsQ.loading && !totals}
       <Spinner />
     {:else if statsQ.error && !totals}
-      <Empty kind="error" title={t('error.unknown')} hint={statsQ.error.message} />
+      <Empty kind="error" title={errorTitle(statsQ.error)} hint={errorHint(statsQ.error)} />
     {:else}
       <div class="kpis">
         {#each kpis as kpi (kpi.label)}

@@ -1,19 +1,22 @@
 /**
  * Couche HTTP du dashboard.
  *
- * Reprend exactement le contrat de l'ancien `app.js` :
+ * Contrat :
  *  - jeton stocké dans `localStorage.dashboard_token`, envoyé en
  *    `X-Dashboard-Token` (jamais dans l'URL) ;
- *  - sur 401 avec un jeton déjà présent : on redemande le jeton puis on
- *    rejoue UNE fois la requête ;
+ *  - sur 401 on demande le jeton puis on rejoue UNE fois la requête ;
+ *    une requête parallèle qui voit le jeton changer rejoue sans redemander ;
+ *  - une saisie annulée ou vide n'est pas redemandée à chaque polling : il
+ *    faut recharger la page pour resaisir le jeton ;
  *  - toute réponse non-2xx lève `ApiError` portant le statut + le corps
  *    (tronqué) pour que chaque vue puisse afficher un message exploitable.
  *
- * Ajouts qualité : timeout, `AbortSignal` (annulation des requêtes
- * obsolètes), et construction de query-string centralisée.
+ * Ajouts qualité : timeout par tentative, `AbortSignal` (annulation des
+ * requêtes obsolètes), et construction de query-string centralisée.
  */
 
-const TOKEN_KEY = 'dashboard_token';
+import { t } from './i18n.svelte';
+import { getToken, setToken } from './token';
 
 /** Délai au-delà duquel une requête est considérée comme perdue (ms). */
 const DEFAULT_TIMEOUT_MS = 20_000;
@@ -32,23 +35,6 @@ export class ApiError extends Error {
   /** Message court et lisible pour l'affichage utilisateur. */
   get short(): string {
     return this.body ? `HTTP ${this.status}` : `HTTP ${this.status}`;
-  }
-}
-
-export function getToken(): string | null {
-  try {
-    return localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function setToken(token: string | null): void {
-  try {
-    if (token) localStorage.setItem(TOKEN_KEY, token.trim());
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    // stockage indisponible : on continue sans jeton
   }
 }
 
@@ -71,13 +57,37 @@ async function fetchWithToken(url: string, options: RequestInit = {}): Promise<R
   return fetch(url, { ...options, headers });
 }
 
-function promptToken(): string | null {
-  const token = prompt('Jeton du tableau de bord :');
-  if (token) {
-    setToken(token);
-    return token;
+/**
+ * Round d'authentification : incrémenté quand l'opérateur saisit un jeton.
+ * Les requêtes parallèles d'une même vue (stats + série temporelle) capturent
+ * ce numéro avant l'envoi ; la première qui reçoit 401 ouvre la saisie, les
+ * suivantes voient le numéro changé et rejouent sans seconde fenêtre.
+ */
+let tokenRound = 0;
+let promptDismissed = false;
+
+function ensureToken(sentRound: number): string | null {
+  // Un autre appel a déjà fourni un jeton pendant que cette requête volait.
+  if (tokenRound !== sentRound) return getToken();
+  // Saisie déjà refusée : ne pas harceler l'opérateur à chaque polling.
+  if (promptDismissed) return null;
+  if (typeof window === 'undefined' || typeof window.prompt !== 'function') {
+    promptDismissed = true;
+    return null;
   }
-  return null;
+  try {
+    const entered = window.prompt(t('dashboard_token_prompt'), getToken() ?? '');
+    if (entered === null || !entered.trim()) {
+      promptDismissed = true;
+      return null;
+    }
+    setToken(entered.trim());
+    tokenRound += 1;
+    return getToken();
+  } catch {
+    promptDismissed = true;
+    return null;
+  }
 }
 
 /**
@@ -85,24 +95,37 @@ function promptToken(): string | null {
  * `signal` permet d'annuler (composant démonté, réponse obsolète).
  */
 export async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const timeoutMs = DEFAULT_TIMEOUT_MS;
-  const timeoutCtrl = new AbortController();
-  const timer = setTimeout(() => timeoutCtrl.abort(), timeoutMs);
+  const callerSignal = options.signal as AbortSignal | undefined;
 
-  // L'annulation appelant et le timeout interne fusionnent en un seul signal.
-  const signal = options.signal
-    ? anySignal([options.signal as AbortSignal, timeoutCtrl.signal])
-    : timeoutCtrl.signal;
+  async function attempt(): Promise<{ resp: Response; clear: () => void }> {
+    const timeoutCtrl = new AbortController();
+    const timer = setTimeout(() => timeoutCtrl.abort(), DEFAULT_TIMEOUT_MS);
+
+    // L'annulation appelant et le timeout interne fusionnent en un seul signal.
+    const signal = callerSignal
+      ? anySignal([callerSignal, timeoutCtrl.signal])
+      : timeoutCtrl.signal;
+
+    try {
+      const resp = await fetchWithToken(url, { ...options, signal });
+      return { resp, clear: () => clearTimeout(timer) };
+    } catch (err) {
+      clearTimeout(timer);
+      throw err;
+    }
+  }
+
+  const sentRound = tokenRound;
+  let { resp, clear } = await attempt();
+
+  if (resp.status === 401) {
+    // Le temps passé dans le prompt ne doit pas consommer le timeout du retry.
+    clear();
+    const token = ensureToken(sentRound);
+    if (token) ({ resp, clear } = await attempt());
+  }
 
   try {
-    let resp = await fetchWithToken(url, { ...options, signal });
-
-    if (resp.status === 401 && getToken()) {
-      if (promptToken()) {
-        resp = await fetchWithToken(url, { ...options, signal });
-      }
-    }
-
     if (!resp.ok) {
       const text = await resp.text().catch(() => '');
       throw new ApiError(resp.status, text);
@@ -116,7 +139,7 @@ export async function request<T>(url: string, options: RequestInit = {}): Promis
     }
     return (await resp.json()) as T;
   } finally {
-    clearTimeout(timer);
+    clear();
   }
 }
 

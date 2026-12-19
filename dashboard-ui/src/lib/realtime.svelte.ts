@@ -1,16 +1,18 @@
 /**
- * Coordinateur temps réel — un SEUL `EventSource`, un SEUL coordonnateur.
+ * Coordinateur temps réel — un SEUL flux SSE, un SEUL coordonnateur.
  *
- * Ce module remplace l'empilement de l'ancien `app.js` (SSE + timer de secours
- * + watchdog de silence + 3 timers de debounce + pollings géo/catalogue), qui
- * laissait plusieurs compteurs tourner en parallèle. Ici :
+ * Le flux est lu avec `fetch` + `ReadableStream` (et non `EventSource`) pour
+ * pouvoir envoyer l'en-tête `X-Dashboard-Token` : quand `dashboard_trust.require_token`
+ * est actif, `/api/events` est en 401 hors loopback sans ce jeton.
  *
+ * Comportements :
  *  - `connected` ouvre, `ping` prouve la vitalité (le serveur envoie un
  *    `ping` toutes les 30 s d'inactivité) ;
- *  - un watchdog déclare le flux mort après 45 s de silence (le `onerror`
- *    ne se déclenche pas sur un socket figé) ;
+ *  - un watchdog déclare le flux mort après 45 s de silence (un socket figé
+ *    ne déclenche jamais d'erreur de lecture) ;
  *  - reconnexion en back-off exponentiel 1 s → 30 s ;
  *  - le polling de secours (5 s) ne tourne QUE quand le SSE est absent ;
+ *  - jeton saisi → reconnexion immédiate avec le nouvel en-tête ;
  *  - onglet masqué → fermeture ; onglet de retour → invalidation complète ;
  *  - chaque événement invalide par TAG. Les `Query` n'existent que pendant le
  *    montage d'une page : invalider « history » ne recharge donc que si la
@@ -20,6 +22,7 @@
 
 import { invalidateAll, invalidateTag } from './query.svelte';
 import { showToast } from './toast.svelte';
+import { getToken, TOKEN_EVENT } from './token';
 
 export type RealtimeStatus = 'connecting' | 'open' | 'closed';
 
@@ -61,7 +64,7 @@ export const realtime = $state<{
 const listeners = new Map<EventName, Set<Listener>>();
 const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-let source: EventSource | null = null;
+let source: AbortController | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let fallbackTimer: ReturnType<typeof setInterval> | null = null;
 let watchdogTimer: ReturnType<typeof setInterval> | null = null;
@@ -102,12 +105,12 @@ function emit(name: EventName, payload: unknown): void {
   if (set) for (const fn of set) fn(payload);
 }
 
-function parse(ev: MessageEvent): unknown {
-  if (!ev.data) return null;
+function parse(data: string): unknown {
+  if (!data) return null;
   try {
-    return JSON.parse(ev.data);
+    return JSON.parse(data);
   } catch {
-    return ev.data;
+    return data;
   }
 }
 
@@ -130,117 +133,178 @@ function startFallback(): void {
 
 function scheduleReconnect(): void {
   if (retryTimer) return;
+  realtime.reconnects += 1;
   retryTimer = setTimeout(() => {
     retryTimer = null;
-    connect();
+    void connect();
   }, retryDelayMs);
   retryDelayMs = Math.min(retryDelayMs * 2, MAX_RETRY_MS);
 }
 
 function closeSource(): void {
   if (source) {
-    source.close();
+    source.abort();
     source = null;
   }
 }
 
-function connect(): void {
-  if (typeof EventSource === 'undefined') return;
+/** Traite un événement SSE déjà décodé (nom + data concaténée). */
+function handleEvent(name: string, data: string): void {
+  switch (name) {
+    case 'ping':
+      markAlive();
+      break;
+
+    case 'connected':
+      markAlive();
+      realtime.status = 'open';
+      retryDelayMs = MIN_RETRY_MS;
+      stopFallback();
+      emit('connected', null);
+      // On repart d'une base fraîche à la (re)connexion.
+      invalidateAll();
+      break;
+
+    case 'stats_updated':
+      markAlive();
+      // Rafales d'événements : un seul couple de refresh pour tout le lot.
+      debounce('stats', DEBOUNCE_STATS_MS, () => {
+        invalidateTag('stats');
+        invalidateTag('history');
+      });
+      emit('stats_updated', null);
+      break;
+
+    case 'quotas_updated':
+      markAlive();
+      invalidateTag('quotas');
+      emit('quotas_updated', null);
+      break;
+
+    case 'models_updated': {
+      markAlive();
+      const payload = parse(data);
+      // Les polls quota publient `{count}` : pas de notification pour ça.
+      if (payload && typeof payload === 'object') emit('models_updated', payload);
+      invalidateTag('config');
+      debounce('config', DEBOUNCE_CONFIG_MS, () => {
+        invalidateTag('stats');
+        invalidateTag('history');
+      });
+      break;
+    }
+
+    case 'free_models_updated': {
+      markAlive();
+      const payload = parse(data);
+      if (payload && typeof payload === 'object') emit('free_models_updated', payload);
+      invalidateTag('config');
+      invalidateTag('free_models');
+      break;
+    }
+
+    case 'vpn_event':
+      markAlive();
+      emit('vpn_event', parse(data));
+      // Rafales de kill/restart : un seul refresh pour toute la rafale.
+      debounce('vpn', DEBOUNCE_VPN_MS, () => invalidateTag('vpn'));
+      break;
+
+    case 'geo_warning': {
+      markAlive();
+      const payload = parse(data);
+      if (payload && typeof payload === 'object' && 'message' in payload) {
+        const message = (payload as { message: unknown }).message;
+        if (typeof message === 'string' && message) showToast(message, 'warning');
+      }
+      invalidateTag('geo');
+      emit('geo_warning', payload);
+      break;
+    }
+
+    case 'stats_refresh':
+      markAlive();
+      invalidateTag('stats');
+      invalidateTag('history');
+      break;
+  }
+}
+
+/** Décode un bloc SSE (`event:`, `data:`…) et le distribue. */
+function dispatchBlock(block: string): void {
+  let eventName = 'message';
+  const dataLines: string[] = [];
+  for (const line of block.split(/\r?\n/)) {
+    if (!line || line.startsWith(':')) continue;
+    const colon = line.indexOf(':');
+    const field = colon === -1 ? line : line.slice(0, colon);
+    const value = colon === -1 ? '' : line.slice(colon + 1).replace(/^ /, '');
+    if (field === 'event') eventName = value;
+    else if (field === 'data') dataLines.push(value);
+  }
+  if (eventName !== 'message') handleEvent(eventName, dataLines.join('\n'));
+}
+
+/** Consomme tous les blocs complets du tampon, renvoie le reliquat. */
+function drain(buffer: string): string {
+  for (;;) {
+    const sep = buffer.match(/\r?\n\r?\n/);
+    if (!sep || sep.index === undefined) return buffer;
+    dispatchBlock(buffer.slice(0, sep.index));
+    buffer = buffer.slice(sep.index + sep[0].length);
+  }
+}
+
+/** Le flux s'est arrêté sans fermeture volontaire : polling + reconnexion. */
+function streamFailed(ctrl: AbortController): void {
+  if (source !== ctrl) return; // flux obsolète
+  source = null;
+  realtime.status = 'closed';
+  startFallback();
+  scheduleReconnect();
+}
+
+async function connect(): Promise<void> {
+  if (typeof fetch === 'undefined') return;
   if (retryTimer) {
     clearTimeout(retryTimer);
     retryTimer = null;
   }
   closeSource();
 
+  const ctrl = new AbortController();
+  source = ctrl;
   realtime.status = 'connecting';
-  const es = new EventSource('/api/events');
-  source = es;
   markAlive();
 
-  es.addEventListener('open', () => {
-    realtime.status = 'open';
-  });
+  try {
+    const token = getToken();
+    const headers: Record<string, string> = { Accept: 'text/event-stream' };
+    if (token) headers['X-Dashboard-Token'] = token;
 
-  // Vitalité. Le serveur émet un `ping` toutes les 30 s d'inactivité.
-  es.addEventListener('ping', () => markAlive());
-
-  es.addEventListener('connected', () => {
-    markAlive();
-    realtime.status = 'open';
-    retryDelayMs = MIN_RETRY_MS;
-    stopFallback();
-    emit('connected', null);
-    // On repart d'une base fraîche à la (re)connexion.
-    invalidateAll();
-  });
-
-  es.addEventListener('stats_updated', () => {
-    markAlive();
-    // Rafales d'événements : un seul couple de refresh pour tout le lot.
-    debounce('stats', DEBOUNCE_STATS_MS, () => {
-      invalidateTag('stats');
-      invalidateTag('history');
+    const resp = await fetch('/api/events', {
+      headers,
+      signal: ctrl.signal,
+      cache: 'no-store'
     });
-    emit('stats_updated', null);
-  });
+    if (!resp.ok || !resp.body) throw new Error(`SSE HTTP ${resp.status}`);
 
-  es.addEventListener('quotas_updated', () => {
-    markAlive();
-    invalidateTag('quotas');
-    emit('quotas_updated', null);
-  });
+    realtime.status = 'open';
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
 
-  es.addEventListener('models_updated', (ev) => {
-    markAlive();
-    const payload = parse(ev as MessageEvent);
-    // Les polls quota publient `{count}` : pas de notification pour ça.
-    if (payload && typeof payload === 'object') emit('models_updated', payload);
-    invalidateTag('config');
-    debounce('config', DEBOUNCE_CONFIG_MS, () => {
-      invalidateTag('stats');
-      invalidateTag('history');
-    });
-  });
-
-  es.addEventListener('free_models_updated', (ev) => {
-    markAlive();
-    const payload = parse(ev as MessageEvent);
-    if (payload && typeof payload === 'object') emit('free_models_updated', payload);
-    invalidateTag('config');
-    invalidateTag('free_models');
-  });
-
-  es.addEventListener('vpn_event', (ev) => {
-    markAlive();
-    emit('vpn_event', parse(ev as MessageEvent));
-    // Rafales de kill/restart : un seul refresh pour toute la rafale.
-    debounce('vpn', DEBOUNCE_VPN_MS, () => invalidateTag('vpn'));
-  });
-
-  es.addEventListener('geo_warning', (ev) => {
-    markAlive();
-    const payload = parse(ev as MessageEvent);
-    if (payload && typeof payload === 'object' && 'message' in payload) {
-      const message = (payload as { message: unknown }).message;
-      if (typeof message === 'string' && message) showToast(message, 'warning');
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      buffer = drain(buffer);
     }
-    invalidateTag('geo');
-    emit('geo_warning', payload);
-  });
-
-  es.addEventListener('stats_refresh', () => {
-    markAlive();
-    invalidateTag('stats');
-    invalidateTag('history');
-  });
-
-  es.onerror = () => {
-    if (es !== source) return; // flux obsolète
-    realtime.status = 'closed';
-    closeSource();
-    startFallback();
-    scheduleReconnect();
-  };
+    if (!ctrl.signal.aborted) streamFailed(ctrl);
+  } catch {
+    if (ctrl.signal.aborted) return;
+    streamFailed(ctrl);
+  }
 }
 
 /** Démarre le coordinateur (appelé une fois par `main.ts`). */
@@ -248,11 +312,11 @@ export function startRealtime(): void {
   if (started) return;
   started = true;
 
-  connect();
+  void connect();
 
   if (!source) startFallback();
 
-  // Watchdog : un flux ouvert mais figé ne déclenche jamais `onerror`.
+  // Watchdog : un flux ouvert mais figé ne produit jamais d'erreur de lecture.
   watchdogTimer = setInterval(() => {
     if (!source) return;
     if (Date.now() - realtime.lastEventAt > SILENCE_MS) {
@@ -271,8 +335,13 @@ export function startRealtime(): void {
       stopFallback();
     } else {
       invalidateAll();
-      if (!source) connect();
+      if (!source) void connect();
       if (!source && !fallbackTimer) startFallback();
     }
+  });
+
+  // Jeton saisi : le flux précédent a échoué en 401, on retente aussitôt.
+  window.addEventListener(TOKEN_EVENT, () => {
+    if (!source) void connect();
   });
 }
